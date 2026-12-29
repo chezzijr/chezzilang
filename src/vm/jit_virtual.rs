@@ -7,7 +7,7 @@
 //! - No safepoint runs while one can still be read, because the collector does not see a register.
 //! - Each way out of compiled code builds the object first ([`Lower::bail_now`]), once for all its names.
 //! - The interpreter does not enter at a block where one is live ([`Virtuals::is_open`]), except right after
-//!   `m.get(k)`, where the real object is on `vm.stack` and is taken apart ([`Lower::lower_virtual_get`]).
+//!   a call that made it, where the real object is on `vm.stack` and is taken apart ([`Lower::rejoin`]).
 
 use super::inline::effect;
 use super::*;
@@ -28,8 +28,9 @@ const MAX_BUILT: usize = 128;
 /// What a virtual object is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Shape {
-    /// A `Some` or a `None`; compiled code knows which when it runs.
-    Option,
+    /// The result of a call: a `Some` or a `None`, or an `Ok` or an `Err`. Compiled code knows which when it
+    /// runs.
+    Carrier(Carrier),
     /// The enum variant `id`.
     Variant {
         id: u32,
@@ -43,10 +44,37 @@ pub(super) enum Shape {
     Tuple(usize),
 }
 
+/// The two variants of a `T?` or a `T!`. Each has at most one payload value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Carrier {
+    /// `?` gives its payload.
+    good: u32,
+    /// `?` returns it.
+    bad: u32,
+}
+
+impl Carrier {
+    const OPTION: Carrier = Carrier {
+        good: VID_SOME,
+        bad: VID_NONE_VARIANT,
+    };
+    const RESULT: Carrier = Carrier {
+        good: VID_OK,
+        bad: VID_ERR,
+    };
+
+    /// The carrier that has the variant `id`.
+    pub(super) fn of(id: u32) -> Option<Carrier> {
+        [Carrier::OPTION, Carrier::RESULT]
+            .into_iter()
+            .find(|c| [c.good, c.bad].contains(&id))
+    }
+}
+
 impl Shape {
     fn arity(&self) -> usize {
         match self {
-            Shape::Option => 1,
+            Shape::Carrier(_) => 1,
             Shape::Variant { arity, .. } | Shape::Struct { arity, .. } => *arity,
             Shape::Tuple(n) => *n,
         }
@@ -55,7 +83,7 @@ impl Shape {
     /// The variants it can be; none for a struct and a tuple.
     fn variants(&self) -> Vec<u32> {
         match self {
-            Shape::Option => vec![VID_SOME, VID_NONE_VARIANT],
+            Shape::Carrier(c) => vec![c.good, c.bad],
             Shape::Variant { id, .. } => vec![*id],
             Shape::Struct { .. } | Shape::Tuple(_) => Vec::new(),
         }
@@ -69,7 +97,7 @@ impl Shape {
                 def.fields.iter().position(|f| f == name)
             }
             Shape::Tuple(n) => name.parse().ok().filter(|i| i < n),
-            Shape::Option | Shape::Variant { .. } => None,
+            Shape::Carrier(_) | Shape::Variant { .. } => None,
         }
     }
 }
@@ -129,6 +157,7 @@ enum Role<'a> {
     Struct(&'a String, usize),
     Tuple(usize),
     Method(MethodId, usize),
+    Call,
     /// `effect` says what it does, or nothing.
     Other,
 }
@@ -156,6 +185,7 @@ fn role(op: &Op) -> Role<'_> {
         Op::NewStruct(name, n) => Role::Struct(name, *n),
         Op::NewTuple(n) => Role::Tuple(*n),
         Op::CallMethod { method, argc, .. } => Role::Method(*method, *argc),
+        Op::CallProto { .. } => Role::Call,
         Op::ConstInt(_)
         | Op::ConstFloat(_)
         | Op::ConstStr(_)
@@ -193,7 +223,6 @@ fn role(op: &Op) -> Role<'_> {
         | Op::IncLocal { .. }
         | Op::PopHandler
         | Op::Call(_)
-        | Op::CallProto { .. }
         | Op::CallHook { .. }
         | Op::CallStatic { .. }
         | Op::CallStaticDyn { .. }
@@ -257,14 +286,20 @@ fn role(op: &Op) -> Role<'_> {
     }
 }
 
-/// Whether `op` is `m.get(k)` whose result `next` stores or tries at once. Its block goes on after it.
-pub(super) fn is_get_read_at_once(program: &Program, op: &Op, next: Option<&Op>) -> bool {
+/// What the call `op` gives, when `next` stores or tries it at once and the call is an `m.get(k)`, or an
+/// inlined one that makes its result. Its block goes on after it.
+pub(super) fn read_at_once(program: &Program, op: &Op, next: Option<&Op>) -> Option<Carrier> {
+    if !matches!(next.map(role), Some(Role::Set(_) | Role::Try)) {
+        return None;
+    }
+    if is_inlined(program, op) {
+        return inlined_carrier(program, op);
+    }
     let Role::Method(method, argc) = role(op) else {
-        return false;
+        return None;
     };
-    matches!(next.map(role), Some(Role::Set(_) | Role::Try))
-        && map::lookup_of(program, method, argc) == Some(map::Lookup::Get)
-        && !is_inlined(program, op)
+    let get = map::lookup_of(program, method, argc) == Some(map::Lookup::Get);
+    get.then_some(Carrier::OPTION)
 }
 
 /// The object that the op at `ip` makes, when nothing about the op itself needs a real one.
@@ -288,8 +323,8 @@ fn shape_of(program: &Program, proto: &crate::base::op::Proto, ip: usize) -> Opt
             })?
         }
         Role::Tuple(n) => Shape::Tuple(n),
-        Role::Method(..) => {
-            is_get_read_at_once(program, op, proto.code.get(ip + 1)).then_some(Shape::Option)?
+        Role::Method(..) | Role::Call => {
+            Shape::Carrier(read_at_once(program, op, proto.code.get(ip + 1))?)
         }
         Role::Get(_)
         | Role::Set(_)
@@ -563,7 +598,9 @@ impl Pass<'_> {
                     self.end_block(state);
                 }
             }
-            Role::Method(..) | Role::Other => return self.step_other(op, ip, made, state),
+            Role::Method(..) | Role::Call | Role::Other => {
+                return self.step_other(op, ip, made, state);
+            }
         }
         false
     }
@@ -783,7 +820,7 @@ impl<'a> Objects<'a> {
 
 impl Lower<'_, '_> {
     /// The words of the top `n` operands, the deepest first.
-    fn pop_words(&mut self, n: usize) -> Vec<Word> {
+    pub(super) fn pop_words(&mut self, n: usize) -> Vec<Word> {
         let mut words: Vec<Word> = (0..n).map(|_| self.pop()).collect();
         words.reverse();
         words
@@ -949,22 +986,22 @@ impl Lower<'_, '_> {
         let fields: Vec<Word> = (0..shape.arity()).map(|k| self.field(site, k)).collect();
         let word = match shape {
             Shape::Variant { id, .. } => self.build_variant(id, &fields),
-            Shape::Option => {
+            Shape::Carrier(c) => {
                 let id = self.variant(site);
-                let (some, none, done) = (
+                let (good, bad, done) = (
                     self.bcx.create_block(),
                     self.bcx.create_block(),
                     self.bcx.create_block(),
                 );
                 self.bcx.append_block_param(done, types::I64);
-                let is_some = (self.bcx.ins()).icmp_imm_u(IntCC::Equal, id, i64::from(VID_SOME));
-                self.bcx.ins().brif(is_some, some, &[], none, &[]);
-                self.bcx.switch_to_block(some);
-                let word = self.build_variant(VID_SOME, &fields);
-                self.bcx.ins().jump(done, &[barg(word)]);
-                self.bcx.switch_to_block(none);
-                let word = self.build_variant(VID_NONE_VARIANT, &[]);
-                self.bcx.ins().jump(done, &[barg(word)]);
+                let is_good = (self.bcx.ins()).icmp_imm_u(IntCC::Equal, id, i64::from(c.good));
+                self.bcx.ins().brif(is_good, good, &[], bad, &[]);
+                for (block, id) in [(good, c.good), (bad, c.bad)] {
+                    self.bcx.switch_to_block(block);
+                    let arity = self.program.variants_by_id[id as usize].arity;
+                    let word = self.build_variant(id, &fields[..arity]);
+                    self.bcx.ins().jump(done, &[barg(word)]);
+                }
                 self.bcx.switch_to_block(done);
                 self.bcx.block_params(done)[0]
             }
@@ -1063,7 +1100,7 @@ impl Lower<'_, '_> {
             self.bcx.ins().brif(hit, cont, &[], next, &base);
             self.bcx.switch_to_block(cont);
         }
-        // An arm for both variants of an option binds nothing.
+        // An arm for both variants of a carrier binds nothing.
         let arity = |id: &u32| self.program.variants_by_id[*id as usize].arity;
         if hits.iter().any(|id| arity(id) != *nbind) {
             self.bail_now(ip);
@@ -1115,18 +1152,17 @@ impl Lower<'_, '_> {
         let operand = self.pop_operand();
         if let Some(site) = self.objects.of(operand) {
             let ids = self.shape(site).variants();
-            let good = |id: &u32| [VID_OK, VID_SOME].contains(id);
-            if !ids.iter().any(good) {
+            let bad = |id: &&u32| ![VID_OK, VID_SOME].contains(*id);
+            if ids.iter().all(|id| bad(&id)) {
                 self.restore_entry();
                 self.bail_now(ip);
                 self.terminated = true;
                 return;
             }
-            if !ids.iter().all(good) {
+            if let Some(&bad) = ids.iter().find(bad) {
                 let id = self.variant(site);
-                let none = i64::from(VID_NONE_VARIANT);
-                let none = self.bcx.ins().icmp_imm_u(IntCC::Equal, id, none);
-                self.guard(none, ip);
+                let bad = (self.bcx.ins()).icmp_imm_u(IntCC::Equal, id, i64::from(bad));
+                self.guard(bad, ip);
             }
             let word = self.field(site, 0);
             self.vst.push(word);
@@ -1146,7 +1182,16 @@ impl Lower<'_, '_> {
         self.vst.push(value);
     }
 
-    // ----- `m.get(k)` -----
+    // ----- the result of a call -----
+
+    /// Set the variables of `site` to its variant `id` with the payload `word`; a nil when it has none.
+    pub(super) fn set_carrier(&mut self, site: usize, id: u32, word: Option<Word>) {
+        let nil = Value::nil().to_bits() as i64;
+        let word = word.unwrap_or_else(|| self.bcx.ins().iconst(types::I64, nil));
+        self.set_field(site, 0, word);
+        let id = self.bcx.ins().iconst(types::I64, i64::from(id));
+        self.set_variant(site, id);
+    }
 
     /// `m.get(k)` with a virtual result.
     pub(super) fn lower_virtual_get(
@@ -1158,38 +1203,18 @@ impl Lower<'_, '_> {
     ) {
         let site = ip;
         let below: Vec<Word> = mem::take(&mut self.vst);
-        let below: Vec<Word> = below.into_iter().map(|w| self.word(w)).collect();
         let done = self.bcx.create_block();
-        for _ in 0..=below.len() {
-            self.bcx.append_block_param(done, types::I64);
-        }
-        let go = |l: &mut Self, below: &[Word]| {
-            let base = l.slot_base;
-            let args: Vec<_> = std::iter::once(&base)
-                .chain(below)
-                .map(|&w| barg(w))
-                .collect();
-            l.bcx.ins().jump(done, &args);
-        };
-        let nil = self
-            .bcx
-            .ins()
-            .iconst(types::I64, Value::nil().to_bits() as i64);
-        let (some, none) = (i64::from(VID_SOME), i64::from(VID_NONE_VARIANT));
+        self.bcx.append_block_param(done, types::I64);
         let (slow, absent) = (self.cold_block(), self.bcx.create_block());
         let layout = self.layout;
         let addr = self.object(recv, layout.map.tag, slow);
         let (_, value) = self.find_int(addr, &layout.map, key, absent, slow);
-        self.set_field(site, 0, value);
-        let id = self.bcx.ins().iconst(types::I64, some);
-        self.set_variant(site, id);
-        go(self, &below);
+        self.set_carrier(site, VID_SOME, Some(value));
+        self.bcx.ins().jump(done, &[barg(self.slot_base)]);
 
         self.bcx.switch_to_block(absent);
-        self.set_field(site, 0, nil);
-        let id = self.bcx.ins().iconst(types::I64, none);
-        self.set_variant(site, id);
-        go(self, &below);
+        self.set_carrier(site, VID_NONE_VARIANT, None);
+        self.bcx.ins().jump(done, &[barg(self.slot_base)]);
 
         // Any other key or receiver. A user's `get` can give any value, so the result is looked at.
         self.bcx.switch_to_block(slow);
@@ -1197,48 +1222,36 @@ impl Lower<'_, '_> {
             self.push_word(word);
         }
         let word = self.call_method(method, 1, None, ic, ip, span);
-        self.take_apart(site, word, ip);
-        self.take_back(below.clone());
+        self.take_apart(site, word, &[], ip);
+        self.take_back(below);
         self.slot_base = self.derive_slot_base();
-        go(self, &below);
-
-        // The interpreter made the call.
-        if let Some(&back) = self.rejoins.get(&(ip + 1)) {
-            self.bcx.switch_to_block(back);
-            let pop = declare(self.module, self.bcx, self.helpers.pop_bits);
-            let pop = |l: &mut Self| {
-                let call = l.bcx.ins().call(pop, &[l.vm, l.floor]);
-                l.bcx.inst_results(call)[0]
-            };
-            let word = pop(self);
-            self.take_apart(site, word, ip);
-            let mut below: Vec<Word> = below.iter().map(|_| pop(self)).collect();
-            below.reverse();
-            self.slot_base = self.bcx.block_params(back)[0];
-            go(self, &below);
-        }
+        self.bcx.ins().jump(done, &[barg(self.slot_base)]);
 
         self.bcx.switch_to_block(done);
         self.slot_base = self.bcx.block_params(done)[0];
-        self.vst = self.bcx.block_params(done)[1..].to_vec();
-        self.push_object(site);
-        self.start_run(ip + 1);
+        self.rejoin(ip, Some(site));
     }
 
-    /// Set the variables of `site` from the real result `word` of the call at `ip`. A value that is no option
-    /// leaves after the call, with the value on `vm.stack` over the operands that are there.
-    fn take_apart(&mut self, site: usize, word: Word, ip: usize) {
-        let (other, option) = (self.cold_block(), self.bcx.create_block());
+    /// Set the variables of `site` from the real result `word` of the call at `ip`. Any other value leaves
+    /// after the call, with the value on `vm.stack` over the operands that are there and `below`.
+    pub(super) fn take_apart(&mut self, site: usize, word: Word, below: &[Word], ip: usize) {
+        let ids = self.shape(site).variants();
+        let (other, carrier) = (self.cold_block(), self.bcx.create_block());
         let addr = self.object(word, self.layout.enum_tag, other);
         let id = self.load(types::I32, (addr, self.layout.enum_id));
-        let some = (self.bcx.ins()).icmp_imm_u(IntCC::Equal, id, i64::from(VID_SOME));
-        let none = (self.bcx.ins()).icmp_imm_u(IntCC::Equal, id, i64::from(VID_NONE_VARIANT));
-        let is_option = self.bcx.ins().bor(some, none);
-        self.bcx.ins().brif(is_option, option, &[], other, &[]);
+        let mut known = None;
+        for want in ids {
+            let same = (self.bcx.ins()).icmp_imm_u(IntCC::Equal, id, i64::from(want));
+            known = Some(self.either(known, same));
+        }
+        let known = known.expect("a carrier has two variants");
+        self.bcx.ins().brif(known, carrier, &[], other, &[]);
         self.bcx.switch_to_block(other);
-        self.push_word(word);
+        for &word in below.iter().chain(&[word]) {
+            self.push_word(word);
+        }
         self.bail_now(ip + 1);
-        self.bcx.switch_to_block(option);
+        self.bcx.switch_to_block(carrier);
         // The payload of a `None` is unused padding, a nil (`Fields::Inline`).
         let value = self.load(types::I64, (addr, self.layout.enum_inline));
         self.set_field(site, 0, value);
