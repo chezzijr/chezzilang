@@ -33,6 +33,27 @@ test fn find_and_rfind_carry_or_none() {
     }
 }
 
+# Every text of up to 6 bytes and every needle of 1 to 3, over two letters: many false starts.
+test fn find_and_rfind_agree_with_a_comparison_at_each_place() {
+    words := [b""]
+    start := 0
+    for _ in 0..6 {
+        end := words.len()
+        for w in words[start..end] {
+            words.push(w + b"a")
+            words.push(w + b"b")
+        }
+        start = end
+    }
+    for needle in words[1..15] {
+        for w in words {
+            at := [i for i in 0..w.len() if w[i..].len() >= needle.len() and w[i..i + needle.len()] == needle]
+            assert bin.find(w, needle) == at.first(), "find {w} {needle}"
+            assert bin.rfind(w, needle) == at.last(), "rfind {w} {needle}"
+        }
+    }
+}
+
 test fn starts_and_ends_with() {
     assert bin.starts_with(b"abc", b"ab")
     assert not bin.starts_with(b"abc", b"bc")
