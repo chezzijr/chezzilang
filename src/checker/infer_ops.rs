@@ -4,6 +4,7 @@
 
 use super::fn_value::fn_spelling;
 use super::setup::TypeRead;
+use super::tyvar::has_var;
 use super::*;
 use crate::ast::consteval;
 
@@ -336,7 +337,7 @@ impl Checker {
         let shaped = read(own);
         // A `Set[Any]` is no type (`Any` is not `Hashable`), so no slot makes a literal one.
         let bad_key = matches!(&shaped, Ty::Map(k, _) | Ty::Set(k)
-            if !k.is_unknown() && self.key_ty_reject(k).is_some());
+            if !k.is_unknown() && !has_var(k) && self.key_ty_reject(k).is_some());
         (!map.is_empty()
             && !bad_key
             && listed
@@ -386,12 +387,7 @@ impl Checker {
         }
         let elem_expected = self.closed_slot(elem_expected, &tys);
         for (e, et) in elems.iter().zip(tys) {
-            if !et.is_unknown()
-                && let Some(why) = self.key_ty_reject(&et)
-                && self.pending_key_reject.as_deref() != Some(why.as_str())
-            {
-                self.error(e.span, format!("set element type {why}"));
-            }
+            self.check_hashable(&et, e.span, "set element type");
             match &elem_expected {
                 // W12-7 (TICKET-106): mirror `infer_map`'s expected-type path — check each element
                 // is ASSIGNABLE to the declared element type (so a protocol-satisfying struct literal
@@ -491,12 +487,7 @@ impl Checker {
         let mut value = Ty::Unknown;
         for (((k_expr, v_expr), kt), vt) in entries.iter().zip(&key_tys).zip(&val_tys) {
             let (kt, vt) = (kt.clone(), vt.clone());
-            if !kt.is_unknown()
-                && let Some(why) = self.key_ty_reject(&kt)
-                && self.pending_key_reject.as_deref() != Some(why.as_str())
-            {
-                self.error(k_expr.span, format!("map key type {why}"));
-            }
+            self.check_hashable(&kt, k_expr.span, "map key type");
             match &key_expected {
                 Some(ke) => {
                     if !kt.is_unknown() && !self.assignable(ke, &kt) {
@@ -612,6 +603,10 @@ impl Checker {
         let t = self.infer_value(inner);
         match op {
             UnaryOp::Neg => {
+                let t = self.default_present_var(t);
+                if matches!(t, Ty::Var(_)) {
+                    return self.unbound_use_error(inner.span, &t);
+                }
                 // int/float negate natively; a struct/type-param negates via the `Neg`
                 // protocol (method `neg(self) -> Self`) — the unary mirror of how `+` consults `Add`.
                 if t.is_numeric()
@@ -626,7 +621,7 @@ impl Checker {
                 }
             }
             UnaryOp::Not => {
-                if t != Ty::Bool && !t.is_unknown() {
+                if !self.fits_slot(&Ty::Bool, &t) {
                     self.error(inner.span, format!("'not' expects bool, found {t}"));
                 }
                 Ty::Bool
@@ -769,6 +764,27 @@ impl Checker {
         r
     }
 
+    /// Whether `l OP r` holds only for two operands of one type, so an open side takes the other's.
+    /// A comparison and a bitwise operator always; arithmetic (whose operator protocols are
+    /// `(self, Self) -> Self`) when the known side has the operator, unless it is a number or bytes,
+    /// which mix with another type.
+    fn operands_share_type(&self, op: BinaryOp, l: &Ty, r: &Ty) -> bool {
+        use BinaryOp::*;
+        let one_open = matches!(l, Ty::Var(_)) != matches!(r, Ty::Var(_));
+        let mixes = |t: &Ty| t.is_numeric() || matches!(t, Ty::Bytes | Ty::ByteArray);
+        match op {
+            Lt | LtEq | Gt | GtEq | Eq | NotEq => true,
+            BitAnd | BitOr | BitXor | Shl | Shr => one_open,
+            Add | Sub | Mul | Div | Mod => {
+                let known = if matches!(l, Ty::Var(_)) { r } else { l };
+                one_open
+                    && !mixes(known)
+                    && binary_protocol(op).is_some_and(|p| self.satisfies(known, p).is_ok())
+            }
+            And | Or | In => false,
+        }
+    }
+
     /// The type of `l OP r` for two inferred operand types; a bad pair reports at `lspan`. The one
     /// owner of the binary-operator typing rules: `infer_binary` calls it, and so does a compound
     /// assignment, because `x OP= v` is `x = x OP v` (owner rule U15).
@@ -785,7 +801,18 @@ impl Checker {
         // A comparison joins its two operands first (`?2 == f()` with `f() -> int!`); arithmetic
         // does not, so `1 + ?5` stays an error about `int?`.
         let (l, r) = if self.tyvars.borrow().any() {
-            if matches!(op, Lt | LtEq | Gt | GtEq | Eq | NotEq) {
+            // Beside an `Any` operand an open one is read as `Any`: it may turn out to be anything.
+            let any = |t: &Ty, side: &Ty| matches!(t, Ty::Var(_)) && self.is_any(side);
+            let (l, r) = (self.zonk(&l), self.zonk(&r));
+            let equality = matches!(op, Eq | NotEq);
+            let (l, r) = if equality && any(&l, &r) {
+                (r.clone(), r)
+            } else if equality && any(&r, &l) {
+                (l.clone(), l)
+            } else {
+                (l, r)
+            };
+            if self.operands_share_type(op, &l, &r) {
                 self.join_ty(&l, &r);
             }
             let l = self.pinning_value_ty(&l);
@@ -795,21 +822,23 @@ impl Checker {
             (l, r)
         };
         // A completely unbound operand variable has no operator decision to make: one clear error
-        // at its span, no lowering record, owner marked failed.
-        if matches!(l, Ty::Var(_)) {
+        // at its span, no lowering record, owner marked failed. The arms of `and` / `or` and
+        // the item of `in` bind an open operand themselves.
+        let slot_only = matches!(op, And | Or);
+        if !slot_only && op != In && matches!(l, Ty::Var(_)) {
             return self.unbound_use_error(lspan, &l);
         }
-        if matches!(r, Ty::Var(_)) {
+        if !slot_only && matches!(r, Ty::Var(_)) {
             return self.unbound_use_error(rspan, &r);
         }
         let either_unknown = l.is_unknown() || r.is_unknown();
         match op {
             And | Or => {
-                if l != Ty::Bool && !l.is_unknown() {
+                if !self.fits_slot(&Ty::Bool, &l) {
                     self.error(lspan, format!("logical operator expects bool, found {l}"));
                     self.fail_owners_of_ty(&l);
                 }
-                if r != Ty::Bool && !r.is_unknown() {
+                if !self.fits_slot(&Ty::Bool, &r) {
                     self.error(rspan, format!("logical operator expects bool, found {r}"));
                     self.fail_owners_of_ty(&r);
                 }
@@ -934,7 +963,7 @@ impl Checker {
     }
 
     /// A Python-style chained comparison (`a < b <= c`, TICKET-077): infers each operand exactly
-    /// once, then judges every adjacent pair through [`Self::compare_pair`]. Per DEC-034, the
+    /// once, then judges every adjacent pair through [`Self::binary_result`], as one `a < b`. Per DEC-034, the
     /// expected-type hint is re-installed before EVERY operand, uniformly, exactly as
     /// `infer_binary` does for a pair.
     pub(super) fn infer_compare_chain(&mut self, operands: &[Expr], ops: &[BinaryOp]) -> Ty {
@@ -948,13 +977,13 @@ impl Checker {
             .collect();
         self.expected_hint = None;
         for i in 0..ops.len() {
-            self.compare_pair(
-                ops[i],
-                &tys[i],
-                &tys[i + 1],
-                operands[i].span,
-                operands[i + 1].span,
-            );
+            // `binary_result` gives `bool`, or `Unknown` once it reported an operand of unknown type:
+            // the next pair reads that same operand.
+            let (l, r) = (tys[i].clone(), tys[i + 1].clone());
+            let t = self.binary_result(ops[i], l, r, operands[i].span, operands[i + 1].span);
+            if t.is_unknown() {
+                break;
+            }
         }
         Ty::Bool
     }
@@ -1109,6 +1138,9 @@ impl Checker {
                 if let Some(verdict) = self.builtin_contains_verdict(r, l) {
                     // List, Set, Map, str, bytes, bytearray: one needle rule shared with the
                     // `Contains` bound and `contains()`.
+                    if verdict.is_err() && matches!(self.zonk(l), Ty::Var(_)) {
+                        return self.unbound_use_error(lspan, l);
+                    }
                     if !either_unknown && let Err(why) = verdict {
                         let [l_s, r_s] = Ty::render_distinct([l, r]);
                         let tail = why.map_or(String::new(), |w| format!(" — {w}"));
@@ -1118,6 +1150,8 @@ impl Checker {
                         );
                         self.fail_owners_of_ty(l);
                         self.fail_owners_of_ty(r);
+                    } else {
+                        self.defer_list_eq(r, lspan);
                     }
                     return Ty::Bool;
                 }
@@ -1156,7 +1190,7 @@ impl Checker {
                     | other @ Ty::Var(_) => {
                         // `Contains` protocol: a struct/enum with `contains(self, item) -> bool`.
                         if let Some(item) = self.contains_item_ty(other) {
-                            if !either_unknown && !self.join_ty(&item, l) {
+                            if !either_unknown && !self.join_ty(&item, l) && !self.is_any(&item) {
                                 let [l_s, r_s] = Ty::render_distinct([l, r]);
                                 self.error(
                                     lspan,

@@ -316,6 +316,21 @@ impl Checker {
             }
         }
         let target = matches!(mode, BindMode::Target(_));
+        // A variant or tuple pattern tests a shape that an open type does not have yet.
+        let tests_shape = match pattern {
+            Pattern::Variant { .. } | Pattern::Tuple(_) | Pattern::Carrier { .. } => true,
+            Pattern::Ident(name, ..) => {
+                matches!(self.bare_pattern_name(name), BareName::Imported { .. })
+            }
+            Pattern::Wildcard | Pattern::Literal(_) | Pattern::Range { .. } | Pattern::Or(_) => {
+                false
+            }
+        };
+        if tests_shape && !target && matches!(self.zonk(ty), Ty::Var(_)) {
+            self.unbound_use_error(span, ty);
+            self.declare_pattern_names_unknown(pattern);
+            return false;
+        }
         match pattern {
             Pattern::Wildcard => true,
             Pattern::Ident(name, bind_span, id) => {
@@ -398,7 +413,7 @@ impl Checker {
             }
             Pattern::Literal(lit) => {
                 let lit_ty = lit_pattern_ty(lit);
-                if !ty.is_unknown() && &lit_ty != ty.scalar() {
+                if !self.fits_slot(&lit_ty, ty.scalar()) {
                     self.error(
                         span,
                         format!("literal of type {lit_ty} cannot match a value of type {ty}"),
@@ -409,7 +424,7 @@ impl Checker {
             Pattern::Range { .. } => {
                 self.reject_empty_range(pattern, span);
                 // A range sub-pattern is int-only and always refutable.
-                if !ty.is_unknown() && ty.scalar() != &Ty::Int {
+                if !self.fits_slot(&Ty::Int, ty.scalar()) {
                     self.error(
                         span,
                         format!("range pattern cannot match a value of type {ty}"),

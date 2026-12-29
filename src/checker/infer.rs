@@ -119,7 +119,7 @@ impl Checker {
                     for field in fields {
                         let fty = self.infer_value(field);
                         if let Some(what) = slots.next()
-                            && !matches!(fty, Ty::Int | Ty::Unknown)
+                            && !self.fits_slot(&Ty::Int, &fty)
                         {
                             self.error(
                                 field.span,

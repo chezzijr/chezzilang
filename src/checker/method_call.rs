@@ -5,7 +5,6 @@ use super::expr::NativeHandleMethod;
 use super::expr::RWSHARED_VIEWS;
 use super::expr::callable_slots;
 use super::expr::concurrent_type_has;
-use super::tyvar::has_var;
 use super::*;
 use crate::base::builtin_method::RwSharedPrim;
 
@@ -164,9 +163,18 @@ impl Checker {
     /// `c.contains(item)` on a built-in container: the needle rule of `item in c` and of the
     /// `Contains[X]` bound ([`Self::builtin_contains_verdict`]). `None` when `recv` is not one.
     fn builtin_contains(&mut self, recv: &Ty, item: &Expr, span: Span) -> Option<Ty> {
+        let item_span = item.span;
         let item = self.infer(item);
-        match self.builtin_contains_verdict(recv, &item)? {
-            Ok(()) => {}
+        let verdict = self.builtin_contains_verdict(recv, &item)?;
+        let item = match verdict {
+            Ok(()) => item,
+            Err(_) => self.default_present_var(item),
+        };
+        match verdict {
+            Ok(()) => self.defer_list_eq(recv, span),
+            Err(None) if matches!(self.zonk(&item), Ty::Var(_)) => {
+                self.unbound_use_error(item_span, &item);
+            }
             Err(None) => {
                 let [i_s, r_s] = Ty::render_distinct([&item, recv]);
                 self.error(span, format!("cannot test membership of {i_s} in {r_s}"));
@@ -908,17 +916,10 @@ impl Checker {
                     self.check_args_sig_coll(method, &sig, &args, span);
                     // A `Set[T]` element must be `Hashable`: an open element var pinned to a
                     // non-hashable type (e.g. float) by an insert is rejected here.
-                    let elem_z = self.zonk(&elem);
                     if method == "insert"
                         && let Some(arg) = args.first()
                     {
-                        if has_var(&elem_z) {
-                            self.defer_hashable(elem_z, arg.span, "set element type");
-                        } else if !elem_z.is_unknown()
-                            && let Some(why) = self.key_ty_reject(&elem_z)
-                        {
-                            self.error(arg.span, format!("set element type {why}"));
-                        }
+                        self.check_hashable(&elem, arg.span, "set element type");
                     }
                     return sig.ret;
                 }

@@ -108,3 +108,28 @@ test fn aoc_bucket_shape_checks_and_runs() {
     buckets[i].push((3, 4))
     assert buckets[i] == [(3, 4)]
 }
+
+fn count_triangles(matrix: List[List[str]]) -> int {
+    rows, cols := matrix.len(), matrix[0].len()
+    buckets := [[] for _ in 0..(rows + cols - 1)]
+    count := 0
+    for r in 0..rows {
+        for c in 0..cols {
+            i := r - c
+            if matrix[r][c] == "#" {
+                for r0, c0 in buckets[i] {
+                    if matrix[r][c] == matrix[r0][c] == matrix[r][c0] {
+                        count += 1
+                    }
+                }
+                buckets[i].push((r, c))
+            }
+        }
+    }
+    return count
+}
+
+test fn an_open_loop_variable_indexes_before_the_push() {
+    assert count_triangles([["#", "#", "#"], ["#", "#", "#"], ["#", "#", "#"]]) == 5
+    assert count_triangles([["#", "."], [".", "#"]]) == 0
+}

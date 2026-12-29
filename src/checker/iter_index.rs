@@ -530,6 +530,34 @@ impl Checker {
         leaves
     }
 
+    /// An open scrutinee takes the type its arms name: a literal arm its scalar, a range arm `int`,
+    /// a tuple arm a tuple of open elements. A variant arm names none, so the scrutinee stays open.
+    fn shape_scrutinee(&mut self, ty: Ty, patterns: &[&Pattern]) -> Ty {
+        if !matches!(ty, Ty::Var(_)) {
+            return ty;
+        }
+        for h in pattern_heads(patterns) {
+            match h {
+                Pattern::Literal(lit) => {
+                    self.join_ty(&lit_pattern_ty(lit), &ty);
+                }
+                Pattern::Range { .. } => {
+                    self.join_ty(&Ty::Int, &ty);
+                }
+                Pattern::Tuple(subs) if !subs.is_empty() => {
+                    self.shape_tuple_pattern(h, &ty);
+                }
+                Pattern::Tuple(_)
+                | Pattern::Ident(..)
+                | Pattern::Variant { .. }
+                | Pattern::Wildcard
+                | Pattern::Or(_)
+                | Pattern::Carrier { .. } => {}
+            }
+        }
+        self.zonk(&ty)
+    }
+
     /// How a `match` is being checked, derived from the scrutinee's type.
     ///
     /// `patterns` are the arms' top-level patterns — used ONLY to recover exhaustiveness when the
@@ -541,6 +569,7 @@ impl Checker {
         let sty = self.infer(scrutinee);
         let sty = self.close_operand(m, sty);
         let sty = self.default_present_var(sty);
+        let sty = self.shape_scrutinee(sty, patterns);
         if matches!(sty, Ty::Var(_)) {
             self.unbound_use_error(scrutinee.span, &sty);
             return MatchKind::Skip;
@@ -630,20 +659,7 @@ impl Checker {
         patterns: &[&Pattern],
         span: Span,
     ) -> MatchKind {
-        // Flatten top-level or-alternatives into a flat head list.
-        let mut heads: Vec<&Pattern> = Vec::new();
-        for p in patterns {
-            match p {
-                Pattern::Or(alts) => heads.extend(alts.iter()),
-                other @ Pattern::Ident(..)
-                | other @ Pattern::Variant { .. }
-                | other @ Pattern::Tuple(_)
-                | other @ Pattern::Literal(_)
-                | other @ Pattern::Range { .. }
-                | other @ Pattern::Wildcard
-                | other @ Pattern::Carrier { .. } => heads.push(other),
-            }
-        }
+        let heads = pattern_heads(patterns);
         let mut lit_ty: Option<Ty> = None;
         // The kind word of the FIRST structural arm seen (`"tuple"` / `"variant"`), if any.
         let mut structural: Option<&'static str> = None;
@@ -763,4 +779,22 @@ impl Checker {
         let map = struct_param_map(info, targs);
         Some(info.fields.iter().map(|(_, t)| subst(t, &map)).collect())
     }
+}
+
+/// The arm patterns with top-level or-alternatives flattened.
+fn pattern_heads<'p>(patterns: &[&'p Pattern]) -> Vec<&'p Pattern> {
+    let mut heads: Vec<&Pattern> = Vec::new();
+    for p in patterns {
+        match p {
+            Pattern::Or(alts) => heads.extend(alts.iter()),
+            other @ Pattern::Ident(..)
+            | other @ Pattern::Variant { .. }
+            | other @ Pattern::Tuple(_)
+            | other @ Pattern::Literal(_)
+            | other @ Pattern::Range { .. }
+            | other @ Pattern::Wildcard
+            | other @ Pattern::Carrier { .. } => heads.push(other),
+        }
+    }
+    heads
 }

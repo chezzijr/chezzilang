@@ -599,7 +599,7 @@ impl Checker {
                 self.expect_bool(cond, "assert condition");
                 if let Some(m) = msg {
                     let t = self.infer_value(m);
-                    if t != Ty::Str && !t.is_unknown() {
+                    if !self.fits_slot(&Ty::Str, &t) {
                         self.error(m.span, format!("assert message must be str, found {t}"));
                     }
                 }

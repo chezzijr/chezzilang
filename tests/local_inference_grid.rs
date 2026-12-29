@@ -543,3 +543,246 @@ fn grid_resolving_uses_accept() {
         write_run_prints(&t, &format!("{name}_run.chz"), src, want);
     }
 }
+
+/// A use whose slot takes one type: `(name, element literal, body reading the open value x)`. The
+/// body of each cell runs before the binding's element type is known.
+const ONE_TYPE_USES: &[(&str, &str, &str)] = &[
+    (
+        "open_list_search",
+        "1",
+        "s := []\nprint(s.contains(x), x in s)\ns.push(x)",
+    ),
+    (
+        "open_set_search",
+        "1",
+        "s := Set()\nprint(s.contains(x), x in s)\ns.insert(x)",
+    ),
+    (
+        "open_map_search",
+        "1",
+        "s := {}\nprint((x, 1) in s)\ns[(x, 1)] = 1",
+    ),
+    (
+        "any_in_then_index",
+        "1",
+        "l: List[Any] = [1]\nprint(x in l, l.contains(x), [1, 2][x])",
+    ),
+    (
+        "any_equal_then_index",
+        "1",
+        "a: Any = 1\nprint(x == a, a != x, [1, 2][x])",
+    ),
+    ("user_contains", "1", "s := Holder(1)\nprint(s.contains(x))"),
+    ("list_index", "1", "print([1, 2][x])"),
+    ("str_index", "1", "print(\"ab\"[x])"),
+    ("index_assign", "1", "l := [1, 2]\nl[x] = 5\nprint(l)"),
+    ("index_compound", "1", "l := [1, 2]\nl[x] += 5\nprint(l)"),
+    ("range_end", "1", "for i in 0..x { print(i) }"),
+    ("range_start", "1", "for i in x..3 { print(i) }"),
+    ("slice", "1", "print([1, 2][x..])"),
+    ("channel_capacity", "1", "ch := Channel[int](x)\nch.close()"),
+    ("format_width", "1", "print(\"{1:{x}}\")"),
+    ("if", "true", "if x { print(1) }"),
+    ("if_expression", "true", "print(if x: 1 else: 2)"),
+    ("while", "true", "while x { break }"),
+    ("assert", "true", "assert x"),
+    ("assert_message", "\"m\"", "assert true, x"),
+    (
+        "match_guard",
+        "true",
+        "match 1 {\nn if x: print(n)\n_: print(0)\n}",
+    ),
+    (
+        "comprehension_guard",
+        "true",
+        "print([1 for _ in 0..2 if x])",
+    ),
+    ("not", "true", "print(not x)"),
+    ("and", "true", "print(x and true)"),
+    ("or", "true", "print(false or x)"),
+    ("less", "1", "print(x < 1)"),
+    ("equal", "1", "print(1 == x)"),
+    ("compare_chain", "1", "print(0 < x < 5)"),
+    ("shift", "1", "print(1 << x)"),
+    ("bit_and", "1", "print(x & 1)"),
+    ("str_concat", "\"a\"", "print(\"s\" + x)"),
+    ("in_list", "1", "print(x in [1])"),
+    ("in_set", "1", "print(x in {1})"),
+    ("in_map", "1", "print(x in {1: 2})"),
+    ("in_str", "\"a\"", "print(x in \"abc\")"),
+    ("list_contains", "1", "print([1].contains(x))"),
+    ("set_contains", "1", "print({1}.contains(x))"),
+    ("map_read", "1", "print({1: 2}[x])"),
+    ("map_assign", "1", "m := {1: 2}\nm[x] = 3\nprint(m)"),
+    ("map_compound", "1", "m := {1: 2}\nm[x] += 3\nprint(m)"),
+    ("map_literal_key", "1", "print({x: 1})"),
+    ("set_literal", "1", "print({1, x})"),
+    (
+        "match_literal",
+        "1",
+        "match x {\n1: print(1)\n_: print(0)\n}",
+    ),
+    (
+        "match_range",
+        "1",
+        "match x {\n0..5: print(1)\n_: print(0)\n}",
+    ),
+    (
+        "match_tuple",
+        "(1, 2)",
+        "match x {\n(1, b): print([1, 2, 3][b])\n_: print(0)\n}",
+    ),
+    (
+        "nested_literal",
+        "1",
+        "match (x, 1) {\n(1, _): print(1)\n_: print(0)\n}",
+    ),
+    ("any_slot_then_index", "1", "print(x)\nprint([1, 2][x])"),
+    (
+        "any_param_then_index",
+        "1",
+        "show(None ?? x)\nprint([1, 2][x])",
+    ),
+    ("any_let_then_index", "1", "a: Any = x\nprint(a, [1, 2][x])"),
+    (
+        "tuple_parts",
+        "(1, 0)",
+        "a, b := x\nprint([1, 2][a], [1, 2][b])",
+    ),
+];
+
+/// Ways an open binding hands out its element: `(name, binding, loop head, fixing statement)`.
+const OPEN_SOURCES: [(&str, &str, &str, &str); 5] = [
+    ("list", "b := []", "for x in b", "b.push(E)"),
+    (
+        "nested_list",
+        "b := [[] for _ in 0..2]",
+        "for x in b[0]",
+        "b[0].push(E)",
+    ),
+    ("set", "b := Set()", "for x in b", "b.insert(E)"),
+    ("map_key", "b := {}", "for x, _ in b", "b[E] = 1"),
+    ("map_value", "b := {}", "for _, x in b", "b[1] = E"),
+];
+
+/// Every use x every source is one function of one program: the uses run on the second round, after
+/// the element type was fixed, so the output shows that the checker's answer holds at run time.
+#[test]
+fn a_one_type_slot_fixes_an_open_value_before_its_binding_does() {
+    let t = TmpDir::new();
+    let mut src = String::from(
+        "fn show(a: Any) { print(a) }\nstruct Holder {\nv: int\nfn contains(self, x: int) -> bool { return x == self.v }\n}\n",
+    );
+    for (use_name, elem, body) in ONE_TYPE_USES {
+        for (source, binding, head, fix) in OPEN_SOURCES {
+            let fix = fix.replace('E', elem);
+            src.push_str(&format!(
+                "fn {use_name}_via_{source}() {{\n{binding}\nfor _ in 0..2 {{\n{head} {{\n{body}\n}}\n{fix}\n}}\n}}\n{use_name}_via_{source}()\n"
+            ));
+        }
+    }
+    let p = t.write("one_type_slots.chz", &src);
+    let out = run(&p);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// The type a slot fixes is the binding's type: another one is a mismatch at the later use.
+#[test]
+fn a_one_type_slot_conflicts_with_a_later_type() {
+    let t = TmpDir::new();
+    for (name, use_x, later) in [
+        ("index", "print([1, 2][x])", "\"s\""),
+        ("condition", "if x { print(1) }", "1"),
+        ("not", "print(not x)", "1"),
+        ("membership", "print(x in \"abc\")", "1"),
+        ("chain", "print(0 < x < 5)", "\"s\""),
+        ("literal", "match x {\n1: print(1)\n_: print(0)\n}", "\"s\""),
+    ] {
+        let src = format!("fn f() {{\nb := []\nfor x in b {{ {use_x} }}\nb.push({later})\n}}\n");
+        let p = t.write(&format!("conflict_{name}.chz"), &src);
+        let (text, n) = errors_json(&p);
+        let line = src.lines().position(|l| l.starts_with("b.push")).unwrap() + 1;
+        assert_eq!(n, 1, "{name}: {text}");
+        assert!(text.contains(&format!("\"line\":{line}")), "{name}: {text}");
+    }
+}
+
+/// `print` decides nothing, so a list that is only printed never gets an element type.
+#[test]
+fn an_any_slot_leaves_the_binding_unresolved() {
+    let t = TmpDir::new();
+    let p = t.write(
+        "only_any.chz",
+        "fn f() {\nb := []\nfor x in b { print(x) }\n}\n",
+    );
+    let (text, n) = errors_json(&p);
+    assert_eq!(n, 1, "{text}");
+    assert!(
+        text.contains("\"line\":2") && text.contains("cannot infer the element type of `b`"),
+        "{text}"
+    );
+}
+
+/// A slot that takes several types fixes none, and an unhashable key is still found.
+#[test]
+fn an_ambiguous_use_says_the_type_is_not_known() {
+    let t = TmpDir::new();
+    let unknown = "type is not known here";
+    for (name, use_x, later, want) in [
+        ("add_int", "print(x + 1)", "1", unknown),
+        ("negate", "print(-x)", "1", unknown),
+        ("in_bytes", "print(x in b\"ab\")", "1", unknown),
+        ("method", "print(x.len())", "[1]", unknown),
+        ("chain", "print(x < x < x)", "1", unknown),
+        (
+            "nested_variant",
+            "match x {\n(Some(a), 1): print(a)\n_: print(0)\n}",
+            "(?1, 1)",
+            unknown,
+        ),
+        ("index_assign", "x[0] = 1", "[1]", unknown),
+        (
+            "map_key",
+            "print({x: 1})",
+            "1.5",
+            "map key type must implement Hashable",
+        ),
+        (
+            "set_elem",
+            "print({x})",
+            "1.5",
+            "set element type must implement Hashable",
+        ),
+    ] {
+        let src = format!("fn f() {{\nb := []\nfor x in b {{ {use_x} }}\nb.push({later})\n}}\n");
+        let p = t.write(&format!("ambiguous_{name}.chz"), &src);
+        let (text, n) = errors_json(&p);
+        assert_eq!(n, 1, "{name}: {text}");
+        assert!(text.contains(want), "{name}: {text}");
+    }
+}
+
+/// A search accepted while the element type is open still asks the element's conditional `eq`.
+#[test]
+fn an_open_list_search_asks_eq_once_the_type_is_known() {
+    let t = TmpDir::new();
+    let prelude = "import Eq, Comparable from std.cmp\nstruct Tag { n: int }\nstruct Cond[T](Eq) {\nv: T\nfn eq(self, other: Cond[T]) -> bool where T: Comparable { return true }\n}\n";
+    for (name, search) in [("method", "s.contains(x)"), ("operator", "x in s")] {
+        for (elem, want) in [("Cond(Tag(1))", 1), ("Cond(1)", 0)] {
+            let src = format!(
+                "{prelude}fn f() {{\nb := []\ns := []\nfor x in b {{ print({search}) }}\nb.push({elem})\ns.push({elem})\n}}\n"
+            );
+            let (text, n) = errors_json(&t.write(&format!("open_eq_{name}_{want}.chz"), &src));
+            assert_eq!(n, want, "{name} {elem}: {text}");
+            assert_eq!(
+                text.contains("cannot search this list"),
+                want == 1,
+                "{name} {elem}: {text}"
+            );
+        }
+    }
+}
