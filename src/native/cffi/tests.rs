@@ -63,7 +63,7 @@ fn width_ranges_come_from_rust_bounds() {
 /// then moved into a `CallbackClosure` and into the `callback_closures` `Vec` (which can
 /// reallocate). A by-value `Cif` relocated → dangling pointer → SIGSEGV in libffi's
 /// `classify_argument` (layout-dependent, so it slipped past the 3-engine `ffi_qsort` goldens but
-/// crashed `chezzi run examples/ffi_qsort.chz`). The fix `Box`es the `Cif`; this pins the address
+/// crashed `chezzi run examples/ffi/ffi_qsort.chz`). The fix `Box`es the `Cif`; this pins the address
 /// across exactly those moves. A by-value `Cif` here makes this assertion fail.
 #[test]
 fn boxed_callback_cif_address_is_stable_across_moves() {

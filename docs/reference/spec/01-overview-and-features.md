@@ -212,7 +212,7 @@ default `iter()` returns self).
   `.iter()`, which returns a cursor: the collection plus a place in it, read one item per step and typed as
   `Iterator[T]`, with `.next() -> T?` (a present value, then `None` on every later call). A plain
   `list` can therefore feed the same adapter pipeline as a hand-written iterator
-  (`examples/iterable.chz`).
+  (`tests/golden/collections/iterable.chz`).
 - A generator, a user `next`-struct, and a struct with only `iter(self) -> Iterator[E]` all satisfy
   `[S: Iterable[T]]`.
 - `Iterable[T]` is usable in **type position** as well as a bound: `fn f(xs: Iterable[int])` accepts

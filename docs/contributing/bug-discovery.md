@@ -28,7 +28,7 @@ The remedy has two parts:
 
 | oracle | where | what it catches |
 |---|---|---|
-| Golden suite | `assert_golden_out` / `golden_entry*` (`src/vm/golden_tests/`), golden `examples/*.chz` + `.expected` | a change from a literal expected output |
+| Golden suite | `assert_golden_out` / `golden_entry*` (`src/vm/golden_tests/`), `examples/` and `tests/golden/` programs + `.expected` | a change from a literal expected output |
 | Two-worker-count differential | `tests/chezzi_threads_cli.rs` | a verdict on `tests/chz` that changes between the default worker count and `CHEZZI_THREADS=2` |
 | Ported Go test/chan | `tests/chz/go/` (`NOTICE`) | channel behavior that drifts from Go on Go's own programs |
 | Grammar conformance | `docs/reference/grammar.bnf`, `src/conformance.rs`, `tests/corpus/`, `cargo test conformance` | parser drift from the grammar (syntax only) |
@@ -260,7 +260,7 @@ contract as `difftest` (gaps rows **W7-34**, **W7-35**). Only `HostPanic` and `C
 1. random UTF-8-ish byte strings;
 2. a token-alphabet sampler over keyword, punctuation and operator spellings, plus random identifiers,
    numbers, newlines and braces (reaches deep parser states);
-3. raw-byte mutation of the `examples/*.chz` corpus (byte flips, truncation, duplicated or removed
+3. raw-byte mutation of the `examples/` and `tests/golden/` programs (byte flips, truncation, duplicated or removed
    lines, inserted braces, colons and indentation).
 
 A finding reports the seed and the raw input (there is no shrink pass). Reproduce it with
@@ -490,7 +490,7 @@ runs `BASELINE_REPS = 5` unseeded reps at the worker count of the job it judges.
   stay live.
 - Reps that disagree on rc, time out or panic mark the target `UNSTABLE`, and the sweep skips it.
 - `target_for` loads each sibling `.expected`; sampling alone decides whether the output check is
-  trusted. `corpus()` includes each `examples/*.chz` with a sibling `.expected` and a concurrency
+  trusted. `corpus()` includes each `examples/` and `tests/golden/` program with a sibling `.expected` and a concurrency
   keyword.
 - `KNOWN_TARGETS` (`src/schedfuzz/mod.rs`) skips targets by file name on a default sweep (no
   `--program`), each citing its gaps row: **W15-4** (output crosses a `spawn`/`Executor` boundary, the
@@ -523,7 +523,7 @@ every wait kind. A wait that replays exactly stays in `FIXTURES`; seeded mode ad
 queue or park path. The W15-10 waits stay rate fixtures in `tests/sched_seed/open/`. A fix that makes
 one exact ships only if unseeded runs pay nothing: release, interleaved, n >= 5,
 `tests/shared_update_contention.rs`, `benches/sched/rendezvous_pingpong.chz` and
-`examples/primes_parallel.chz` at T=1/2/0 inside base's spread. TICKET-209 measured both candidate
+`examples/concurrency/primes_parallel.chz` at T=1/2/0 inside base's spread. TICKET-209 measured both candidate
 fixes outside that spread: a direct `Shared` guard hand-off cost 7.6× at T=1 (225 ms vs 29 ms), the
 exact nursery-join fix about 2× (67 ms vs 34 ms).
 

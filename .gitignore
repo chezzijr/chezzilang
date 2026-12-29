@@ -7,8 +7,8 @@
 # local scratch / bug-repro scripts (not part of the project)
 /playground/
 
-# scratch dir written by examples/fs_mutations.chz (self-cleaning; this guards a crashed run)
-/examples/.fs_scratch
+# scratch dir written by tests/golden/stdlib/fs_mutations.chz (self-cleaning; this guards a crashed run)
+/tests/.fs_scratch
 
 # Library Checker clone + generated cases and solution outputs for judge/run.chz. Never committed.
 /judge/vendor/

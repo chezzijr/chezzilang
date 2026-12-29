@@ -1,5 +1,5 @@
 # tests/chz/suites/operators_test.chz — operator overloading via the numeric protocols, dogfooded with
-# `assert` (the print-and-golden twin is examples/operators.chz).
+# `assert` (the print-and-golden twin is examples/basics/operators.chz).
 
 import Eq from std.cmp
 import Add, Mul, Sub from std.ops

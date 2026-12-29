@@ -8,7 +8,7 @@
 //!    spellings (mirroring `src/lexer/mod.rs`) plus random identifiers, numbers, newlines and
 //!    leading-space indentation, joined by weighted random draws to reach deep parser states. Not
 //!    grammar-balanced on purpose.
-//! 3. **Structure-aware raw-byte mutation** of a corpus example (`examples/*.chz`): byte flips,
+//! 3. **Structure-aware raw-byte mutation** of a corpus program (`examples/`, `tests/golden/`): byte flips,
 //!    truncation, duplicated / removed lines, inserted braces / colons / indentation. Byte-level,
 //!    not AST. If the corpus is empty it falls back to strategy 2.
 //!

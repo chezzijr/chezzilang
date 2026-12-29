@@ -75,9 +75,10 @@ The full text of every convention, moved out of `AGENTS.md` (which every agent t
   (don't reach for Rust just because a test expects a panic). **Fall back to Rust `#[cfg(test)]` ONLY
   for what `assert` genuinely can't express:** compile-time checker diagnostics (`rejects`/`ok`),
   token/AST/bytecode/GC internals, gc-stress rooting (`run_capture_stress`), and concurrency
-  timing/scheduler behavior. Golden `examples/*.chz` + `.expected` stay fine for print-shape demos:
-  `tests/examples_golden.rs` runs EVERY example that has a `.expected` (discovered from disk); an
-  example whose prints race declares `# golden: unordered` in its header, one that pins stderr
+  timing/scheduler behavior. A golden `tests/golden/<topic>/*.chz` + `.expected` stays fine for a print shape;
+  `examples/` holds only demos that a reader learns from (`examples/README.md`).
+  `tests/examples_golden.rs` runs EVERY program of both trees that has a `.expected` (discovered from disk); a
+  program whose prints race declares `# golden: unordered` in its header, one that pins stderr
   `# golden: stderr`, and one that exits non-zero `# golden: exit <code>` (the exit status is
   checked in every mode, so a program that prints the right output and then faults fails).
   **That one runner is the owner of every example golden.** Do not add a

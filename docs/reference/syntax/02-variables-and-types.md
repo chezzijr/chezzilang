@@ -285,7 +285,7 @@ A closure captures only the names its body references (its free variables).
 - a **nested `fn` declaration** (below): `fn bump() { n = n + 1 }`
 
 To freeze a value, capture a fresh copy: `snap := x`, then capture `snap`.
-Runnable demo: [`examples/closure_capture_scopes.chz`](../../../examples/closure_capture_scopes.chz).
+Runnable demo: [`examples/basics/closure_capture_scopes.chz`](../../../examples/basics/closure_capture_scopes.chz).
 
 ### Nested function declarations
 

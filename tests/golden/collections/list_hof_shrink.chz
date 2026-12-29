@@ -1,0 +1,31 @@
+# tests/golden/collections/list_hof_shrink.chz — map/filter/fold read the list live, as a `for` does: up to its length
+# at the start, and they stop early when a callback makes the list shorter.
+
+xs := [1, 2, 3, 4, 5]
+fn dbl(x: int) -> int {
+    _ := xs.pop()
+    return x * 2
+}
+print(xs.map(dbl))   # 3 pops leave [1, 2] -> [2, 4, 6]
+
+ys := [1, 2, 3, 4, 5]
+fn even(x: int) -> bool {
+    _ := ys.pop()
+    return x % 2 == 0
+}
+print(ys.filter(even))   # 1, 2, 3 are tested -> [2]
+
+zs := [1, 2, 3, 4, 5]
+fn add(acc: int, x: int) -> int {
+    _ := zs.pop()
+    return acc + x
+}
+print(zs.fold(0, add))   # 1 + 2 + 3 -> 6
+
+# Growing the receiver during the callback does not extend the loop.
+gs := [1, 2, 3]
+fn grow(x: int) -> int {
+    gs.push(99)
+    return x
+}
+print(gs.map(grow))   # the length at the start is 3 -> [1, 2, 3]

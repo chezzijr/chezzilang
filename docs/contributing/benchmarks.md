@@ -26,7 +26,7 @@ The other files in `benches/chz/` have no CPython twin: `./target/release/chezzi
 |---|---|---|
 | `benches/chz/`, `benches/py/` | one bench per file; each pair prints the same stdout | `run.chz`, or by hand |
 | `benches/go/`, `benches/maxrss.py` | Go twins for peak RSS | `RUNS=3 python3 benches/maxrss.py <cmd>` |
-| `benches/go/`, `benches/rust/`, `benches/py/` `nursery_fanout` | ancestor twins of `examples/primes_parallel.chz` | sweep against `chezzi run --threads=N` |
+| `benches/go/`, `benches/rust/`, `benches/py/` `nursery_fanout` | ancestor twins of `examples/concurrency/primes_parallel.chz` | sweep against `chezzi run --threads=N` |
 | `benches/sched/` | scheduler cost shapes (no CPython twin) | `CHEZZI_THREADS=4 ./target/release/chezzi run benches/sched/<x>.chz` |
 | `benches/box/`, `benches/shared_map/` | `RwShared` / shared-map costs | by hand |
 

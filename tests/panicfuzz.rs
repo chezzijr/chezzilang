@@ -25,27 +25,6 @@ fn config() -> Config {
     c
 }
 
-/// Load the `examples/*.chz` corpus as raw bytes (for the structure-aware mutation generator).
-fn load_corpus() -> Vec<Vec<u8>> {
-    // Sort by filename so the seed->base-example mapping (and thus the gate's input set) is
-    // stable across machines — `read_dir` order is filesystem-defined.
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples");
-    let mut paths: Vec<std::path::PathBuf> = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(&dir) {
-        for e in entries.flatten() {
-            let p = e.path();
-            if p.extension().and_then(|s| s.to_str()) == Some("chz") {
-                paths.push(p);
-            }
-        }
-    }
-    paths.sort();
-    paths
-        .into_iter()
-        .filter_map(|p| std::fs::read(&p).ok())
-        .collect()
-}
-
 // ---------------------------------------------------------------------------
 // Non-tautology guard — prove `classify` actually distinguishes the four cases.
 // ---------------------------------------------------------------------------
@@ -237,7 +216,7 @@ fn fuzz_range_cfg(cfg: &Config, corpus: &[Vec<u8>], start: u64, end: u64) {
 #[test]
 fn fuzz_no_panics_seeds_0_2000() {
     let cfg = config();
-    let corpus = load_corpus();
+    let corpus = panicfuzz::load_corpus();
     assert!(!corpus.is_empty(), "examples corpus failed to load");
     fuzz_range_cfg(&cfg, &corpus, 0, 2000);
 }
@@ -254,13 +233,13 @@ fn fuzz_no_panics_seeds_0_2000() {
 fn fuzz_range_refuses_to_pass_over_zero_checks() {
     let mut cfg = config();
     cfg.timeout = Duration::from_millis(1);
-    fuzz_range_cfg(&cfg, &load_corpus(), 0, 2);
+    fuzz_range_cfg(&cfg, &panicfuzz::load_corpus(), 0, 2);
 }
 
 #[test]
 #[should_panic(expected = "harness error at seed")]
 fn fuzz_range_aborts_on_harness_error() {
     let cfg = Config::new("/nonexistent/chezzi-does-not-exist");
-    let corpus = load_corpus();
+    let corpus = panicfuzz::load_corpus();
     fuzz_range_cfg(&cfg, &corpus, 0, 5);
 }

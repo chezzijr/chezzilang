@@ -1,0 +1,4 @@
+runtime error (tests/golden/syntax/stack_trace.chz:12:12): division by zero
+  at divide (called at tests/golden/syntax/stack_trace.chz:16:12)
+  at compute (called at tests/golden/syntax/stack_trace.chz:20:11)
+  at main (called at tests/golden/syntax/stack_trace.chz:23:1)

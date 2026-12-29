@@ -108,8 +108,8 @@ fn start_logger(log: Channel[str]) {
   `select` picks `<-closed`). In a loop it fires on every pass; a guard switches it off. A closed send
   arm faults `"send on a closed channel"`.
 - See [`concurrency.md`](../concurrency/01-model.md) §6d,
-  [`examples/wait_select.chz`](../../../examples/wait_select.chz) and
-  [`examples/wait_send.chz`](../../../examples/wait_send.chz).
+  [`examples/concurrency/wait_select.chz`](../../../examples/concurrency/wait_select.chz) and
+  [`tests/golden/concurrency/wait_send.chz`](../../../tests/golden/concurrency/wait_send.chz).
 
 **Task boundary.** A task gets the parent's values by handle (M3.4), as a goroutine does: a captured
 local, an argument and a spawned receiver are the parent's own, so a write in the task is seen after

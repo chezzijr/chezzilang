@@ -1,0 +1,43 @@
+# Channel.close() + `for v in ch` golden: the canonical producer→consumer pipeline with clean
+# termination. The producer sends a fixed run of values then `close()`s the channel; the consumer
+# loops `for v in ch`, which drains every value and ENDS cleanly once the channel is closed-and-empty
+# (instead of deadlock-faulting on the next `recv`, the old behaviour). `try_send` is the safe partner
+# of `send`: it returns `false` after close rather than faulting.
+#
+# Regardless of invocation (`chezzi run` or `--parallel` — the same M:N engine either way), the
+# consumer parks on the empty channel until woken by the producer's `send`/`close`. The total is
+# order-independent (`1+2+3+4+5` sums the same no matter how the sends interleave with the drain),
+# so the golden holds under any interleaving.
+# Run with: chezzi run tests/golden/concurrency/parallel_channel_close.chz  (or --parallel, an accepted no-op alias)
+
+fn produce(ch: Channel[int]) {
+    for i in 1..6 {
+        ch.send(i)                      # 1, 2, 3, 4, 5
+    }
+    ch.close()                          # no more values — wakes the consumer
+}
+
+fn consume(ch: Channel[int], out: Channel[int]) {
+    total := 0
+    for v in ch {                        # drains 1..5, then ends cleanly on close
+        total = total + v
+    }
+    out.send(total)
+}
+
+fn main() {
+    ch := Channel[int]()
+    out := Channel[int]()
+    parallel {
+        spawn produce(ch)               # task[0] — runs inline, sends then closes
+        spawn consume(ch, out)          # task[1] — drains via `for v in ch`, reports the sum
+    }
+    print(out.recv())                   # 15, however the threads interleave
+
+    # `try_send` after close gives `!Closed` (never faults) — the safe, verbose partner of `send`.
+    done := Channel[int]()
+    done.close()
+    print(done.try_send(99))
+}
+
+main()

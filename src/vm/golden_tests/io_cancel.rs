@@ -1198,13 +1198,13 @@ fn reserved_receiver_method_turbofish_run_parity() {
 #[test]
 fn ffi_examples_do_not_hardcode_linux_soname() {
     let examples = [
-        "examples/ffi.chz",
-        "examples/ffi_ptr.chz",
-        "examples/ffi_int.chz",
-        "examples/ffi_qsort.chz",
-        "examples/ffi_qualified.chz",
-        "examples/ffi_str.chz",
-        "examples/ffi_struct.chz",
+        "examples/ffi/ffi.chz",
+        "tests/golden/ffi/ffi_ptr.chz",
+        "tests/golden/ffi/ffi_int.chz",
+        "examples/ffi/ffi_qsort.chz",
+        "tests/golden/ffi/ffi_qualified.chz",
+        "tests/golden/ffi/ffi_str.chz",
+        "examples/ffi/ffi_struct.chz",
     ];
     let mut offenders = Vec::new();
     for rel in examples {

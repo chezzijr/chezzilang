@@ -1,0 +1,38 @@
+# std.request demo (M9) — HTTP client (ureq + rustls).
+#
+# NOTE: this example makes a REAL network request, so it is NOT part of the golden/CI suite (its
+# output is non-deterministic). Run it manually:
+#     cargo run -- run examples/stdlib/request_demo.chz
+#
+# A non-2xx status is a normal ClientResponse (status carries the code); only transport/DNS/TLS failures
+# come back as an error. `body` is raw bytes; `text()` and `json()` read it. `headers` finds a name in
+# any spelling and gives an optional value.
+import std.request
+
+match request.get("https://example.com", headers={"accept": "text/html"}, timeout_ms=10000) {
+    ?resp {
+        print("status: {resp.status}")
+        match resp.headers.get("Content-Type") {
+            ?ct: print("content-type: " + ct)
+            None: print("content-type: (none)")
+        }
+        print("body bytes: {resp.body.len()}")
+    }
+    !e {
+        print("request failed: " + e.error())
+    }
+}
+
+# A body of any size, read while it comes.
+match request.stream("GET", "https://example.com") {
+    ?resp {
+        for line in resp.body.lines() {
+            print("first line: " + line)
+            break
+        }
+        resp.close()
+    }
+    !e {
+        print("request failed: " + e.error())
+    }
+}

@@ -1,7 +1,7 @@
-//! Every `examples/**/*.chz` that has a sibling `.expected` must produce it (2026-10-01).
+//! Every program in `examples/` and `tests/golden/` that has a sibling `.expected` must produce it.
 //!
 //! Before this test only hand-picked examples had a golden, so the other `.expected` files could
-//! drift unseen: `examples/executor_results.chz` crashed with `empty row` for weeks after TICKET-045
+//! drift unseen: `tests/golden/concurrency/executor_results.chz` crashed with `empty row` for weeks after TICKET-045
 //! changed `Task.done()`. The set of examples is discovered from disk, never listed here.
 //!
 //! Each example runs on the built `chezzi` binary from the repo root (some examples read
@@ -28,20 +28,6 @@ use child_end::end_within;
 use spread::spread_cells;
 
 const LIMIT: Duration = Duration::from_secs(30);
-
-fn goldens(dir: &Path, out: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(dir).expect("read examples dir") {
-        let path = entry.expect("dir entry").path();
-        if path.is_dir() {
-            goldens(&path, out);
-        } else if path.extension().is_some_and(|e| e == "expected") {
-            let src = path.with_extension("chz");
-            if src.is_file() {
-                out.push(src);
-            }
-        }
-    }
-}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
@@ -108,9 +94,8 @@ fn sorted(s: &str) -> Vec<&str> {
 #[test]
 fn every_example_with_an_expected_file_produces_it() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let mut srcs = Vec::new();
-    goldens(&root.join("examples"), &mut srcs);
-    srcs.sort();
+    let mut srcs = chezzi::native::std_embed::example_programs(&root);
+    srcs.retain(|src| src.with_extension("expected").is_file());
     assert!(
         srcs.len() > 100,
         "found only {} examples with a .expected",

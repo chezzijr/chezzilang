@@ -36,7 +36,7 @@ The agent implements directly. Ship working, tested code each session.
 
 1. Implement the milestone (types, logic, wiring) in its module.
 2. Add tests — **prefer Chezzi** (`tests/chz/`, see the testing-policy convention below); Rust
-   `#[cfg(test)]` only for what `assert` can't express; a golden `examples/*.chz` for print-shape demos.
+   `#[cfg(test)]` only for what `assert` can't express; a golden `tests/golden/<topic>/*.chz` for a print shape. `examples/` is only for demos.
 3. `cargo test` + run the milestone's `chezzi` subcommand to verify end-to-end.
 4. Update the docs, commit, move on.
 

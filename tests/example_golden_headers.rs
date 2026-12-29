@@ -1,15 +1,15 @@
 //! TICKET-233: a golden whose spawned prints are not ordered by a channel hand-off must declare
-//! `# golden: unordered`. Both examples below send on an unbounded channel, so no hand-off orders
+//! `# golden: unordered`. Both programs below send on an unbounded channel, so no hand-off orders
 //! the two tasks' prints, and both diverged from their `.expected` on the CLI (measured 2026-10-08,
 //! release, 40 runs each: `channel_block.chz` 3 at the default worker count and 2 at
 //! `CHEZZI_THREADS=2`; `parallel_cross_nursery_ok.chz` 2 at the default worker count).
 use std::path::Path;
 
-/// Whether `examples/<name>` declares `# golden: unordered` in its leading comment block, read the
+/// Whether `tests/golden/concurrency/<name>` declares `# golden: unordered` in its leading comment block, read the
 /// way `tests/examples_golden.rs` reads it.
 fn declares_unordered(name: &str) -> bool {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("examples")
+        .join("tests/golden/concurrency")
         .join(name);
     let src = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {name}: {e}"));
     src.lines()

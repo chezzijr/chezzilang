@@ -1,8 +1,8 @@
 # `tests/chz/` — native Chezzi test suite
 
 Behavior tests written **in Chezzi**, using the language's own `test "name" { }` + `assert`. This is
-the dedicated home for dogfooded behavior specs — kept separate from `examples/` (which holds
-print-and-golden demo programs, `*.chz` + `*.expected`).
+the dedicated home for dogfooded behavior specs — kept separate from `tests/golden/` (programs
+whose printed output is the test, `*.chz` + `*.expected`) and `examples/` (demos).
 
 ## Layout
 

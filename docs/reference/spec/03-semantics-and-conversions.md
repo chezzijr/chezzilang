@@ -216,7 +216,7 @@ alive, stores the resolved symbol as a `usize` (libloading `Symbol` is `!Send`) 
 per call (libffi `Cif` is `!Send`), so it is `Send + Sync`. Struct layouts and per-field offsets are
 rebuilt per call through `ffi_get_struct_offsets`, so the platform ABI is libffi's. A struct return
 uses a buffer of `max(struct_size, sizeof(ffi_arg))`. See `src/native/cffi.rs` and
-`examples/ffi*.chz`.
+`examples/ffi/`.
 
 **Still deferred:** `str` struct fields, cross-thread callbacks / VM re-entry (same-thread stored
 callbacks ship via `ffi.pin`/`ffi.unpin`), a GC-tracked auto-freed owned-buffer type +

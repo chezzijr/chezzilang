@@ -19,7 +19,7 @@ use std::time::Duration;
 pub enum TargetKind {
     /// A `tests/chz/**/*_test.chz` file, run as `chezzi test <file>`.
     ChzTest,
-    /// A `examples/*.chz` file, run as `chezzi run <file>`. `expected` is the sibling
+    /// A program of `examples/` or `tests/golden/`, run as `chezzi run <file>`. `expected` is the sibling
     /// `.expected` file's bytes, when the program's output is schedule-independent, else `None`.
     Program { expected: Option<Vec<u8>> },
 }
@@ -156,7 +156,7 @@ fn touches_concurrency(src: &str) -> bool {
     CONCURRENCY_KEYWORDS.iter().any(|k| src.contains(k))
 }
 
-/// The full corpus: every `tests/chz/**/*_test.chz`, plus every `examples/*.chz` that has a
+/// The full corpus: every `tests/chz/**/*_test.chz`, plus every program of `example_programs` that has a
 /// sibling `.expected` file and whose source mentions concurrency. Sorted by path so a run is
 /// reproducible target-order to target-order.
 pub fn corpus(root: &Path) -> Vec<Target> {
@@ -182,23 +182,14 @@ pub fn corpus(root: &Path) -> Vec<Target> {
         }
     }
 
-    let examples_dir = root.join("examples");
-    if let Ok(entries) = std::fs::read_dir(&examples_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("chz") {
-                continue;
-            }
-            let expected_path = path.with_extension("expected");
-            if !expected_path.exists() {
-                continue;
-            }
-            let Ok(src) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            if !touches_concurrency(&src) {
-                continue;
-            }
+    for path in chezzi::native::std_embed::example_programs(root) {
+        if !path.with_extension("expected").exists() {
+            continue;
+        }
+        let Ok(src) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if touches_concurrency(&src) {
             out.push(target_for(&path));
         }
     }
@@ -533,7 +524,9 @@ mod tests {
 
     #[test]
     fn known_target_matches_by_file_name_not_full_path() {
-        let t = target_for(Path::new("/some/other/root/examples/try_recv.chz"));
+        let t = target_for(Path::new(
+            "/some/other/root/tests/golden/concurrency/try_recv.chz",
+        ));
         let k = known_target(&t).expect("try_recv.chz must be a known target");
         assert_eq!(k.row, "W15-4");
     }

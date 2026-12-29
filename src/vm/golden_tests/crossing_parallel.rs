@@ -1158,10 +1158,12 @@ fn parallel_os_exit_aborts_recv_blocked_sibling() {
 /// lost-wakeup regression fails loud rather than hanging.
 #[test]
 fn parallel_cross_nursery_nested_send_to_outer_recv_parity() {
-    let src =
-        include_str!("../../../examples/parallel_cross_nursery_nested_send_to_outer_recv.chz");
-    let expected =
-        include_str!("../../../examples/parallel_cross_nursery_nested_send_to_outer_recv.expected");
+    let src = include_str!(
+        "../../../tests/golden/concurrency/parallel_cross_nursery_nested_send_to_outer_recv.chz"
+    );
+    let expected = include_str!(
+        "../../../tests/golden/concurrency/parallel_cross_nursery_nested_send_to_outer_recv.expected"
+    );
     // Baseline run.
     let t = TmpDir::new();
     let entry = t.write("main.chz", src);

@@ -165,7 +165,7 @@ Milestones, status and what comes next: [`PROGRESS.md`](../../../PROGRESS.md).
 ## Verification
 
 - **Per-phase Rust unit tests**: lexer token streams, parser AST shapes, checker accept/reject cases.
-- **Golden tests**: `examples/*.chz` + `*.expected`; the harness runs each on the VM and asserts stdout matches the `.expected` file.
+- **Golden tests**: `examples/**/*.chz` and `tests/golden/**/*.chz` + `*.expected`; the harness runs each on the VM and asserts stdout matches the `.expected` file.
 - **Manual end-to-end** through the `chezzi` CLI subcommand for each phase (`tokens`/`ast`/`run`).
 - **LLM-codegen eval**: feed the grammar cheatsheet + `--errors=json` to a model and measure the first-try compile rate; failures feed grammar/error-message work.
 - **Perf check**: tracked against CPython with the `benches/` harness (`benches/run.chz`, hyperfine);

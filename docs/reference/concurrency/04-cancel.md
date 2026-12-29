@@ -125,7 +125,7 @@ background canceller task — so a self-polling timeout loop stops on time ident
 **Cooperative contract.** Outside of `run`, a token only *signals* cancellation. The kernel
 preempts a pure-CPU sibling on its OS thread and the cancel lands, but WHERE it lands is a scheduling
 fact, so a *manual* cancel of a non-polling CPU sibling is **timing-dependent** (this is why
-`examples/cancel_cpu.chz` and `examples/parallel_cancel.chz` carry no golden `.expected`); a
+`examples/concurrency/cancel_cpu.chz` and `examples/concurrency/parallel_cancel.chz` carry no golden `.expected`); a
 self-polling *timeout* does not. Guidance: **`run` around a wait; poll `cancelled()` in CPU loops;
 `wait` on `done()` in loops over a channel** (Go's `ctx.Done()` contract). The automatic cancel that structured concurrency issues when
 a sibling faults has the same root: a task cancelled mid-loop emits a different **line set** from run
@@ -517,7 +517,7 @@ milliseconds.
 ### `--threads=N` means N CPU runners
 
 `--threads=N` caps the threads that run Chezzi code at once at N process-wide, main included, like
-Go's `GOMAXPROCS`, at every N, including `N=1`. Measured on `examples/primes_parallel.chz` (12-core
+Go's `GOMAXPROCS`, at every N, including `N=1`. Measured on `examples/concurrency/primes_parallel.chz` (12-core
 Linux, cores = user/real): `--threads=1` **1.00**, `=2` 1.91, `=4` 3.02 — matching Go
 `GOMAXPROCS=1` (1.00) and a 1-thread Rust fan-out (0.99). So `--threads=1` is the way to serialize a
 flaky concurrency repro. Reduction-budget preemption fires per dispatched op regardless of worker

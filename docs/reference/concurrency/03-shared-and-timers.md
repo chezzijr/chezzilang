@@ -365,7 +365,7 @@ structs — **`ConcurrentList[E]`**, **`ConcurrentMap[K, V]`**, **`ConcurrentSet
 every value (M3.4), so the wrappers keep the cross-task sharing; `get`/`len`/`count`/`snapshot` are
 concurrent reads and `insert`/`push`/`add`/`increment`/`get_or_insert` are exclusive writes (the compound
 ones atomic in one lock). See
-`chezzi docs std.concurrency.collection` and `examples/concurrent_collection.chz`.
+`chezzi docs std.concurrency.collection` and `tests/golden/concurrency/concurrent_collection.chz`.
 
 ## 6c. `timer(ms)` — the one-shot timeout channel
 
@@ -404,8 +404,8 @@ when the channel can accept the value: a **bounded** channel with a free slot, a
 (always), or a **closed** channel — a send-arm on a closed channel is *selected and faults*
 `"send on a closed channel"` (Go's panic-on-send-to-closed), never skipped. Combined with `timer`,
 `wait` subsumes a bounded-wait `recv` (`ch.recv_timeout(500)` ≡ a `wait` over `ch` and `timer(500)`),
-which is why no separate `recv_timeout` exists. See `examples/wait_select.chz` and
-`examples/wait_send.chz`.
+which is why no separate `recv_timeout` exists. See `examples/concurrency/wait_select.chz` and
+`tests/golden/concurrency/wait_send.chz`.
 
 ```chezzi fragment
 fn step(orders: Channel[Order], cancels: Channel[str], outbox: Channel[Msg], next: Msg) -> !RecvError {

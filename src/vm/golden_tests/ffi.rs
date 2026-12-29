@@ -284,8 +284,8 @@ fn write_deref_chz(src: &str) -> std::path::PathBuf {
 fn ffi_deref_load_runs() {
     // End-to-end: a C fn returns a `ptr` to a struct { int32 a@0; int64 b@8; double c@16 }; the
     // Chezzi side reads each field via the ffi load builtins and prints them. This is the
-    // end-to-end golden for the deref builtins (callbacks set the precedent: no examples/ file,
-    // only the in-crate golden test — an examples/ golden would need `cc` at golden-test time).
+    // end-to-end golden for the deref builtins (callbacks set the precedent: no print program,
+    // only the in-crate golden test — a print golden would need `cc` at golden-test time).
     let so = build_callback_so();
     let src = format!(
         "import std.ffi\nimport ptr from std.ffi\n\
