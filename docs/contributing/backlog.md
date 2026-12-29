@@ -34,6 +34,8 @@ comment on generics or carriers are the rules of a finished design: `git log -- 
 - **`chezzi test`, daemons (P2):** a panic in a `defer` of a daemon that the end of its test cancels is lost, and the test passes. The
   same `defer` in a `parallel` child is reported. Repro: `fn bad() { defer panic("x") … time.sleep_ms(5000) }`, and a test that does
   `spawn bad()`, then `time.sleep_ms(50)`.
+- **Wrong protocol in an overload error (P3, checker):** a `from` overload that returns `R!str` says `a fallible conversion is read`,
+  not `is try_from`. `src/checker/from_overload.rs` takes the first protocol by name whose method returns a `T!`.
 - **W8-19 (P2, std):** no `path.abs` and no `path.rel`. Helpers for `T?` are declined.
 - **`std.http` (P2):** `serve` has no limit on open connections.
 - **`CHEZZI_GC_STRESS=1` (tests):** some files of `tests/chz` ran into the time limit in 2026-10. Not re-measured.
