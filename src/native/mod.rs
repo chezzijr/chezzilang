@@ -388,11 +388,6 @@ pub enum NativeArg {
     /// before the handoff and served back via [`Host::arg_str_map`]. Order is preserved (the engine
     /// reads the map in insertion order), so header order is deterministic.
     Map(Vec<(String, String)>),
-    /// An ordered `list[str]`, pre-extracted so a blocking native that reads a list-of-strings arg
-    /// (none today) can still offload to the dirty pool: the off-heap
-    /// host has no `Vm`/heap, so the list is snapshotted into owned `String`s before the handoff and
-    /// served back via [`Host::arg_str_list`], in order.
-    List(Vec<String>),
     /// The absent value of a `T?` argument (a `timeout_ms: int? = None`).
     None,
     /// A present `T?` argument: its payload.
@@ -663,7 +658,7 @@ pub enum Kind {
     /// D5 — a blocking, **off-heap-safe** syscall the M:N engine offloads to the dirty/blocking pool
     /// instead of running inline, so it can't pin a core worker (the G3 starvation). "Off-heap-safe"
     /// is the contract that lets it run on a pool thread with no `Vm`: it reads only primitive args
-    /// (`arg_int`/`arg_str`/`NativeArg::{Map,List,Bytes}`) and returns a primitive [`NativeRet`] — it
+    /// (`arg_int`/`arg_str`/`NativeArg::{Map,Bytes}`) and returns a primitive [`NativeRet`] — it
     /// never touches the heap, the stdout/stderr buffers, stdin, or os state during the blocking part
     /// (so [`Host`]'s I/O methods are `unreachable!` on the off-heap host). The set: `std.io`'s four
     /// file-seam members, all of `std.fs`, and what of `std._request` and `std._fd` starts a request or looks a
@@ -1219,16 +1214,6 @@ mod tests {
                 assert_eq!(kind, want, "{module}.{name}");
             }
         }
-    }
-
-    /// `NativeArg::List` carries an ordered `list[str]` across the off-heap offload boundary so
-    /// an argv would survive the handoff to the dirty pool. The off-heap host serves it back.
-    #[test]
-    fn native_arg_list_variant_carries_str_vec() {
-        let a = NativeArg::List(vec!["a".into(), "b".into()]);
-        let b = NativeArg::List(vec!["a".into(), "b".into()]);
-        assert_eq!(a, b);
-        assert_ne!(a, NativeArg::List(vec![]));
     }
 
     /// `NativeArg::Map` carries an insertion-ordered str/str map across the off-heap offload boundary

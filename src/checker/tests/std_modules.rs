@@ -465,14 +465,6 @@ fn parse_native_src(src: &str) -> crate::ast::Module {
     crate::parser::parse(toks).expect("native module src must parse")
 }
 
-/// Parse the real `std/process.chz` (the phase-4f SIGNATURE source).
-#[cfg(test)]
-fn parse_process_chz() -> crate::ast::Module {
-    let path = crate::resolver::std_root().join("process.chz");
-    let src = std::fs::read_to_string(&path).expect("std/process.chz must exist");
-    parse_native_src(&src)
-}
-
 /// HARVEST — a `native fn` whose trailing param carries a `= default` marker lowers to an
 /// optional-tail FnSig (min_params = len - trailing-defaults).
 #[test]

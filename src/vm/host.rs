@@ -61,14 +61,6 @@ impl crate::native::Host for OffloadHost {
             None => Err(crate::native::HostError::missing_arg(i)),
         }
     }
-    fn arg_str_list(&mut self, i: usize) -> Result<Vec<String>, crate::native::HostError> {
-        match self.args.get(i) {
-            // Pre-extracted on the worker (heap live) into owned strings; served back off-thread.
-            Some(crate::native::NativeArg::List(items)) => Ok(items.clone()),
-            Some(_) => Err(crate::native::HostError::arg_type(i, "List[str]", "other")),
-            None => Err(crate::native::HostError::missing_arg(i)),
-        }
-    }
     fn arg_bytes(&mut self, i: usize) -> Result<Vec<u8>, crate::native::HostError> {
         match self.args.get(i) {
             // R1 — pre-extracted on the worker (heap live) into an owned byte vec; served off-thread.
@@ -304,9 +296,12 @@ impl ArgCopy {
             ArgShape::Bool(b) => Some(A::Bool(b)),
             ArgShape::Str(s) => Some(A::Str(s)),
             ArgShape::Bytes(b) => Some(A::Bytes(b)),
-            ArgShape::List(xs) => xs.map(A::List),
             ArgShape::Map(pairs) => pairs.map(A::Map),
-            ArgShape::Ptr(_) | ArgShape::Fd(_) | ArgShape::Struct(_) | ArgShape::Other => None,
+            ArgShape::List(_)
+            | ArgShape::Ptr(_)
+            | ArgShape::Fd(_)
+            | ArgShape::Struct(_)
+            | ArgShape::Other => None,
         }
     }
 }
