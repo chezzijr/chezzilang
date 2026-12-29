@@ -1,10 +1,6 @@
-# examples/programs/knapsack.chz — 0/1 knapsack via a 2D DP table (Domain D).
+# The 0/1 knapsack problem with a two-dimensional table, a `List[List[int]]` filled in place.
 #
-# Showcases nested mutable collections: a `List[List[int]]` DP table built with push, then
-# filled in place with `dp[i][w] = ...` (nested index assignment — gaps #1 reaching two levels).
-#
-# `cmp.max` (std.cmp, generic over Comparable) handles the int DP recurrence directly:
-# `dp[i][w] = cmp.max(without, with_it)` over the int table — no hand-rolled `if a > b`.
+#   chezzi run examples/programs/knapsack.chz
 
 import std.cmp
 

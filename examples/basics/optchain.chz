@@ -1,10 +1,9 @@
-# examples/basics/optchain.chz — optional chaining `?.` on both carriers, null-coalescing `??` on a `T?` value.
-# The carriers survive desugar; the CHECKER picks the lowering from the operand's type.
-#   `?.` on a `T?` value -> a `match`: None short-circuits, ?v applies the access and re-wraps.
-#   `?.` on a `T!E` value  -> `?` then `.`: propagate the error, then access the unwrapped value. Identical
-#                        to the spaced spelling `x? .f`, and subject to the same return-kind rule.
-# `??` takes both carriers: on a `T?` value it unwraps `?v` to `v`; on a `T!E` value it unwraps
-# `?v` to `v` and DISCARDS the `!e` payload (Rust's `unwrap_or`, not `?`).
+# Optional chaining `?.` and the default operator `??`.
+#   `x?.f` on a `T?` value gives `None` when `x` is `None`, else the field in a new optional.
+#   `x?.f` on a `T!E` value returns the error from the function, else reads the field.
+#   `x ?? d` gives the value inside `x`, or `d` for `None` and for an error (the error is dropped).
+#
+#   chezzi run examples/basics/optchain.chz
 
 struct Profile {
     name: str
@@ -45,7 +44,7 @@ print(none_user?.display() ?? "—")  # —
 # Chaining through to a plain-int field, defaulted with ??.
 print(u?.profile?.age ?? 0)       # 30
 
-# Inside string interpolation — fragments are re-parsed per engine but still lower identically.
+# Inside string interpolation.
 fallback := "nobody"
 print("name={u?.profile?.name ?? fallback}, age={none_user?.profile?.age ?? -1}")  # name=bob, age=-1
 

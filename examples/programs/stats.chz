@@ -1,16 +1,7 @@
-# examples/programs/stats.chz — a complete, self-contained program in Chezzi.
+# Sorts a list with a hand-written merge sort, prints its count, sum, min, max, mean and standard
+# deviation, then answers whether some values are in it.
 #
-# Problem (classic): given a list of integers, sort them, report summary statistics
-# (count / sum / min / max / mean / population standard deviation), then answer a batch of
-# "is this value present?" membership queries.
-#
-# Showcases: recursion (merge sort), lists (build with push + read by index), structs & methods,
-# enums via a `T?` value + match, std.math (sqrt), and string interpolation. Pure build-and-read style —
-# Chezzi lists are append + index-read (no in-place element assignment), which suits a functional
-# merge sort that returns fresh sorted lists.
-#
-# In a real judge submission you'd read the data from stdin with `std.io.read_line()` + `s.to_int()`;
-# here the input is inline so the program is deterministic (and golden-testable).
+#   chezzi run examples/programs/stats.chz
 
 import std.io
 import std.math

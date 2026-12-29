@@ -1,20 +1,10 @@
-# examples/concurrency/echo_server.chz — a tiny TCP echo server on the --parallel netpoller (D6).
+# A TCP echo server and its clients in one program. One task accepts the connections and answers them
+# one after another, while 50 client tasks connect, send a line and read the reply. A task that waits on
+# a socket holds no thread, so many connections need few threads.
 #
-# One `parallel` runs an acceptor fiber that serves N connections (reading a line and echoing it
-# back with an "echo:" prefix) plus N client fibers that each connect, ping, and read the reply.
-# All N+1 fibers multiplex over a core-sized worker pool: a would-block accept/read parks the fiber
-# on the epoll/kqueue netpoller instead of pinning a thread, so #connections >> #workers.
-#
-# net sockets are non-blocking and park a fiber on the M:N scheduler's netpoller:
+# The printed number is counted by the clients that got their own text back.
 #
 #   chezzi run examples/concurrency/echo_server.chz
-#
-# (A socket op on the top-level `main` fiber does NOT need a nursery: on the default engine it blocks
-#  in place until it is ready, exactly as `ln.Accept()` does on Go's main goroutine.)
-#
-# The printed number is MEASURED, not asserted: a `spawn`ed fiber's return value is discarded (this is
-# Go's `go f()`), so the count lives in a shared `AtomicInt` — Go's `atomic.Int64` — that only a client
-# which completed the whole round-trip bumps.
 
 import std.net
 import AtomicInt from std.concurrency

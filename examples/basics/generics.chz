@@ -1,11 +1,9 @@
-# Generics + structural protocols (G1).
+# Generics and protocols. A protocol lists methods, and a type satisfies it by having them, with no
+# `implements`. The prebuilt `Comparable` asks for `compare(self, other: Self) -> int` and, because it
+# embeds `Eq`, for `eq(self, other: Self) -> bool`. int, float and str satisfy it already. A
+# `T: Comparable` bound lets a generic function use `<` and `>` and call `.compare()` on its values.
 #
-# `protocol`s are Go-style structural interfaces: a type satisfies one by having the right
-# methods, with no explicit `implements`. The prebuilt `Comparable` protocol requires
-# `compare(self, other: Self) -> int` AND — since `Comparable` embeds `Eq` (M23) — `eq(self,
-# other: Self) -> bool`; int/float/str satisfy it intrinsically, and any struct defining BOTH
-# methods satisfies it too. A `T: Comparable` bound lets a generic use `<`/`>`
-# (which dispatch to `compare`) and call `.compare()` on its values.
+#   chezzi run examples/basics/generics.chz
 
 import Comparable, Eq from std.cmp
 struct Point(Comparable, Eq) {

@@ -1,6 +1,7 @@
-# examples/stdlib/datetime.chz — std.datetime print-tour (pure-Chezzi civil calendar, UTC-only).
-# Fully DETERMINISTIC: uses only FIXED epoch values, never now()/the clock — so it is byte-identical
-# and matches examples/stdlib/datetime.expected.
+# std.datetime: build, format, parse and compare dates in UTC. It uses fixed times, never the clock, so
+# the output is always the same.
+#
+#   chezzi run examples/stdlib/datetime.chz
 
 import std.datetime as dt
 import std.duration

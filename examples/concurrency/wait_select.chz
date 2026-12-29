@@ -1,11 +1,10 @@
-# `wait` — Chezzi's `select`. Race several channel `recv`s: block until whichever channel is ready
-# first, bind its result, and run that arm (source-order priority, not Go's random fairness). An arm
-# binds what `ch.recv()` returns, `T!RecvError`: the value, or `!RecvError` once the channel is closed
-# and drained.
+# `wait` is Go's `select`: it blocks until one of several channels is ready, binds the result and runs
+# that arm. When several are ready, the first arm in the source wins. An arm binds what `ch.recv()`
+# returns: the value, or `!RecvError` once the channel is closed and empty.
 #
-# This example uses only NON-blocking arms — a value already queued, a fired `timer`, or `else` —
-# so its output is deterministic at every worker count. (A `wait` that truly blocks until a sibling
-# produces is exercised by the `vm_wait_blocks_then_wakes_on_second_channel` test.)
+# Each `wait` here has a queued value, a timer or an `else`, so the output is always the same.
+#
+#   chezzi run examples/concurrency/wait_select.chz
 
 import timer from std.time
 
@@ -48,11 +47,7 @@ fn main() {
         else: print("idle")
     }
 
-    # 4. A `timer` arm fires once its deadline passes. For a waiter that owns its OS thread (`main`,
-    #    an `Executor` job) or a `parallel` fiber it is just another arm — a sibling value arriving
-    #    first wins the wait (W7-14). One shape still inline-sleeps to the deadline
-    #    without re-polling siblings: the INLINE outermost-`parallel` builder, which owns no worker
-    #    loop to drive a park (`src/vm/netio.rs` op_wait_poll; N10).
+    # 4. A `timer` arm fires once its deadline passes. A value that arrives first on another arm wins.
     wait {
         _ := timer(1).recv(): print("timeout")
     }

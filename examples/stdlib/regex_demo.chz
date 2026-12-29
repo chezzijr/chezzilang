@@ -1,6 +1,8 @@
-# std.regex demo (M9): is_match, capture groups, find_all, replace_all, split.
-# Patterns are plain strings, so a literal backslash is written `\\` (e.g. `\\.` is an escaped dot,
-# `\\s` is whitespace) — chezzi strings only recognize \n \t \r \\ \" \0.
+# std.regex: match, capture groups, find all, replace and split. A backslash in a pattern is written
+# twice, as in `"\\."`.
+#
+#   chezzi run examples/stdlib/regex_demo.chz
+
 import std.regex
 
 # --- is_match: does the subject contain a run of digits? ---

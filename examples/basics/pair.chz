@@ -1,4 +1,6 @@
-# examples/basics/pair.chz — tuples, multiple return values, and destructuring (gap #8).
+# Tuples, a function that returns two values, and destructuring.
+#
+#   chezzi run examples/basics/pair.chz
 
 fn divmod(a: int, b: int) -> (int, int) {
     return (a / b, a % b)

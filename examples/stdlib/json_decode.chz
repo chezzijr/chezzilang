@@ -1,7 +1,8 @@
-# examples/stdlib/json_decode.chz — std.json layer B: type-directed `json.decode[T](s)`. Decodes a JSON
-# string straight into a struct / typed map / list / scalar (no manual Json walking). Returns
-# T!: a parse error or a shape/type mismatch comes back as an error. (Reminder: JSON literals in
-# Chezzi source double their braces, {{ }}, because bare {…} is interpolation.)
+# std.json: `json.decode[T](s)` reads JSON text straight into a struct, map, list or scalar. Bad JSON or
+# a wrong type comes back as an error. A brace inside a string is written twice, `{{`, because a single
+# one starts an interpolation.
+#
+#   chezzi run examples/stdlib/json_decode.chz
 
 import std.json
 

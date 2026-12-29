@@ -1,4 +1,7 @@
-# std.flag demo — a Go-`flag`-style CLI parser, exercising every recognised shape in one program.
+# std.flag: a command-line parser in the style of Go's `flag`.
+#
+#   chezzi run examples/stdlib/flag_demo.chz
+
 import std.flag
 
 # A successful parse: `--name value`, `--count=3` (=-form), `--verbose` (bool presence), then the

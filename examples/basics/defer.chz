@@ -1,8 +1,9 @@
-# `defer` — block-scoped cleanup that runs when the enclosing lexical block exits, LIFO, on every
-# exit path: fall-through, `break`/`continue`, normal return, `?` short-circuit, and panic. Every
-# block is a scope (function body, loop body, `if`/branch, `recover`, `match` arm, and the
-# module top level). The receiver + arguments are evaluated at the `defer` statement; only the call
-# is delayed. (`std.os.exit` is a hard halt and skips defers.)
+# `defer` runs a call when the enclosing block ends, last one first, on every way out: the end of
+# the block, `break`, `continue`, `return`, `?` and a fault. Every block counts: a function body, a loop
+# body, an `if`, a `recover`, a `match` arm, the module top level. The receiver and the arguments are
+# evaluated at the `defer` line; only the call waits. `std.os.exit` ends the process and skips defers.
+#
+#   chezzi run examples/basics/defer.chz
 
 
 # `defer` targets a method or a first-class callable value (built-ins like `print` are wrapped).

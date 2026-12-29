@@ -1,9 +1,7 @@
-# examples/basics/enum_methods.chz — methods on enums (mirrors struct-method machinery).
+# Methods on an enum: one that matches on `self`, one that returns a new variant, one on a generic
+# enum, a `str(self)` that changes how the value prints, and methods that power `+` and `<`.
 #
-# Covers: a plain enum with a `match self` method; a method returning a NEW variant; a generic
-# enum method using its type param T; an enum `str(self)` satisfying Stringable (overriding the
-# built-in `Variant(payload)` repr); and an enum satisfying `Add`/`Comparable` bounds passed to a
-# generic fn, plus the `+`/`<` operator overloads dispatching to its methods.
+#   chezzi run examples/basics/enum_methods.chz
 
 # --- plain enum: a method matching on self, and one returning a new variant ---
 import Add from std.ops

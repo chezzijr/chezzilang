@@ -1,10 +1,8 @@
-# CPU-bound speedup demo: W independent workers each count primes up to `limit` (trial division —
-# pure, shared-nothing CPU work), results collected over a channel. The whole nursery is timed with
-# std.time.monotonic(). Run the SAME file at different worker counts to see the wall-clock difference:
+# Times the same CPU work, 12 tasks that count primes, so you can compare worker counts:
 #
-#   chezzi run --threads=1   examples/concurrency/demo_speedup.chz   # M:N engine, 1 worker
-#   chezzi run --threads=4   examples/concurrency/demo_speedup.chz   # M:N engine, 4 workers
-#   chezzi run               examples/concurrency/demo_speedup.chz   # M:N engine, all cores
+#   chezzi run --threads=1 examples/concurrency/demo_speedup.chz
+#   chezzi run --threads=4 examples/concurrency/demo_speedup.chz
+#   chezzi run             examples/concurrency/demo_speedup.chz   # all cores
 
 import std.time
 

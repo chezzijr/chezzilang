@@ -1,11 +1,8 @@
-# std.cancel — cooperative cancellation of a pure-CPU loop by a sibling's MANUAL cancel.
+# One task stops another with a cancel token. The worker checks the token on each loop step, and the
+# other task cancels it after 10 ms. How far the worker gets depends on the machine.
 #
-# OUTPUT IS TIMING-DEPENDENT — so this carries NO `.expected` (cf. examples/concurrency/parallel_cancel.chz). The
-# worker spins, polling tok.cancelled() each iteration; the canceller sleeps briefly then cancels.
-# On the M:N engine the two run concurrently, so the worker observes the cancel and stops early with a
-# PARTIAL count — but WHICH count depends on the scheduler and the host, which is why there is no
-# golden. A self-polling *timeout* would instead stop at a deadline read inline; the nondeterminism
-# here is specific to a manual cancel of a non-yielding CPU sibling. Covered by a Rust test.
+#   chezzi run examples/concurrency/cancel_cpu.chz
+
 import std.cancel
 import Shared from std.concurrency
 import std.time

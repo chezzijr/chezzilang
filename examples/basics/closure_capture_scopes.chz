@@ -1,6 +1,7 @@
-# Closure capture across scopes: capture is UNIFORMLY BY REFERENCE — a closure shares the closest
-# binding of a captured name and sees later writes to it. A function local and a module global both
-# behave the same way here. See docs/reference/syntax/ for the full rule.
+# A closure shares the variables it uses, so it sees a later write to them. This holds for a local
+# variable and for a module global.
+#
+#   chezzi run examples/basics/closure_capture_scopes.chz
 
 g := 10                          # module global
 

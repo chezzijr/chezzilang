@@ -1,19 +1,10 @@
-# examples/concurrency/echo_server_spawn.chz — a TCP echo server with PER-CONNECTION spawn (D-tier).
+# A TCP echo server that starts one task per connection. The accept loop goes back to `accept()` at
+# once, while each handler runs on its own. The inner `parallel` waits for every handler when the loop
+# ends. `echo_server.chz` is the simpler form that answers inside the loop.
 #
-# Unlike examples/concurrency/echo_server.chz (which services each connection INLINE in the accept loop), here
-# the acceptor `spawn`s a `handle(conn)` fiber PER accepted connection inside its own `parallel`.
-# The acceptor returns to `accept()` immediately while handlers run concurrently on the M:N pool —
-# the structured-concurrency shape a real server wants. The inner `parallel` is EAGER: a spawn
-# injects a live fiber into the running scheduler (not queued for the join), so the handler runs
-# now, not after the loop. The inner nursery joins (waits for every handler) when the loop ends.
-#
-# Per-connection spawn parks on the netpoller, which needs the default (M:N) engine:
+# The printed number is counted by the clients that got their own text back.
 #
 #   chezzi run examples/concurrency/echo_server_spawn.chz
-#
-# The printed number is MEASURED, not asserted: a `spawn`ed fiber's return value is discarded (this is
-# Go's `go f()`), so the count lives in a shared `AtomicInt` — Go's `atomic.Int64` — that only a client
-# which completed the whole round-trip bumps.
 
 import std.net
 import AtomicInt from std.concurrency

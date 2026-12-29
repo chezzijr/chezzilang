@@ -1,14 +1,14 @@
-# A genuine deadlock: every task of the run is blocked.
+# A deadlock: every task of the run is blocked.
 #
-# Both tasks block on a `recv` from a channel that nobody ever sends to, and `main` waits at its
-# `parallel` join, so every task is asleep. The run's awake count reaches 0 and the run ends with
-# one report (Go's `all goroutines are asleep - deadlock!`), listing every task at its wait:
+# Both tasks wait for a value that nobody sends, and `main` waits for both tasks. Chezzi sees that
+# nothing can go on, and ends the run with one report that lists where each task waits, as Go does with
+# `all goroutines are asleep - deadlock!`.
 #
-#   chezzi run examples/concurrency/parallel_deadlock.chz   # → runtime error: deadlock: every task is blocked
+# While one task can still run, there is no report, because a later `send` may wake the others. The
+# report comes when the last running task stops or blocks.
 #
-# (A run where some task is still awake — see parallel_channel.chz — is never reported: a real
-# `send` wakes its receiver first.)
-# A partial deadlock (some task still awake, the rest stuck) hangs, as in Go.
+#   chezzi run examples/concurrency/parallel_deadlock.chz
+#   # runtime error: deadlock: every task is blocked
 
 fn waiter(c: Channel[int]) {
     print("waiting")

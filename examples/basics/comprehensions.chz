@@ -1,6 +1,6 @@
-# Comprehensions: build a list / set / map by iterating an existing iterable, with an optional
-# `if` guard. They desugar to a loop that accumulates into a fresh collection, so any iterable
-# works — lists, ranges, sets, maps, even a struct iterator.
+# Comprehensions build a list, set or map from any iterable, with an optional `if` filter.
+#
+#   chezzi run examples/basics/comprehensions.chz
 
 fn main() {
     nums := [1, 2, 3, 4, 5, 6]

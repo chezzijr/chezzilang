@@ -1,10 +1,8 @@
-# examples/programs/evaluator.chz — a complete little arithmetic expression evaluator.
+# An arithmetic evaluator in three steps: split the text into tokens, parse them into a tree (an enum
+# that holds itself), then compute the result. A bad character, a missing parenthesis or a division by
+# zero comes back as an error through `?`, and the program prints it.
 #
-# Pipeline: tokenize (string scan) -> recursive-descent parse into an AST enum -> evaluate.
-# Exercises: enums with payloads (tokens + a self-recursive AST), pattern matching, recursion,
-# a mutable struct cursor, `T!E`/`?` error propagation through every layer, string indexing,
-# and `ord`-based digit math. Errors (bad char, unbalanced parens, trailing input, divide-by-zero)
-# are surfaced as `!e` and printed — no process kill — so the output is deterministic.
+#   chezzi run examples/programs/evaluator.chz
 
 # ---- tokens ------------------------------------------------------------------------------------
 

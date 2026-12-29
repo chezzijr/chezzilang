@@ -1,12 +1,10 @@
-# std.request demo (M9) — HTTP client (ureq + rustls).
+# std.request: an HTTP client. This program uses the network.
 #
-# NOTE: this example makes a REAL network request, so it is NOT part of the golden/CI suite (its
-# output is non-deterministic). Run it manually:
-#     cargo run -- run examples/stdlib/request_demo.chz
+# A status such as 404 is a normal response; only a DNS, connection or TLS failure is an error. `body`
+# holds the raw bytes, and `text()` and `json()` read it. `headers` finds a name in any letter case.
 #
-# A non-2xx status is a normal ClientResponse (status carries the code); only transport/DNS/TLS failures
-# come back as an error. `body` is raw bytes; `text()` and `json()` read it. `headers` finds a name in
-# any spelling and gives an optional value.
+#   chezzi run examples/stdlib/request_demo.chz
+
 import std.request
 
 match request.get("https://example.com", headers={"accept": "text/html"}, timeout_ms=10000) {

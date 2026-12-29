@@ -1,7 +1,8 @@
-# M10-G3 / M22 — operator overloading via the per-operator numeric protocols, plus multi-bound
-# generics. A struct that defines `add`/`sub`/`mul`/`div`/`mod(self, other: Self) -> Self` satisfies
-# the prebuilt `Add`/`Sub`/`Mul`/`Div`/`Mod` protocols (powering `+`/`-`/`*`/`/`/`%`); `neg(self) ->
-# Self` satisfies `Neg` (unary `-`). See tests/golden/types/arithmetic_protocol.chz for div/mod/neg + embedding.
+# Operator overloading. A struct with an `add` method works with `+` and satisfies the `Add` protocol;
+# `sub`, `mul`, `div` and `mod` do the same for `-`, `*`, `/` and `%`, and `neg` for unary `-`. A generic
+# function can ask for several of these protocols at once.
+#
+#   chezzi run examples/basics/operators.chz
 
 import Add, Mul, Sub from std.ops
 import Stringable from std.string

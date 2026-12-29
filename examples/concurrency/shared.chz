@@ -1,7 +1,8 @@
-# C3 concurrency: `Shared[T]` — the sanctioned cross-task mutable box (Elixir's `Agent` trick).
-# A task holds the parent's values by handle (Go), so two tasks that write one value race; when
-# tasks must write one state, reach for `Shared[T]`. Each task gets the box's handle, so every task
-# reaches the same box, and its guard serialises the writes: no write is lost.
+# `Shared[T]`: a value that several tasks may change safely. Two tasks that write one plain variable
+# race. Every task that gets the `Shared` reaches the same box, and `update` runs one at a time, so no
+# write is lost.
+#
+#   chezzi run examples/concurrency/shared.chz
 
 import Shared from std.concurrency
 

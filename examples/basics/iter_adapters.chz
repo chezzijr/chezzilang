@@ -1,11 +1,8 @@
-# Lazy iterator adapters — the Rust model, NO `yield` in the language.
+# Lazy iterator adapters, written as Rust writes `Map` and `Take`: each one is a struct that holds an
+# inner iterator and implements `next(self)`. The `for` loop asks the outermost adapter for a value,
+# which asks the one below it, so an infinite source is fine.
 #
-# Each adapter is a struct that holds an inner iterator (bounded `I: Iterator[T]`) plus some state,
-# and implements `next(self) -> ...?`. Composing adapters builds a lazy pipeline: the `for`
-# loop drives the outermost `next()`, which pulls one element from the one below it, on demand.
-#
-# This is exactly how Rust's `std::iter::Map` / `Take` work — hand-written structs over a protocol,
-# not a coroutine. `Iterator[T]` is what lets these be written generically over any inner iterator.
+#   chezzi run examples/basics/iter_adapters.chz
 
 import Iterator from std.iter
 

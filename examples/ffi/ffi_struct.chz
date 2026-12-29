@@ -1,8 +1,8 @@
-# C struct passed/returned BY VALUE through the C-ABI FFI.
-# `div_t div(int numer, int denom)` returns a small POD struct by value:
-#   struct div_t { int quot; int rem; }   (two C `int` = int32).
-# The Chezzi struct's field order + types define the C layout; libffi computes the offsets.
-# The width type `int32` is imported per-name from `std.ffi` (Chezzi's first type imports).
+# Passes a C struct by value. `div(numer, denom)` returns `struct div_t { int quot; int rem; }`. The
+# fields of the Chezzi struct, in order, define the C layout, and `int32` is C's `int`.
+#
+#   chezzi run examples/ffi/ffi_struct.chz
+
 import int32 from std.ffi
 
 struct DivT {

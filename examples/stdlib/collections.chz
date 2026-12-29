@@ -1,5 +1,6 @@
-# examples/stdlib/collections.chz — golden showcase for std.collections (pure-Chezzi Heap/Deque/Counter).
-# Print-based; deterministic stdout at every worker count (pure Chezzi).
+# std.collections: `Heap`, `Deque` and `Counter`.
+#
+#   chezzi run examples/stdlib/collections.chz
 
 import std.collections as col
 

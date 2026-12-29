@@ -1,4 +1,6 @@
-# Default arguments + named arguments on free functions.
+# Default arguments and named arguments on a function.
+#
+#   chezzi run examples/basics/default_args.chz
 
 fn greet(name: str, greeting: str = "Hello", punct: str = "!") -> str {
     return greeting + ", " + name + punct

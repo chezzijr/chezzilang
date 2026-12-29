@@ -1,4 +1,7 @@
-# Panic recovery: a runtime fault beneath `recover` becomes an error, not a process kill.
+# `recover` turns a runtime fault inside its block into an error value, so the program goes on.
+#
+#   chezzi run examples/basics/recover.chz
+
 fn risky(i: int, xs: List[int]) -> int {
     return xs[i]          # may panic (index out of bounds)
 }

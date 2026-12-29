@@ -1,6 +1,8 @@
-# TTY detection demo (gaps §6). Run in a terminal → all true; `| cat` pipes only fd1, so → stdout
-# false, stdin/stderr still true. (A shell pipe redirects stdout alone; stderr stays on the terminal.)
-# No .expected fixture: the result is environment-dependent (how this process's fds are wired).
+# Asks if stdin, stdout and stderr are a terminal. In a terminal all three are true; with `| cat` stdout
+# is false.
+#
+#   chezzi run examples/stdlib/isatty.chz
+
 import std.io
 
 io.print("stdout isatty: {io.isatty()}")

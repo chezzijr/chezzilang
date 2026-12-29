@@ -1,9 +1,7 @@
-# examples/programs/ledger.chz — a small account-ledger / data-pipeline program.
+# An account ledger: transactions as an enum, accounts as structs in a map, errors for an overdraft and
+# an unknown account, a `defer` for the closing line, and a report ranked with `sort_by`.
 #
-# Exercises: enums with payloads (transactions), a `Map[str, Account]` of mutable structs (mutating
-# a struct reached through `map.get(...)` persists, because structs are references), `T!E`/`?`
-# for the overdraft / unknown-account error paths, `defer` for an end-of-run message, `sort_by` for
-# a ranked report, and list/`if` comprehensions for the summary. Fully deterministic.
+#   chezzi run examples/programs/ledger.chz
 
 # `defer` targets a function/method call, so wrap the built-in `print`.
 fn note(msg: str) {

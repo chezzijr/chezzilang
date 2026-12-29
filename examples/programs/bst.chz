@@ -1,12 +1,6 @@
-# examples/programs/bst.chz — binary search tree: recursive struct + a `T?` value child links.
+# A binary search tree: a struct whose two children are `Node?`, built and walked with recursion.
 #
-# Showcases (round-2 probe, Domain A): a SELF-REFERENTIAL struct — `Node` holds two
-# `Node?` children — built and walked recursively. Confirms recursive
-# struct field resolution, `Node?` construction (`?Node(...)` / `None`), in-place
-# field assignment to rebuild links (gap #2), and by-reference list accumulation.
-#
-# Friction: every child step needs a full `match` (no nested patterns,
-# no `if let` — gap #15), so the tree code is wordier than it should be.
+#   chezzi run examples/programs/bst.chz
 
 struct Node {
     val: int

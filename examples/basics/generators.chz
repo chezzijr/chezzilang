@@ -1,6 +1,7 @@
-# Experimental generators (VM-only). A function or method declaring `-> Iterator[T]` that uses
-# `yield` is a generator: calling it returns a suspendable iterator, not a value. Run with the VM
-# (`chezzi run`) — generators hold live VM frame state.
+# Generators: a function or method that returns `Iterator[T]` and uses `yield`. A call returns an
+# iterator, and the body runs only as far as the next value that is asked for.
+#
+#   chezzi run examples/basics/generators.chz
 
 # Free-function generator.
 import Iterator from std.iter

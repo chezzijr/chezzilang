@@ -1,15 +1,14 @@
-# Capstone: sort a Chezzi list with libc `qsort` — the full FFI composition.
-#
-# This one example exercises every piece of the C-buffer FFI surface together:
-#   - `ffi.alloc` lays out a raw C buffer (one int64 slot per element),
-#   - `ffi.store_int64_at` fills it from a Chezzi list,
-#   - `qsort` (libc) sorts it in place, calling back into a Chezzi comparator,
-#   - the comparator `ffi.load_int64`s both `const void*` sides and returns -1/0/1,
+# Sorts a Chezzi list with C's `qsort`:
+#   - `ffi.alloc` makes a C buffer with one int64 slot per element,
+#   - `ffi.store_int64_at` fills it from the list,
+#   - `qsort` sorts it in place and calls back into a Chezzi comparator,
+#   - the comparator reads both sides with `ffi.load_int64` and returns -1, 0 or 1,
 #   - `ffi.load_int64_at` reads the sorted values back,
-#   - `defer ffi.free` releases the buffer (manual free — a `ptr` is never auto-freed).
+#   - `defer ffi.free` releases the buffer, because a `ptr` is never freed for you.
+# The buffer and the comparator both use 8-byte slots.
 #
-# A fixed 8-byte (int64) stride is used in BOTH the buffer and the comparator so the comparator's
-# `const void*` slots line up with the stored elements on every LP64 unix.
+#   chezzi run examples/ffi/ffi_qsort.chz
+
 import std.ffi
 
 # `libc` is a LOGICAL library name the loader resolves per host (docs/reference/syntax/ §12b).

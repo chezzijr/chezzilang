@@ -1,4 +1,6 @@
-# examples/programs/cipher.chz — character work via ord/chr (gap #10): ROT13 + digit parsing.
+# ROT13 and digit parsing with `ord` and `chr`.
+#
+#   chezzi run examples/programs/cipher.chz
 
 # ROT13: rotate each lowercase letter by 13, leave everything else untouched.
 fn rot13(s: str) -> str {

@@ -1,4 +1,8 @@
-# std.os system queries + mutation (gaps §6). No `.expected` — values are machine-dependent.
+# std.os: the process id, platform, host name, folders and environment. The output depends on the
+# machine.
+#
+#   chezzi run examples/stdlib/os_info.chz
+
 import std.os
 
 print("pid: {os.getpid()}")
