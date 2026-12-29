@@ -55,8 +55,7 @@ args a payload cannot bind (a nullary variant: `Box[int].Empty`) and drives a ge
 display, structural `==`). It can write `str`, `hash` with `eq`, and
 `add`/`sub`/`mul`/`div`/`mod`/`neg`/`compare` for the operator protocols, pass into
 bound generics (`fn twice[T: Add](x: T)`) and overload operators (`a + b`, `a / b`, `-a`, `a < b`), as
-struct methods do. There is no `derive`. A `test fn` is not allowed in an enum body (test suites are
-struct-only).
+struct methods do. There is no `derive`.
 
 ```chezzi
 enum Light {

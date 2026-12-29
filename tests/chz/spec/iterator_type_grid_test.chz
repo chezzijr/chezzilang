@@ -154,7 +154,7 @@ READERS: List[(str, fn(Iterator[int]) -> List[int])] = [
     ("comprehension", fn(x: Iterator[int]) -> List[int] { return [v for v in x] }),
 ]
 
-test fn every_reader_gives_the_items_once() {
+test "every reader gives the items once" {
     for name, read in READERS {
         for i, x in iter.enumerate(all()) {
             got := read(x)
@@ -164,7 +164,7 @@ test fn every_reader_gives_the_items_once() {
     }
 }
 
-test fn iter_on_the_type_itself_gives_the_same_object() {
+test "iter on the type itself gives the same object" {
     u := Up(0)
     i := u.iter()
     assert i.next() == ?1
@@ -180,7 +180,7 @@ test fn iter_on_the_type_itself_gives_the_same_object() {
     assert o.iter().next() == ?2
 }
 
-test fn an_iter_of_another_signature_is_an_ordinary_method() {
+test "an iter of another signature is an ordinary method" {
     o := OtherIter(0)
     assert o.iter(4) == "own4"
     x: Iterator[int] = o
@@ -190,7 +190,7 @@ test fn an_iter_of_another_signature_is_an_ordinary_method() {
     assert FieldIter("f", 0).iter == "f"
 }
 
-test fn an_iterator_value_equals_the_value_it_holds() {
+test "an iterator value equals the value it holds" {
     u := Up(0)
     x: Iterator[int] = u
     assert x == u
@@ -207,7 +207,7 @@ struct CondIter[T](Iterator[T]) {
     fn iter(self) -> Iterator[T] where T: Comparable { return [self.v].iter() }
 }
 
-test fn an_iter_under_a_condition_answers_every_reader() {
+test "an iter under a condition answers every reader" {
     x: Iterator[int] = CondIter(5)
     assert x.iter().next() == ?5
     assert [v for v in x] == [5]

@@ -370,11 +370,11 @@ fn encode[T: Schema](v: T) -> str! {
 
 # ----- tests ---------------------------------------------------------------------------------
 
-test fn a_generated_shape_describes_the_enum() {
+test "a generated shape describes the enum" {
     assert Status.shape().to_source() == "enum Status(Active, Suspended(int))"
 }
 
-test fn decode_builds_a_unit_variant() {
+test "decode builds a unit variant" {
     match decode[Status]('"Active"') {
         ?s {
             assert s == Status.Active
@@ -385,7 +385,7 @@ test fn decode_builds_a_unit_variant() {
     }
 }
 
-test fn decode_builds_a_payload_variant() {
+test "decode builds a payload variant" {
     match decode[Status](r"""{"Suspended": 3}""") {
         ?s {
             match s {
@@ -403,7 +403,7 @@ test fn decode_builds_a_payload_variant() {
     }
 }
 
-test fn an_enum_round_trips_through_encode_and_decode() {
+test "an enum round trips through encode and decode" {
     for v in [Status.Active, Status.Suspended(9)] {
         match encode[Status](v) {
             ?text {
@@ -423,7 +423,7 @@ test fn an_enum_round_trips_through_encode_and_decode() {
     }
 }
 
-test fn an_unknown_variant_is_a_decode_error() {
+test "an unknown variant is a decode error" {
     match decode[Status]('"Paused"') {
         ?s {
             assert false
@@ -434,11 +434,11 @@ test fn an_unknown_variant_is_a_decode_error() {
     }
 }
 
-test fn a_multi_payload_shape_renders_every_payload() {
+test "a multi payload shape renders every payload" {
     assert Choice.shape().to_source() == "enum Choice(Nothing, One(int), Both(int, str), Triple(int, str, bool))"
 }
 
-test fn decode_builds_a_multi_payload_variant_from_a_list() {
+test "decode builds a multi payload variant from a list" {
     match decode[Choice](r"""{"Both": [7, "x"]}""") {
         ?c {
             match c {
@@ -457,7 +457,7 @@ test fn decode_builds_a_multi_payload_variant_from_a_list() {
     }
 }
 
-test fn multi_payload_variants_round_trip() {
+test "multi payload variants round trip" {
     for v in [Choice.Nothing, Choice.One(3), Choice.Both(7, "x"), Choice.Triple(1, "a", true)] {
         match encode[Choice](v) {
             ?text {
@@ -477,7 +477,7 @@ test fn multi_payload_variants_round_trip() {
     }
 }
 
-test fn dump_wraps_multi_payloads_in_a_list() {
+test "dump wraps multi payloads in a list" {
     match Choice.Both(7, "x").dump() {
         Value.Obj(m) {
             match m.get("Both") {
@@ -518,7 +518,7 @@ test fn dump_wraps_multi_payloads_in_a_list() {
     }
 }
 
-test fn a_short_payload_list_is_a_decode_error_not_a_fault() {
+test "a short payload list is a decode error not a fault" {
     match decode[Choice](r"""{"Both": [7]}""") {
         ?c {
             assert false
@@ -529,7 +529,7 @@ test fn a_short_payload_list_is_a_decode_error_not_a_fault() {
     }
 }
 
-test fn a_long_payload_list_is_a_decode_error_not_a_fault() {
+test "a long payload list is a decode error not a fault" {
     match decode[Choice](r"""{"Both": [7, "x", true]}""") {
         ?c {
             assert false
@@ -540,7 +540,7 @@ test fn a_long_payload_list_is_a_decode_error_not_a_fault() {
     }
 }
 
-test fn a_non_list_payload_is_a_decode_error_not_a_fault() {
+test "a non list payload is a decode error not a fault" {
     match decode[Choice](r"""{"Both": 7}""") {
         ?c {
             assert false
@@ -551,7 +551,7 @@ test fn a_non_list_payload_is_a_decode_error_not_a_fault() {
     }
 }
 
-test fn a_wrong_payload_element_type_is_a_decode_error() {
+test "a wrong payload element type is a decode error" {
     match decode[Choice](r"""{"Both": [7, 9]}""") {
         ?c {
             assert false
@@ -562,7 +562,7 @@ test fn a_wrong_payload_element_type_is_a_decode_error() {
     }
 }
 
-test fn dump_names_the_variant() {
+test "dump names the variant" {
     match Status.Suspended(4).dump() {
         Value.Obj(m) {
             match m.get("Suspended") {
@@ -602,11 +602,11 @@ test fn dump_names_the_variant() {
     }
 }
 
-test fn a_renamed_variant_reports_its_wire_tag_in_shape() {
+test "a renamed variant reports its wire tag in shape" {
     assert AccountState.shape().to_source() == "enum AccountState(Active, suspended(int))"
 }
 
-test fn decode_maps_the_wire_tag_to_the_chezzi_variant() {
+test "decode maps the wire tag to the chezzi variant" {
     match decode[AccountState](r"""{"suspended": 5}""") {
         ?s {
             match s {
@@ -624,7 +624,7 @@ test fn decode_maps_the_wire_tag_to_the_chezzi_variant() {
     }
 }
 
-test fn a_renamed_variant_round_trips() {
+test "a renamed variant round trips" {
     for v in [AccountState.Active, AccountState.Suspended(5)] {
         match encode[AccountState](v) {
             ?text {
@@ -644,7 +644,7 @@ test fn a_renamed_variant_round_trips() {
     }
 }
 
-test fn dump_uses_the_wire_tag_for_a_renamed_variant() {
+test "dump uses the wire tag for a renamed variant" {
     match AccountState.Suspended(5).dump() {
         Value.Obj(m) {
             match m.get("suspended") {

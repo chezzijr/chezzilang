@@ -8,7 +8,7 @@ fn fault_msg[T](r: T!Error) -> str {
     return ""
 }
 
-test fn comparison_assert_shows_operands() {
+test "comparison assert shows operands" {
     xs := [1, 2, 3]
     r := recover {
         assert xs.len() == 4
@@ -16,7 +16,7 @@ test fn comparison_assert_shows_operands() {
     assert fault_msg(r) == "assertion failed: 3 == 4"
 }
 
-test fn comparison_assert_keeps_custom_message() {
+test "comparison assert keeps custom message" {
     x := 1
     r := recover {
         assert x == 2, "x must be two"
@@ -24,14 +24,14 @@ test fn comparison_assert_keeps_custom_message() {
     assert fault_msg(r) == "assertion failed: x must be two (1 == 2)"
 }
 
-test fn non_comparison_assert_message_unchanged() {
+test "non comparison assert message unchanged" {
     r := recover {
         assert false, "boom"
     }
     assert fault_msg(r) == "assertion failed: boom"
 }
 
-test fn comparison_assert_in_a_loop_still_passes() {
+test "comparison assert in a loop still passes" {
     i := 0
     while i < 3 {
         assert i < 3

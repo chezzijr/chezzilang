@@ -35,7 +35,7 @@ fn twice[T: Dup](v: T) -> T {
     return v.copy()
 }
 
-test fn a_declared_copy_is_independent() {
+test "a declared copy is independent" {
     p := P(1, "hi")
     q := p.copy()
     q.x = 99
@@ -44,26 +44,26 @@ test fn a_declared_copy_is_independent() {
     assert q.tag == "hi"
 }
 
-test fn a_declared_copy_meets_a_protocol_bound() {
+test "a declared copy meets a protocol bound" {
     assert "{twice(P(2, "b"))}" == "P(x=2, tag='b')"
 }
 
-test fn a_declared_copy_is_a_type_path_value() {
+test "a declared copy is a type path value" {
     f := P.copy
     assert f(P(3)).x == 3
     assert P.copy(P(4)).x == 4
 }
 
-test fn a_declared_copy_method_keeps_its_own_signature() {
+test "a declared copy method keeps its own signature" {
     assert Own(7).copy() == 107
 }
 
-test fn a_fn_typed_copy_field_still_calls() {
+test "a fn typed copy field still calls" {
     f := FnField(fn(n): n * 2)
     assert f.copy(21) == 42
 }
 
-test fn list_copy_stays_shallow() {
+test "list copy stays shallow" {
     inner := [1]
     xs := [inner]
     ys := xs.copy()

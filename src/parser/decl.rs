@@ -13,33 +13,13 @@ const EMPTY_PROTOCOL_LIST: &str =
     "a protocol list needs at least one protocol; drop the `()` to list none";
 
 impl Parser {
-    /// `test fn …` — consume the `test` modifier, parse the following `fn`, and tag it `is_test`.
-    /// Shared by the free-fn site (`parse_stmt`) and the struct-method site (`parse_struct`).
-    pub(super) fn parse_test_fn(
-        &mut self,
-        allow_defaults: bool,
-        member: bool,
-        has_attrs: bool,
-    ) -> PResult<FnDecl> {
-        self.expect(&Token::Test)?;
-        if !self.check(&Token::Fn) {
-            return Err(self.err("`test` must be followed by `fn`".to_string()));
-        }
-        let mut decl = self.parse_fn(allow_defaults, member, has_attrs)?;
-        decl.is_test = true;
-        Ok(decl)
-    }
-
-    /// Is this the start of a `test "name" { }`? The other `test` is `test fn`.
-    pub(super) fn at_test_block(&self) -> bool {
-        self.check(&Token::Test) && self.peek_at(1) != &Token::Fn
-    }
-
     /// `test "name"`: the `test` keyword and the name, a `Str` or an `Interp`.
     fn parse_test_name(&mut self) -> PResult<Expr> {
         self.expect(&Token::Test)?;
         if !matches!(self.peek(), Token::Str(_)) {
-            return Err(self.err("a test needs a name: write `test \"name\" { }`".to_string()));
+            return Err(
+                self.err("a test needs a name in quotes: write `test \"name\" { }`".to_string())
+            );
         }
         let start = self.cur_start();
         let name = self.parse_primary()?;
@@ -124,6 +104,15 @@ impl Parser {
         Ok(StmtKind::Expr(call))
     }
 
+    /// The error of a `test` in the body of a type, for the cursor on that `test`. Reads the whole
+    /// test, so an enum's body can go on to its end.
+    fn test_in_type_body(&mut self) -> PResult<ParseError> {
+        let err =
+            self.err("a type body holds no `test`: write it at the top level of the file".into());
+        self.parse_nested_test()?;
+        Ok(err)
+    }
+
     /// A fn's body, whether it is `:` and one expression, which is what the fn returns (as in a
     /// closure `fn(x): expr`), and whether it is a generator's.
     fn parse_fn_body(&mut self) -> PResult<(Block, bool, bool)> {
@@ -160,7 +149,7 @@ impl Parser {
         has_attrs: bool,
     ) -> PResult<FnDecl> {
         // doc = comment run immediately above the `fn` keyword line (covers methods too — they all
-        // route through here). For `test fn` the modifier is on the same line, so the `fn` line works.
+        // route through here).
         let doc = self.doc_above(self.cur_span().line);
         self.expect(&Token::Fn)?;
         let name_span = self.cur_span();
@@ -581,7 +570,7 @@ impl Parser {
     /// `native struct NAME[T…]` then a block of body-less field declarations — the TYPE-level
     /// analog of [`parse_native`] (`native fn`/`native ctor`). Prelude/std-only (the checker's hoist
     /// rejects it in a user module); a nested one is already rejected in [`parse_stmt`], which refuses
-    /// every [`Self::item_keyword`] (`native` included) in a block. Fields-only for phase 4a: a method sig (`fn`/`test`) or a field
+    /// every [`Self::item_keyword`] (`native` included) in a block. Fields-only for phase 4a: a method sig (`fn`) or a field
     /// `= default` inside the body is a parse error (bodyless native method sigs are a phase-4b
     /// follow-up). Mirrors [`parse_struct`]'s field loop but with no methods/defaults.
     fn parse_native_struct(&mut self) -> PResult<StmtKind> {
@@ -615,7 +604,7 @@ impl Parser {
             // Phase 4c-followup — a BODIED `fn name(self, …) -> T: <body>` is a Chezzi method on the
             // native handle (mixed with the bodyless `native fn` sigs). Unlike them it IS compiled to
             // bytecode (routed via `Program::native_methods`), so `parse_fn` (which flags a generator
-            // via a `yield` in the body) parses it into `bodied_methods`. A `test fn` stays rejected.
+            // via a `yield` in the body) parses it into `bodied_methods`.
             if self.check(&Token::Fn) {
                 bodied_methods.push(self.parse_fn(true, true, false)?);
                 self.expect_stmt_end()?;
@@ -623,10 +612,7 @@ impl Parser {
                 continue;
             }
             if self.check(&Token::Test) {
-                return Err(self.err(
-                    "a native struct cannot carry a `test fn` (declare fields, `native fn` sigs, or bodied `fn` methods)"
-                        .to_string(),
-                ));
+                return Err(self.test_in_type_body()?);
             }
             let fname_span = self.cur_span();
             let fdoc = self.doc_above(fname_span.line);
@@ -671,7 +657,7 @@ impl Parser {
     /// [`parse_stmt`], which refuses every [`Self::item_keyword`] (`native` included) in a block. Reuses [`parse_enum`]'s variant loop (an IDENT
     /// with an optional `(typeList)` payload) and [`parse_native`]`(true)` for the self-declaring
     /// methods; like `parse_enum`, variants must precede methods. A bodied `fn` is a Chezzi method
-    /// (`bodied_methods`); a `test fn` is a parse error. Phase 5b: file-backs the reserved `Option`/`Result` variant shape.
+    /// (`bodied_methods`). Phase 5b: file-backs the reserved `Option`/`Result` variant shape.
     ///
     /// `#[inline(never)]` — like a cold decl-parsing helper, this must NOT be inlined into the mutually
     /// recursive [`parse_stmt`] (its several `Vec` locals would enlarge every `parse_stmt` frame on the
@@ -715,10 +701,7 @@ impl Parser {
                 continue;
             }
             if self.check(&Token::Test) {
-                return Err(self.err(
-                    "a native enum cannot carry a `test fn` (declare variants, `native fn` sigs, or bodied `fn` methods)"
-                        .to_string(),
-                ));
+                return Err(self.test_in_type_body()?);
             }
             // A variant after a method is a structuring error (mirror `parse_enum`).
             if !methods.is_empty() || !bodied_methods.is_empty() {
@@ -963,11 +946,7 @@ impl Parser {
                 methods.push(method);
                 self.expect_stmt_end()?;
             } else if self.check(&Token::Test) {
-                // `test fn name(self)` — a suite test method.
-                let mut method = self.parse_test_fn(true, true, !attrs.is_empty())?;
-                method.attrs = attrs;
-                methods.push(method);
-                self.expect_stmt_end()?;
+                return Err(self.test_in_type_body()?);
             } else {
                 let fname_span = self.cur_span();
                 let fdoc = self.doc_above(fname_span.line);
@@ -1073,15 +1052,8 @@ impl Parser {
                 methods.push(method);
                 self.expect_stmt_end()?;
             } else if self.check(&Token::Test) {
-                // Enum test *suites* are not supported: the compiler/test-runner build SuiteInfo +
-                // discovery only for structs, so an enum `test fn` would silently never run (a
-                // false-green). Reject at parse time until enum suites are wired (follow-up).
-                misplaced.get_or_insert(
-                    self.err(
-                        "test methods are not supported on enums (only on structs)".to_string(),
-                    ),
-                );
-                self.parse_test_fn(true, true, false)?;
+                let err = self.test_in_type_body()?;
+                misplaced.get_or_insert(err);
                 self.expect_stmt_end()?;
             } else {
                 // Variants must precede methods: a variant after a method is a structuring error.

@@ -27,7 +27,7 @@ fn channel(kind: str) -> Channel[int] {
     return ch
 }
 
-test fn try_send_grid() {
+test "try send grid" {
     rows := [("unbounded", "sent"), ("room", "sent"), ("full", "full"), ("rendezvous", "full")]
     for kind, open in rows {
         ch := channel(kind)
@@ -44,7 +44,7 @@ test fn try_send_grid() {
 }
 
 # A rendezvous channel gives `Full` until the receiver parks, then success; `Closed` after `close`.
-test fn rendezvous_with_a_receiver() {
+test "rendezvous with a receiver" {
     ch := Channel[int](0)
     got := Channel[int](1)
     parallel {
@@ -66,7 +66,7 @@ test fn rendezvous_with_a_receiver() {
 
 # A receiver parked when the channel closes: the sender sees `Full`, `Closed`, or a taken value, and
 # the retry loop on `Full` ends.
-test fn a_retry_loop_on_full_ends_on_close() {
+test "a retry loop on full ends on close" {
     for _ in 0..200 {
         ch := Channel[int](1)
         ch.send(0)
@@ -86,7 +86,7 @@ fn push(ch: Channel[int], v: int) -> !TrySendError {
     ch.try_send(v)?
 }
 
-test fn the_error_is_an_ordinary_error() {
+test "the error is an ordinary error" {
     ch := Channel[int](1)
     push(ch, 1).unwrap()
     full: Error = match push(ch, 2) {
@@ -104,7 +104,7 @@ test fn the_error_is_an_ordinary_error() {
 }
 
 # The name needs no import, and a declaration of the program's own shadows it.
-test fn the_name_is_in_scope() {
+test "the name is in scope" {
     e := TrySendError.Full
     assert e != TrySendError.Closed
 }

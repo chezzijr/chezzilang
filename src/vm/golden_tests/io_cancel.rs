@@ -1246,7 +1246,7 @@ fn ffi_goldens_are_not_unconditionally_linux_gated() {
         let marker = format!("fn {fn_name}(");
         let fn_pos = this_file
             .find(&marker)
-            .unwrap_or_else(|| panic!("missing test fn {fn_name}"));
+            .unwrap_or_else(|| panic!("missing golden {fn_name}"));
         let before = &this_file[..fn_pos];
         let last_lines: Vec<&str> = before.lines().rev().take(3).collect();
         if last_lines

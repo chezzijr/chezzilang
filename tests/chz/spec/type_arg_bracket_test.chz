@@ -24,22 +24,22 @@ enum E[T] {
     N
 }
 
-test fn tuple_type_argument() {
+test "tuple type argument" {
     g := idt[(int, str)]
     assert g((1, "a")) == (1, "a")
 }
 
-test fn fn_type_argument() {
+test "fn type argument" {
     h := idt[fn(int) -> int]
     assert h(inc)(2) == 3
 }
 
-test fn optional_type_argument() {
+test "optional type argument" {
     g := idt[int?]
     assert g(None) == None
 }
 
-test fn nested_generic_type_argument_on_decode() {
+test "nested generic type argument on decode" {
     d := json.decode[Map[str, int]]
     match d(r'{"a": 1}') {
         ?m {
@@ -51,13 +51,13 @@ test fn nested_generic_type_argument_on_decode() {
     }
 }
 
-test fn nested_generic_type_argument_on_a_type_head() {
+test "nested generic type argument on a type head" {
     assert Bx[Map[str, int]].make({"a": 1}).v == {"a": 1}
     mk := Bx[(int, int)].make
     assert mk((1, 2)).v == (1, 2)
 }
 
-test fn tuple_type_argument_on_a_variant() {
+test "tuple type argument on a variant" {
     match E[(int, int)].A((1, 2)) {
         E.A(p) {
             assert p == (1, 2)
@@ -68,7 +68,7 @@ test fn tuple_type_argument_on_a_variant() {
     }
 }
 
-test fn parenthesised_turbofish_callee() {
+test "parenthesised turbofish callee" {
     assert (math.abs[int])(-6) == 6
     assert (idt[int])(6) == 6
     match (json.decode[int])("3") {
@@ -81,7 +81,7 @@ test fn parenthesised_turbofish_callee() {
     }
 }
 
-test fn a_value_head_indexes() {
+test "a value head indexes" {
     fs := [inc, idt[int]]
     K := 1
     assert fs[K](10) == 10

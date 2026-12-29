@@ -10,17 +10,17 @@ fn w14_ren(b: int, a: int) -> int {
     return a * 100 + b
 }
 
-test fn a_named_arg_call_through_a_binding_of_one_fn_binds_by_that_fns_names() {
+test "a named arg call through a binding of one fn binds by that fns names" {
     h := w14_ren
     assert h(a=1, b=2) == 102, "got {h(a=1, b=2)}"
 }
 
-test fn a_named_arg_call_through_a_closure_binding_binds_by_the_closure_names() {
+test "a named arg call through a closure binding binds by the closure names" {
     g := fn(b: int, a: int) -> int: a * 100 + b
     assert g(a=1, b=2) == 102, "got {g(a=1, b=2)}"
 }
 
-test fn a_list_slot_call_binds_positionally() {
+test "a list slot call binds positionally" {
     fs := [w14_f, w14_ren]
     assert fs[1](1, 2) == 201, "got {fs[1](1, 2)}"
 }

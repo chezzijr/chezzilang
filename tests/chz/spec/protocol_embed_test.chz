@@ -31,13 +31,13 @@ struct Dev(Named, Person) {
     }
 }
 
-test fn embedded_method_through_an_interface_value() {
+test "embedded method through an interface value" {
     p: Person = Dev("ada", 36)
     assert p.name() == "ada"      # embedded
     assert p.age() == 36          # own
 }
 
-test fn embedded_method_through_a_bound() {
+test "embedded method through a bound" {
     assert named_of(Dev("ada", 36)) == "ada"
 }
 
@@ -45,7 +45,7 @@ fn named_of[T: Person](p: T) -> str {
     return p.name()
 }
 
-test fn a_protocol_value_is_accepted_where_an_embedded_protocol_is_wanted() {
+test "a protocol value is accepted where an embedded protocol is wanted" {
     p: Person = Dev("ada", 36)
     assert only_named(p) == "ada"
 }
@@ -77,7 +77,7 @@ fn lt[T: Ord2](a: T, b: T) -> bool {
     return a < b
 }
 
-test fn ordering_through_an_embedded_comparable() {
+test "ordering through an embedded comparable" {
     assert lt(N(1), N(2))
     assert not lt(N(2), N(1))
 }
@@ -104,12 +104,12 @@ fn has[T: Bag](b: T, x: int) -> bool {
 
 protocol PBag[T](Contains[T])
 
-test fn membership_through_an_embedded_contains() {
+test "membership through an embedded contains" {
     assert has(B([1, 2]), 2)
     assert not has(B([1, 2]), 9)
 }
 
-test fn membership_through_a_parameterized_embed() {
+test "membership through a parameterized embed" {
     b: PBag[int] = B([1, 2])
     assert 2 in b
     assert not (9 in b)
@@ -153,11 +153,11 @@ fn flip(a: Negish) -> Negish {
     return a.neg()
 }
 
-test fn operator_dispatches_through_an_embedded_operator_protocol() {
+test "operator dispatches through an embedded operator protocol" {
     assert plus(V(1), V(2)).tag() == "v"
 }
 
-test fn a_self_returning_method_is_callable_through_an_existential() {
+test "a self returning method is callable through an existential" {
     a: Negish = V(3)
     assert flip(a).neg().tag() == "v"
 }

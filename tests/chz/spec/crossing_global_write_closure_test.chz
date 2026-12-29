@@ -21,7 +21,7 @@ fn producer_a(c1: Channel[fn() -> int], c2: Channel[fn() -> int], fr: Channel[st
     c2.send(fn() -> int: n)
 }
 
-test fn call_indirected_global_write_lands_and_every_closure_reads_it() {
+test "call indirected global write lands and every closure reads it" {
     c1 := Channel[fn() -> int]()
     c2 := Channel[fn() -> int]()
     fr := Channel[str](1)
@@ -61,7 +61,7 @@ fn producer_b(c: Channel[fn() -> int], c2: Channel[fn() -> int], fr1: Channel[st
     c2.send(fn() -> int: ys.len())
 }
 
-test fn in_place_mutated_global_write_lands_and_every_closure_reads_it() {
+test "in place mutated global write lands and every closure reads it" {
     c := Channel[fn() -> int]()
     c2 := Channel[fn() -> int]()
     fr1 := Channel[str](1)

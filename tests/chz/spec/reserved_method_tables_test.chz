@@ -8,7 +8,7 @@
 
 # ---- Channel: send / recv / len / cap ----
 
-test fn channel_send_recv_len_cap() {
+test "channel send recv len cap" {
     ch := Channel[int]()
     assert ch.cap() == -1, "unbounded channel cap is -1"
     ch.send(1)
@@ -21,7 +21,7 @@ test fn channel_send_recv_len_cap() {
 
 # ---- Channel: try_send / try_recv ----
 
-test fn channel_try_send_try_recv() {
+test "channel try send try recv" {
     ch := Channel[int]()
     ch.try_send(10).expect("unbounded try_send always succeeds")
     match ch.try_recv() {
@@ -36,7 +36,7 @@ test fn channel_try_send_try_recv() {
 
 # ---- Channel: close + for-drain ----
 
-test fn channel_close_drain() {
+test "channel close drain" {
     ch := Channel[int]()
     ch.send(1)
     ch.send(2)
@@ -50,7 +50,7 @@ test fn channel_close_drain() {
 
 # ---- Channel: trip (permanent ready latch) ----
 
-test fn channel_trip() {
+test "channel trip" {
     ch := Channel[()]()   # trip() is `where T: ()` — the level-trigger latch only delivers `()`
     ch.trip()
     match ch.try_recv() {
@@ -61,7 +61,7 @@ test fn channel_trip() {
 
 # ---- str: representative methods (len / upper / split / replace / to_int / message) ----
 
-test fn str_methods() {
+test "str methods" {
     assert "hello".len() == 5
     assert "hi".upper() == "HI"
     assert "a,b,c".split(",") == ["a", "b", "c"]
@@ -76,7 +76,7 @@ test fn str_methods() {
     }
 }
 
-test fn str_count_empty_sub() {
+test "str count empty sub" {
     # Python/Go: count("") == codepoint-len + 1 (CPython).
     assert "abc".count("") == 4
     assert "".count("") == 1
@@ -86,7 +86,7 @@ test fn str_count_empty_sub() {
     assert "abc".count("b") == 1
 }
 
-test fn str_split_empty_sep_faults() {
+test "str split empty sep faults" {
     # Python raises on an empty sep.
     r := recover: "abc".split("")
     match r {
@@ -98,7 +98,7 @@ test fn str_split_empty_sep_faults() {
     assert "".split(",").len() == 1
 }
 
-test fn str_to_int_result() {
+test "str to int result" {
     match "7".to_int() {
         ?n { assert n == 7 }
         !_ { assert false, "valid parse is Ok" }
@@ -109,14 +109,14 @@ test fn str_to_int_result() {
     }
 }
 
-test fn str_message_is_error() {
+test "str message is error" {
     # `str` conforms to Error: error() returns the string itself.
     assert "boom".error() == "boom"
 }
 
 # ---- bytes: decode / len ----
 
-test fn bytes_methods() {
+test "bytes methods" {
     b := "hi".encode()
     assert b.len() == 2
     assert b.decode() == ?"hi", "encode/decode round-trip"
@@ -124,7 +124,7 @@ test fn bytes_methods() {
 
 # ---- bytearray: push / pop / decode / extend (all three arg shapes) ----
 
-test fn bytearray_push_pop() {
+test "bytearray push pop" {
     ba := bytearray()
     ba.push(104)
     ba.push(105)
@@ -136,7 +136,7 @@ test fn bytearray_push_pop() {
     }
 }
 
-test fn bytearray_extend_shapes() {
+test "bytearray extend shapes" {
     # extend accepts bytes, bytearray, or List[int] — the special-case branch preserved in the checker.
     ba := bytearray()
     ba.extend("ab".encode())          # bytes

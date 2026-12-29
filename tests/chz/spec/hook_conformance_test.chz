@@ -4,7 +4,7 @@
 # ordinary method: the operator behaves as if the type had no hook, and never calls it.
 #
 # The whole grid (hook x shape x owner x use) is `tests/hook_conformance_grid.rs`; these are the
-# programs the bug-hunt wave filed, one `test fn` each, judged against CPython's output.
+# programs the bug-hunt wave filed, one test each, judged against CPython's output.
 
 import Iterable, Iterator from std.iter
 import Eq, Hashable from std.cmp
@@ -49,17 +49,17 @@ struct Table(Index[int, Iterator[int]]) {
     }
 }
 
-test fn a_generator_iter_hook_drives_for() {
+test "a generator iter hook drives for" {
     # CPython `h5_1_min.py`: `total = 6`. It used to end the program at the first `yield`.
     assert total(Countdown(3)) == 6
 }
 
-test fn a_generator_iter_hook_inside_a_generator() {
+test "a generator iter hook inside a generator" {
     # CPython `h5_1_panic.py`: `[6, 4, 2]`. It used to panic the VM.
     assert List.from_iter(doubled(Countdown(3))) == [6, 4, 2]
 }
 
-test fn a_generator_index_hook_returns_its_generator() {
+test "a generator index hook returns its generator" {
     # CPython `h5_1_index.py`: `after [0, 10, 20]`.
     t := Table(10)
     g := t[3]
@@ -89,7 +89,7 @@ struct Loud {
     }
 }
 
-test fn a_static_str_is_an_ordinary_method() {
+test "a static str is an ordinary method" {
     # CPython `h5_2_static_str.py`: `mild`, `Temp(deg=30)`, `1`, `21`.
     assert Temp.str(21) == "mild"
     t := Temp(30)
@@ -99,7 +99,7 @@ test fn a_static_str_is_an_ordinary_method() {
     assert seen == [21], "print never called the static method"
 }
 
-test fn a_str_with_the_wrong_return_never_runs() {
+test "a str with the wrong return never runs" {
     before := seen.len()
     assert "{Loud(1)}" == "Loud(n=1)"
     assert seen.len() == before, "the method did not run for its side effects"
@@ -120,7 +120,7 @@ enum Grid(Index[int, int], Iterable[int], Contains[int]) {
     }
 }
 
-test fn an_enum_has_index_iter_and_contains_hooks() {
+test "an enum has index iter and contains hooks" {
     g := Grid.Sq(1)
     assert g[2] == 6
     assert [x for x in g] == [7, 8]
@@ -152,7 +152,7 @@ fn through_slot(s: Iterable[str]) -> List[str] {
     return List.from_iter(s.iter())
 }
 
-test fn iter_wins_over_next_everywhere() {
+test "iter wins over next everywhere" {
     # CPython `both.py`: `['a', 'b']`; `for` calls `__iter__`.
     assert [x for x in Both(2)] == ["a", "b"]
     assert through_bound(Both(2)) == ["a", "b"]
@@ -175,7 +175,7 @@ struct Pairs(Iterable[(str, int)]) {
     }
 }
 
-test fn list_set_map_and_inference_accept_an_iter_only_struct() {
+test "list set map and inference accept an iter only struct" {
     b := Bag([1, 2, 3])
     assert List.from_iter(b) == [1, 2, 3]
     assert Set.from_iter(b) == {1, 2, 3}
@@ -198,7 +198,7 @@ struct Node(Eq, Hashable) {
     }
 }
 
-test fn a_method_returns_a_set_of_its_own_type() {
+test "a method returns a set of its own type" {
     # CPython, Rust and Go print `2` for `len + 1`.
     assert Node(1).peers().len() + 1 == 2
 }
@@ -212,7 +212,7 @@ struct WrongType {
     }
 }
 
-test fn an_eq_of_another_shape_is_not_the_hook() {
+test "an eq of another shape is not the hook" {
     assert WrongType(1) != WrongType(2), "`==` is structural"
     assert WrongType(1).eq(1), "the method still works when called by name"
     a := Atomic(WrongType(1))
@@ -227,7 +227,7 @@ fn mk[T: StructuralEq](v: T) -> Atomic[T] {
     return Atomic(v)
 }
 
-test fn structural_eq_is_importable_and_runs() {
+test "structural eq is importable and runs" {
     assert mk(3).load() == 3
     a := mk([1, 2])
     assert a.load() == [1, 2]

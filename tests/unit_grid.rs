@@ -873,7 +873,6 @@ fn none_is_no_type() {
             2,
             true,
         ),
-        ("test fn", "test fn t() -> @ {}\n", 1, true),
         ("closure", "f := fn() -> @ {}\n", 1, true),
         ("inline closure", "f := fn() -> @: print(1)\n", 1, true),
         ("fn type", "fn f(g: fn(int) -> @) {}\n", 1, true),

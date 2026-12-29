@@ -1185,8 +1185,13 @@ fn lexes_assert_keyword() {
 #[test]
 fn lexes_test_keyword() {
     assert_eq!(
-        kinds("test fn"),
-        vec![Token::Test, Token::Fn, Token::Newline, Token::Eof]
+        kinds("test \"a\""),
+        vec![
+            Token::Test,
+            Token::Str("a".into()),
+            Token::Newline,
+            Token::Eof
+        ]
     );
 }
 

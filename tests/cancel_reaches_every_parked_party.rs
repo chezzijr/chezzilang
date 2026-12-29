@@ -16,7 +16,7 @@ fn unjoined_job_fault_before_timeout_is_not_reported() {
     let path = dir.join("y2_test.chz");
     std::fs::write(
         &path,
-        "import std.time\nimport Executor from std.concurrency.executor\nfn bad() {\n    xs := [1]\n    print(xs[3])\n}\ntest fn unjoined_then_times_out() {\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): bad())\n    time.sleep_ms(3000)\n}\n",
+        "import std.time\nimport Executor from std.concurrency.executor\nfn bad() {\n    xs := [1]\n    print(xs[3])\n}\ntest \"unjoined_then_times_out\" {\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): bad())\n    time.sleep_ms(3000)\n}\n",
     )
     .expect("write program");
     let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
@@ -119,7 +119,7 @@ fn applies(src: Source, owner: Owner, socket: bool) -> bool {
     }
 }
 
-/// The program text of one C1 cell. The `--timeout` source puts the main lines inside `test fn t()`.
+/// The program text of one C1 cell. The `--timeout` source puts the main lines inside `test "t"`.
 fn grid_program(src: Source, owner: Owner, op: &str, guard: bool) -> String {
     let sibling = match (src, owner) {
         (Source::SiblingFault, _) => {
@@ -162,7 +162,7 @@ fn grid_program(src: Source, owner: Owner, op: &str, guard: bool) -> String {
         });
     }
     if src == Source::Timeout {
-        p.push_str("test fn t() {\n");
+        p.push_str("test \"t\" {\n");
         for l in main {
             p.push_str(&format!("    {l}\n"));
         }
@@ -496,7 +496,7 @@ fn ranking_grid_failures() -> Vec<String> {
                 run_src(&tag, "rank.chz", &src, &["run"], None)
             }
             Some(flag) => {
-                src.push_str("test fn t() {\n");
+                src.push_str("test \"t\" {\n");
                 for l in cell.main.lines() {
                     src.push_str(&format!("    {l}\n"));
                 }

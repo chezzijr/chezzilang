@@ -7,7 +7,7 @@
 import std.concurrency
 import std.concurrency.sync as sync
 
-test fn once_runs_the_initializer_once() {
+test "once runs the initializer once" {
     hits := concurrency.AtomicInt(0)
     fn init() -> int {
         _ := hits.add(1)
@@ -24,7 +24,7 @@ test fn once_runs_the_initializer_once() {
     assert hits.load() == 1, "initializer ran {hits.load()} times"
 }
 
-test fn once_retries_after_a_fault() {
+test "once retries after a fault" {
     tries := concurrency.AtomicInt(0)
     fn init() -> int {
         n := tries.add(1)
@@ -43,7 +43,7 @@ test fn once_retries_after_a_fault() {
     assert tries.load() == 2, "the initializer must retry once"
 }
 
-test fn semaphore_bounds_concurrency() {
+test "semaphore bounds concurrency" {
     active := concurrency.AtomicInt(0)
     peak := concurrency.AtomicInt(0)
     sem := sync.Semaphore.new(3)
@@ -84,7 +84,7 @@ test fn semaphore_bounds_concurrency() {
     assert active.load() == 0, "active {active.load()}"
 }
 
-test fn semaphore_try_acquire_and_with() {
+test "semaphore try acquire and with" {
     sem := sync.Semaphore.new(1)
     assert sem.try_acquire(), "the first permit is free"
     assert not sem.try_acquire(), "the second must fail"
@@ -95,7 +95,7 @@ test fn semaphore_try_acquire_and_with() {
     sem.release()
 }
 
-test fn event_wakes_waiters_and_can_clear() {
+test "event wakes waiters and can clear" {
     ev := sync.Event.new()
     assert not ev.is_set()
     woke := concurrency.AtomicInt(0)
@@ -130,14 +130,14 @@ test fn event_wakes_waiters_and_can_clear() {
     assert ev.is_set(), "set must wake a wait after clear"
 }
 
-test fn event_set_before_wait_returns_at_once() {
+test "event set before wait returns at once" {
     ev := sync.Event.new()
     ev.set()
     ev.wait_until_set()
     assert ev.is_set()
 }
 
-test fn ticker_ticks_and_stops() {
+test "ticker ticks and stops" {
     t := sync.Ticker.new(5)
     defer t.stop()
     assert t.tick(), "the first tick arrives"

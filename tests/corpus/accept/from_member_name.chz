@@ -8,7 +8,6 @@ struct Q {
     fn from(x: int) -> Q {
         return Q(x)
     }
-    test fn from_t(self) {}
 }
 
 enum E {

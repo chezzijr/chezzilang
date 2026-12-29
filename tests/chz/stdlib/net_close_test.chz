@@ -67,14 +67,14 @@ fn socket_op_racing_close(op: str, timeout_ms: int) -> str! {
     return ?out.recv()?
 }
 
-test fn closing_a_listener_wakes_a_parked_accept_with_an_err() {
+test "closing a listener wakes a parked accept with an err" {
     for t in [0, 60000] {
         msg := accept_racing_close(t) ?? "setup failed"
         assert msg == "accept on a closed listener", msg
     }
 }
 
-test fn closing_a_socket_wakes_a_parked_op_with_an_err() {
+test "closing a socket wakes a parked op with an err" {
     want := {"read": "read on a closed socket", "read_bytes": "read_bytes on a closed socket", "write": "write on a closed socket", "write_bytes": "write on a closed socket"}
     for op in ["read", "read_bytes", "write", "write_bytes"] {
         for t in [0, 60000] {

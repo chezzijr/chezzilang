@@ -19,7 +19,7 @@ fn make_dir(p: str) {
     }
 }
 
-test fn symlink_readlink_and_hard_link() {
+test "symlink readlink and hard link" {
     dir := scratch("sym")
     make_dir(dir)
     defer fs.remove_dir_all(dir)
@@ -60,7 +60,7 @@ test fn symlink_readlink_and_hard_link() {
     }
 }
 
-test fn remove_dir_all_removes_a_nested_tree() {
+test "remove dir all removes a nested tree" {
     dir := scratch("tree")
     make_dir(dir + "/a/b")
     match io.write_file(dir + "/a/b/file.txt", "x") {
@@ -79,7 +79,7 @@ test fn remove_dir_all_removes_a_nested_tree() {
     }
 }
 
-test fn tempfile_and_tempdir_are_unique() {
+test "tempfile and tempdir are unique" {
     # A separator or `..` in the prefix would create the entry outside the temp dir; the name piece
     # must be bare (the API promises a path under the temp dir).
     match fs.make_temp_file("../chz-escape-", "") {
@@ -129,7 +129,7 @@ test fn tempfile_and_tempdir_are_unique() {
     }
 }
 
-test fn truncate_and_utime() {
+test "truncate and utime" {
     dir := scratch("trunc")
     make_dir(dir)
     defer fs.remove_dir_all(dir)
@@ -161,7 +161,7 @@ test fn truncate_and_utime() {
     }
 }
 
-test fn reader_seek_and_tell() {
+test "reader seek and tell" {
     dir := scratch("seek")
     make_dir(dir)
     defer fs.remove_dir_all(dir)

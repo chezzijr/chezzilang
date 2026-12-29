@@ -2,8 +2,8 @@
 //!
 //! One cell per reachable phase x fault source x prior verdict. The rule (owner, 2026-11-25): every fault appears once, on its owner's row. The first fault sets
 //! the test's verdict; each later fault is an `  also <STATUS> (<file:line:col>) <msg>` line under
-//! it, then its frames. A phase prefix (`before_each failed:`, `after_each failed:`, ...) names only
-//! that hook's own fault; a daemon's fault reads as its message plus its frames. Each cell is one
+//! it, then its frames. The prefix `cleanup failed:` names only
+//! a cleanup's own fault; a daemon's fault reads as its message plus its frames. Each cell is one
 //! program run through the built binary at `CHEZZI_THREADS=1`, `2` and unset, judged by one literal
 //! stdout, an empty stderr and exit code 1. No `-v`, so no durations. A cell that waits for a
 //! daemon's timer gives it a margin of 150 ms or more.
@@ -87,7 +87,7 @@ fn c01_free_body_assert() {
     cell(
         "c01_test.chz",
         &[],
-        "test fn t() {\n    assert 1 == 2\n}\n",
+        "test \"t\" {\n    assert 1 == 2\n}\n",
         r"FAIL t (c01_test.chz:2:5) assertion failed: 1 == 2
 
 1 test(s): 0 passed, 1 failed, 0 errored
@@ -103,7 +103,7 @@ fn c02_free_body_test_daemon_cut() {
         "c02_test.chz",
         &[],
         r#"import std.time
-test fn t() {
+test "t" {
     spawn {
         panic("daemon boom")
     }
@@ -128,7 +128,7 @@ fn c03_free_failed_then_test_daemon() {
         "c03_test.chz",
         &[],
         r#"import std.time
-test fn t() {
+test "t" {
     spawn {
         _ := time.timer(50).recv()
         panic("late test daemon boom")
@@ -170,7 +170,7 @@ const MAX_HEAP: &[&str] = &["--max-heap=8000000"];
 #[test]
 fn c04_free_failed_then_over_memory_job() {
     let src = format!(
-        "{OVER_MEMORY_JOB}test fn t() {{\n    ex := Executor.new(1)\n    defer {{\n        _ := ex.submit(fn(_): bad())\n        _ := time.timer(1000).recv()\n        print(\"defer done\")\n    }}\n    assert 1 == 2\n}}\n"
+        "{OVER_MEMORY_JOB}test \"t\" {{\n    ex := Executor.new(1)\n    defer {{\n        _ := ex.submit(fn(_): bad())\n        _ := time.timer(1000).recv()\n        print(\"defer done\")\n    }}\n    assert 1 == 2\n}}\n"
     );
     cell(
         "c04_test.chz",
@@ -191,7 +191,7 @@ fn c04_free_failed_then_over_memory_job() {
 #[test]
 fn c05_free_passed_then_job_cancelled() {
     let src = format!(
-        "{OVER_MEMORY_JOB}test fn t() {{\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): bad())\n}}\n"
+        "{OVER_MEMORY_JOB}test \"t\" {{\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): bad())\n}}\n"
     );
     cell_pass(
         "c05_test.chz",
@@ -219,7 +219,7 @@ fn server() {
     panic("server boom")
 }
 spawn server()
-test fn a() {
+test "a" {
     defer {
         _ := time.timer(200).recv()
         print("defer done")
@@ -227,7 +227,7 @@ test fn a() {
     trigger.send(1)
     assert 1 == 2
 }
-test fn b() {
+test "b" {
     assert true
 }
 "#,
@@ -242,126 +242,26 @@ test fn b() {
     );
 }
 
-// Cell 7: the suite's constructor faults: one row per test, with the phase prefix.
+// Cell 10: a setup helper faults on its own: the rest of the body is skipped, the cleanup it
+// registered before the fault runs.
 #[test]
-fn c07_suite_ctor_own() {
-    cell(
-        "c07_test.chz",
-        &[],
-        r#"fn mk() -> int {
-    panic("ctor boom")
-    return 0
-}
-struct S {
-    n: int = mk()
-    test fn a(self) {
-        assert true
-    }
-    test fn b(self) {
-        assert true
-    }
-}
-"#,
-        r"ERROR S::a (c07_test.chz:2:5) suite construction failed: ctor boom
-  at mk (called at c07_test.chz:6:14)
-ERROR S::b (c07_test.chz:2:5) suite construction failed: ctor boom
-  at mk (called at c07_test.chz:6:14)
-
-2 test(s): 0 passed, 0 failed, 2 errored
-",
-        1,
-    );
-}
-
-// Cell 8: `before_all` faults on its own: one row per test, with the phase prefix.
-#[test]
-fn c08_before_all_own() {
-    cell(
-        "c08_test.chz",
-        &[],
-        r#"struct S {
-    n: int = 0
-    fn before_all(self) {
-        panic("setup boom")
-    }
-    test fn a(self) {
-        assert true
-    }
-    test fn b(self) {
-        assert true
-    }
-}
-"#,
-        r"ERROR S::a (c08_test.chz:4:9) before_all failed: setup boom
-ERROR S::b (c08_test.chz:4:9) before_all failed: setup boom
-
-2 test(s): 0 passed, 0 failed, 2 errored
-",
-        1,
-    );
-}
-
-// Cell 9: a file daemon `before_all` started faults while the hook waits: one row per test, named
-// by the daemon's fault, no prefix, no `(executor job)` row.
-#[test]
-fn c09_before_all_file_daemon() {
-    cell(
-        "c09_test.chz",
-        &[],
-        r#"import std.time
-fn nap(ms: int) {
-    _ := time.timer(ms).recv()
-}
-fn boom() {
-    nap(10)
-    panic("file daemon in before_all")
-}
-struct S {
-    fn before_all(self) {
-        spawn boom()
-        nap(200)
-        print("before_all end")
-    }
-    test fn t1(self) {
-        print("t1")
-    }
-    test fn t2(self) {
-        print("t2")
-    }
-}
-"#,
-        r"ERROR S::t1 (c09_test.chz:7:5) file daemon in before_all
-  at boom (called at c09_test.chz:11:15)
-ERROR S::t2 (c09_test.chz:7:5) file daemon in before_all
-  at boom (called at c09_test.chz:11:15)
-
-2 test(s): 0 passed, 0 failed, 2 errored
-",
-        1,
-    );
-}
-
-// Cell 10: `before_each` faults on its own: the body is skipped, `after_each` runs.
-#[test]
-fn c10_before_each_own() {
+fn c10_setup_own() {
     cell(
         "c10_test.chz",
         &[],
-        r#"struct S {
-    n: int = 0
-    fn before_each(self) {
-        panic("setup boom")
-    }
-    test fn body(self) {
-        print("BODY RAN")
-    }
-    fn after_each(self) {
-        print("AFTER_EACH RAN")
-    }
+        r#"import cleanup from std.testing
+fn setup() {
+    cleanup(fn(): print("CLEANUP RAN"))
+    panic("setup boom")
+}
+test "t" {
+    setup()
+    print("BODY RAN")
 }
 "#,
-        r"ERROR S::body (c10_test.chz:4:9) before_each failed: setup boom
-    AFTER_EACH RAN
+        r"ERROR t (c10_test.chz:4:5) setup boom
+  at setup (called at c10_test.chz:7:5)
+    CLEANUP RAN
 
 1 test(s): 0 passed, 0 failed, 1 errored
 ",
@@ -369,35 +269,31 @@ fn c10_before_each_own() {
     );
 }
 
-// Cell 11: a daemon `before_each` started cuts the hook: the body is skipped, the fault is the
-// daemon's own message, no prefix.
+// Cell 11: a daemon a setup helper started cuts the helper: the rest of the body is skipped, the
+// fault is the daemon's own message.
 #[test]
-fn c11_before_each_test_daemon() {
+fn c11_setup_test_daemon() {
     cell(
         "c11_test.chz",
         &[],
         r#"import std.time
-struct S {
-    conn: int = 0
-    fn before_each(self) {
-        spawn {
-            panic("daemon boom")
-        }
-        _ := time.timer(300).recv()
-        print("before_each finished")
-        self.conn = 42
+import cleanup from std.testing
+fn setup() -> int {
+    cleanup(fn(): print("CLEANUP RAN"))
+    spawn {
+        panic("daemon boom")
     }
-    test fn body(self) {
-        print("BODY RAN with conn={self.conn}")
-    }
-    fn after_each(self) {
-        print("AFTER_EACH RAN")
-    }
+    _ := time.timer(300).recv()
+    print("setup finished")
+    return 42
+}
+test "t" {
+    print("BODY RAN with conn={setup()}")
 }
 "#,
-        r"ERROR S::body (c11_test.chz:6:13) daemon boom
-  at <spawned task> (called at c11_test.chz:5:9)
-    AFTER_EACH RAN
+        r"ERROR t (c11_test.chz:6:9) daemon boom
+  at <spawned task> (called at c11_test.chz:5:5)
+    CLEANUP RAN
 
 1 test(s): 0 passed, 0 failed, 1 errored
 ",
@@ -405,100 +301,39 @@ struct S {
     );
 }
 
-// Cell 12: a suite test's own assert.
-#[test]
-fn c12_suite_body_assert() {
-    cell(
-        "c12_test.chz",
-        &[],
-        "struct S {\n    n: int = 0\n    test fn body(self) {\n        assert 1 == 2\n    }\n}\n",
-        r"FAIL S::body (c12_test.chz:4:9) assertion failed: 1 == 2
-
-1 test(s): 0 passed, 1 failed, 0 errored
-",
-        1,
-    );
-}
-
-// Cell 13: `after_each` faults on its own after a passing body.
-#[test]
-fn c13_after_each_own() {
-    cell(
-        "c13_test.chz",
-        &[],
-        r#"struct S {
-    n: int = 0
-    test fn body(self) {
-        assert true
-    }
-    fn after_each(self) {
-        panic("teardown boom")
-    }
-}
-"#,
-        r"ERROR S::body (c13_test.chz:7:9) after_each failed: teardown boom
-
-1 test(s): 0 passed, 0 failed, 1 errored
-",
-        1,
-    );
-}
-
-/// Cells 14, 25 and 28: the body fails its assert, then `after_each` faults on its own.
-const AFTER_EACH_AFTER_FAIL: &str = r#"struct S {
-    n: int = 0
-    test fn body(self) {
-        assert 1 == 2
-    }
-    fn after_each(self) {
-        panic("teardown boom")
-    }
+/// Cells 25 and 28: the body fails its assert, then its cleanup faults on its own.
+const CLEANUP_AFTER_FAIL: &str = r#"import cleanup from std.testing
+test "body" {
+    cleanup(fn(): panic("teardown boom"))
+    assert 1 == 2
 }
 "#;
 
-// Cell 14: the teardown's fault is listed under the body's verdict.
+// Cell 15: the body's daemon faults while a cleanup waits: the fault is the daemon's, not the
+// cleanup's, and the cleanup still runs to its end.
 #[test]
-fn c14_after_each_own_after_fail() {
-    cell(
-        "c14_test.chz",
-        &[],
-        AFTER_EACH_AFTER_FAIL,
-        r"FAIL S::body (c14_test.chz:4:9) assertion failed: 1 == 2
-  also ERROR (c14_test.chz:7:9) after_each failed: teardown boom
-
-1 test(s): 0 passed, 1 failed, 0 errored
-",
-        1,
-    );
-}
-
-// Cell 15: the body's daemon faults while `after_each` waits: the fault is the daemon's, not
-// `after_each`'s, and the cleanup still runs to its end.
-#[test]
-fn c15_after_each_body_daemon() {
+fn c15_cleanup_body_daemon() {
     cell(
         "c15_test.chz",
         &[],
         r#"import std.time
-struct S {
-    n: int = 0
-    test fn body(self) {
-        spawn {
-            _ := time.timer(50).recv()
-            panic("late daemon boom")
-        }
-    }
-    fn after_each(self) {
-        print("after_each start")
+import cleanup from std.testing
+test "body" {
+    cleanup(fn() {
+        print("cleanup start")
         _ := time.timer(300).recv()
-        print("after_each CLEANUP DONE")
+        print("cleanup DONE")
+    })
+    spawn {
+        _ := time.timer(50).recv()
+        panic("late daemon boom")
     }
 }
 "#,
-        r"ERROR S::body (c15_test.chz:7:13) late daemon boom
-  at <spawned task> (called at c15_test.chz:5:9)
-    after_each start
-    after_each CLEANUP DONE
+        r"ERROR body (c15_test.chz:11:9) late daemon boom
+  at <spawned task> (called at c15_test.chz:9:5)
+    cleanup start
+    cleanup DONE
 
 1 test(s): 0 passed, 0 failed, 1 errored
 ",
@@ -506,30 +341,28 @@ struct S {
     );
 }
 
-// Cell 16: as cell 15, and `after_each` then faults on its own: both are listed.
+// Cell 16: as cell 15, and the cleanup then faults on its own: both are listed.
 #[test]
-fn c16_after_each_daemon_then_own() {
+fn c16_cleanup_daemon_then_own() {
     cell(
         "c16_test.chz",
         &[],
         r#"import std.time
-struct S {
-    n: int = 0
-    test fn body(self) {
-        spawn {
-            _ := time.timer(50).recv()
-            panic("late daemon boom")
-        }
-    }
-    fn after_each(self) {
+import cleanup from std.testing
+test "body" {
+    cleanup(fn() {
         _ := time.timer(200).recv()
         panic("teardown boom")
+    })
+    spawn {
+        _ := time.timer(50).recv()
+        panic("late daemon boom")
     }
 }
 "#,
-        r"ERROR S::body (c16_test.chz:7:13) late daemon boom
-  at <spawned task> (called at c16_test.chz:5:9)
-  also ERROR (c16_test.chz:12:9) after_each failed: teardown boom
+        r"ERROR body (c16_test.chz:10:9) late daemon boom
+  at <spawned task> (called at c16_test.chz:8:5)
+  also ERROR (c16_test.chz:6:9) cleanup failed: teardown boom
 
 1 test(s): 0 passed, 0 failed, 1 errored
 ",
@@ -537,31 +370,29 @@ struct S {
     );
 }
 
-// Cell 17: the body fails its assert, then its daemon faults while `after_each` waits.
+// Cell 17: the body fails its assert, then its daemon faults while a cleanup waits.
 #[test]
-fn c17_after_each_test_daemon_after_fail() {
+fn c17_cleanup_test_daemon_after_fail() {
     cell(
         "c17_test.chz",
         &[],
         r#"import std.time
-struct S {
-    n: int = 0
-    test fn body(self) {
-        spawn {
-            _ := time.timer(50).recv()
-            panic("late test daemon boom")
-        }
-        assert 1 == 2
-    }
-    fn after_each(self) {
+import cleanup from std.testing
+test "body" {
+    cleanup(fn() {
         _ := time.timer(200).recv()
         print("cleanup done")
+    })
+    spawn {
+        _ := time.timer(50).recv()
+        panic("late test daemon boom")
     }
+    assert 1 == 2
 }
 "#,
-        r"FAIL S::body (c17_test.chz:9:9) assertion failed: 1 == 2
-  also ERROR (c17_test.chz:7:13) late test daemon boom
-  at <spawned task> (called at c17_test.chz:5:9)
+        r"FAIL body (c17_test.chz:12:5) assertion failed: 1 == 2
+  also ERROR (c17_test.chz:10:9) late test daemon boom
+  at <spawned task> (called at c17_test.chz:8:5)
     cleanup done
 
 1 test(s): 0 passed, 1 failed, 0 errored
@@ -570,14 +401,15 @@ struct S {
     );
 }
 
-// Cell 18: `S::a` fails, then its `after_each` wakes a file daemon that faults: the fault goes
-// under `S::a`, `S::b` does not run, no `(file daemon)` row. 40 runs at the default worker count.
+// Cell 18: `a` fails, then its cleanup wakes a file daemon that faults: the fault goes under `a`,
+// `b` does not run, no `(file daemon)` row. 40 runs at the default worker count.
 #[test]
-fn c18_after_each_file_daemon_after_fail() {
+fn c18_cleanup_file_daemon_after_fail() {
     cell(
         "c18_test.chz",
         &[],
-        r#"trigger := Channel[int](1)
+        r#"import cleanup from std.testing
+trigger := Channel[int](1)
 never := Channel[int](1)
 
 fn server() {
@@ -587,23 +419,20 @@ fn server() {
 
 spawn server()
 
-struct S {
-    n: int = 0
-    test fn a(self) {
-        assert false, "plain failure"
-    }
-    fn after_each(self) {
+test "a" {
+    cleanup(fn() {
         trigger.send(1)
         _ := never.recv()
-    }
-    test fn b(self) {
-        assert true, "x"
-    }
+    })
+    assert false, "plain failure"
+}
+test "b" {
+    assert true, "x"
 }
 "#,
-        r"FAIL S::a (c18_test.chz:14:9) assertion failed: plain failure
-  also ERROR (c18_test.chz:6:5) server boom
-  at server (called at c18_test.chz:9:7)
+        r"FAIL a (c18_test.chz:17:5) assertion failed: plain failure
+  also ERROR (c18_test.chz:7:5) server boom
+  at server (called at c18_test.chz:10:7)
 
 1 test(s): 0 passed, 1 failed, 0 errored (1 not run: a file daemon faulted)
 ",
@@ -611,51 +440,22 @@ struct S {
     );
 }
 
-// Cell 19: the body panics, then `after_each` faults on its own.
+// Cell 19: the body panics, then its cleanup faults on its own.
 #[test]
-fn c19_after_each_own_after_error() {
+fn c19_cleanup_own_after_error() {
     cell(
         "c19_test.chz",
         &[],
-        r#"struct S {
-    n: int = 0
-    test fn body(self) {
-        panic("body boom")
-    }
-    fn after_each(self) {
-        panic("teardown boom")
-    }
+        r#"import cleanup from std.testing
+test "body" {
+    cleanup(fn(): panic("teardown boom"))
+    panic("body boom")
 }
 "#,
-        r"ERROR S::body (c19_test.chz:4:9) body boom
-  also ERROR (c19_test.chz:7:9) after_each failed: teardown boom
+        r"ERROR body (c19_test.chz:4:5) body boom
+  also ERROR (c19_test.chz:3:19) cleanup failed: teardown boom
 
 1 test(s): 0 passed, 0 failed, 1 errored
-",
-        1,
-    );
-}
-
-// Cell 20: `after_all` faults on its own: its own `S::after_all` row.
-#[test]
-fn c20_after_all_own() {
-    cell(
-        "c20_test.chz",
-        &[],
-        r#"struct S {
-    n: int = 0
-    test fn a(self) {
-        assert true
-    }
-    fn after_all(self) {
-        panic("after_all boom")
-    }
-}
-"#,
-        r"PASS S::a (c20_test.chz)
-ERROR S::after_all (c20_test.chz:7:9) after_all failed: after_all boom
-
-2 test(s): 1 passed, 0 failed, 1 errored
 ",
         1,
     );
@@ -666,7 +466,7 @@ ERROR S::after_all (c20_test.chz:7:9) after_all failed: after_all boom
 #[test]
 fn c23_file_end_job_cancelled() {
     let src = format!(
-        "{OVER_MEMORY_JOB}ex := Executor.new(1)\n_ := ex.submit(fn(_): bad())\ntest fn t() {{\n    assert true\n}}\n"
+        "{OVER_MEMORY_JOB}ex := Executor.new(1)\n_ := ex.submit(fn(_): bad())\ntest \"t\" {{\n    assert true\n}}\n"
     );
     cell_pass(
         "c23_test.chz",
@@ -685,7 +485,7 @@ fn c24_free_body_deadlock() {
     cell(
         "c24_test.chz",
         &[],
-        "never := Channel[int](1)\ntest fn t() {\n    _ := never.recv()\n}\n",
+        "never := Channel[int](1)\ntest \"t\" {\n    _ := never.recv()\n}\n",
         r"ERROR t (c24_test.chz:3:10) deadlock: every task is blocked
   task 1: recv() on an empty channel at c24_test.chz:3:10
 
@@ -695,21 +495,17 @@ fn c24_free_body_deadlock() {
     );
 }
 
-// Cell 25: `--fail-fast` on cell 14's suite plus a second method: the row keeps its `also`, the
-// second method does not run, and the stop counts no `not run`. 40 runs at the default count.
+// Cell 25: `--fail-fast` after a failed body and a failed cleanup: the row keeps its `also`, the
+// second test does not run, and the stop counts no `not run`. 40 runs at the default count.
 #[test]
 fn c25_fail_fast_keeps_also() {
-    // The second method goes inside the struct body.
-    let suite = AFTER_EACH_AFTER_FAIL
-        .strip_suffix("}\n")
-        .expect("a struct body");
-    let src = format!("{suite}    test fn second(self) {{\n        assert true\n    }}\n}}\n");
+    let src = format!("{CLEANUP_AFTER_FAIL}test \"second\" {{\n    assert true\n}}\n");
     cell(
         "c25_test.chz",
         &["--fail-fast"],
         &src,
-        r"FAIL S::body (c25_test.chz:4:9) assertion failed: 1 == 2
-  also ERROR (c25_test.chz:7:9) after_each failed: teardown boom
+        r"FAIL body (c25_test.chz:4:5) assertion failed: 1 == 2
+  also ERROR (c25_test.chz:3:19) cleanup failed: teardown boom
 
 1 test(s): 0 passed, 1 failed, 0 errored
 ",
@@ -731,14 +527,14 @@ fn server() {
     panic("server boom")
 }
 spawn server()
-test fn t_a() {
+test "t_a" {
     trigger.send(1)
     _ := never.recv()
 }
-test fn t_b() {
+test "t_b" {
     assert true
 }
-test fn other_c() {
+test "other_c" {
     assert true
 }
 "#,
@@ -765,19 +561,18 @@ fn strip_durations(out: &str) -> String {
     s
 }
 
-// Cell 28: `--errors=json` on cell 14. The test object holds the one `also` entry (its key's place
+// Cell 28: `--errors=json` on the program of cell 25. The test object holds the one `also` entry (its key's place
 // in the object is not pinned); everything else is today's object, and the totals count one fail.
 #[test]
 fn c28_json_also() {
-    let also =
-        r#""also":[{"line":7,"status":"error","message":"after_each failed: teardown boom"}]"#;
-    let rest = r#"{"tests":[{"name":"S::body","file":"c14_test.chz","line":4,"status":"fail","message":"assertion failed: 1 == 2","duration_ms":N}],"file_errors":[],"totals":{"total":1,"passed":0,"failed":1,"errored":0,"over_memory":0,"timed_out":0,"skipped":0,"cancelled":0,"filtered_out":0,"not_run":0,"file_errors":0}}
+    let also = r#""also":[{"line":3,"status":"error","message":"cleanup failed: teardown boom"}]"#;
+    let rest = r#"{"tests":[{"name":"body","file":"c28_test.chz","line":4,"status":"fail","message":"assertion failed: 1 == 2","duration_ms":N}],"file_errors":[],"totals":{"total":1,"passed":0,"failed":1,"errored":0,"over_memory":0,"timed_out":0,"skipped":0,"cancelled":0,"filtered_out":0,"not_run":0,"file_errors":0}}
 "#;
     for threads in ["t1", "t2", "tdefault"] {
         let got = exec(
             &["test", "--errors=json"],
-            "c14_test.chz",
-            AFTER_EACH_AFTER_FAIL,
+            "c28_test.chz",
+            CLEANUP_AFTER_FAIL,
             threads,
         );
         let out = strip_durations(&got.out);
@@ -814,11 +609,11 @@ fn server() {
 spawn server()
 _ := time.timer(100).recv()
 
-test fn a() {
+test "a" {
     assert true
 }
 
-test fn b() {
+test "b" {
     assert true
 }
 "#,
@@ -840,7 +635,7 @@ fn c31_test_daemon_cut_then_defer_fault() {
         "c31_test.chz",
         &[],
         r#"import std.time
-test fn t() {
+test "t" {
     spawn {
         _ := time.timer(50).recv()
         panic("daemon boom")
@@ -876,7 +671,7 @@ fn server() {
     panic("server boom")
 }
 spawn server()
-test fn t() {
+test "t" {
     defer {
         panic("defer boom")
     }
@@ -884,7 +679,7 @@ test fn t() {
     _ := time.timer(300).recv()
     print("body finished")
 }
-test fn u() {
+test "u" {
     assert true
 }
 "#,
@@ -911,7 +706,7 @@ fn f() {
         panic("in defer")
     }
 }
-test fn t() {
+test "t" {
     spawn {
         _ := time.timer(50).recv()
         panic("daemon boom")
@@ -961,7 +756,7 @@ fn h() {
     }
     panic("X")
 }
-test fn t() {
+test "t" {
     spawn {
         _ := time.timer(50).recv()
         panic("daemon boom")
@@ -1006,7 +801,7 @@ fn h() {
     }
     k()
 }
-test fn t() {
+test "t" {
     spawn {
         _ := time.timer(50).recv()
         panic("daemon boom")
@@ -1053,7 +848,7 @@ fn h() {
         _ := time.timer(300).recv()
     }
 }
-test fn t() {
+test "t" {
     h()
 }
 "#,
@@ -1095,7 +890,7 @@ fn h() {
     }
     panic("X")
 }
-test fn t() {
+test "t" {
     spawn {
         _ := time.timer(50).recv()
         panic("daemon boom")
@@ -1141,7 +936,7 @@ fn h() {
         _ := time.timer(300).recv()
     }
 }
-test fn t() {
+test "t" {
     spawn {
         _ := time.timer(100).recv()
         panic("daemon boom")
@@ -1190,7 +985,7 @@ fn h() {
         _ := time.timer(300).recv()
     }
 }
-test fn t() {
+test "t" {
     spawn {
         _ := time.timer(100).recv()
         panic("daemon boom")
@@ -1232,7 +1027,7 @@ fn grow() -> int {
     return xs.len()
 }
 
-test fn t() {
+test "t" {
     spawn boom()
     defer {
         time.sleep_ms(600)

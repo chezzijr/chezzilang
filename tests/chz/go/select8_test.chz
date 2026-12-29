@@ -14,7 +14,7 @@ ch := Channel[int](0)  # Go: var ch = make(chan int)
 # latch stops it first.
 done := Channel[()]()
 
-test fn main_() {
+test "main " {
     spawn {
         while true {  # Go: for {
             wait {

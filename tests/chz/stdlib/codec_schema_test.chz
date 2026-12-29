@@ -69,7 +69,7 @@ fn team() -> Team {
     return Team([ann, User(2, "bob")], [[1, 2], [], [3]], ?ann, {"x": ann}, "t")
 }
 
-test fn a_nested_type_round_trips() {
+test "a nested type round trips" {
     t := team()
     assert t.to_json() == json.encode(t)
     assert ok(read_text[Team](t.to_json())) == t
@@ -78,7 +78,7 @@ test fn a_nested_type_round_trips() {
     assert ok(read_text[Team](bare.to_json())) == bare
 }
 
-test fn an_error_names_the_path_of_the_value() {
+test "an error names the path of the value" {
     tail := r""", "grid": [], "lead": null, "by": {}}"""
     good := r"""{"id": 1, "name": "a"}"""
     for users, want in {
@@ -100,7 +100,7 @@ test fn an_error_names_the_path_of_the_value() {
     assert err_of(User.read(json_decoder(json.Json.Null))) == "expected object, found null at $"
 }
 
-test fn a_default_runs_only_when_its_key_is_missing() {
+test "a default runs only when its key is missing" {
     before := _CALLS.len()
     rest := r""""users": [], "grid": [], "by": {}}"""
     assert ok(read_text[Team](r"""{"title": "x", """ + rest)).title == "x"
@@ -110,19 +110,19 @@ test fn a_default_runs_only_when_its_key_is_missing() {
     assert err_of(read_text[Team](r"""{"title": null, """ + rest)) == "expected str, found null at $.title"
 }
 
-test fn a_missing_optional_is_none_and_an_unknown_key_is_ignored() {
+test "a missing optional is none and an unknown key is ignored" {
     t := ok(read_text[Team](r"""{"users": [], "grid": [], "by": {}, "extra": [1]}"""))
     assert t.lead == None
 }
 
-test fn a_struct_of_defaults_reads_from_an_object_only() {
+test "a struct of defaults reads from an object only" {
     assert ok(read_text[Scalars]("{{}}")) == Scalars()
     for doc, kind in {"[]": "array", "1": "number", "null": "null", "true": "bool", "\"s\"": "string"} {
         assert err_of(read_text[Scalars](doc)) == "expected object, found " + kind + " at $"
     }
 }
 
-test fn the_scalar_rules() {
+test "the scalar rules" {
     assert ok(read_text[Scalars](r"""{"i": 1.0, "f": 1}""")) == Scalars(1, 1.0)
     assert ok(read_text[Scalars](r"""{"i": 9223372036854775807}""")).i == 9223372036854775807
     for doc, want in {
@@ -139,7 +139,7 @@ test fn the_scalar_rules() {
     }
 }
 
-test fn a_non_finite_float_faults_as_json_encode_does() {
+test "a non finite float faults as json encode does" {
     x := Scalars(1, 1e308 * 10.0)
     message := match recover: x.to_json() {
         ?_: "no fault"
@@ -148,7 +148,7 @@ test fn a_non_finite_float_faults_as_json_encode_does() {
     assert message.contains("cannot serialize non-finite float to JSON")
 }
 
-test fn a_recursive_type() {
+test "a recursive type" {
     leaf := Node(3, [])
     n := Node(1, [Node(2, [leaf]), leaf], ?leaf)
     assert ok(read_text[Node](n.to_json())) == n
@@ -165,7 +165,7 @@ fn chain(n: int) -> Node {
     return node
 }
 
-test fn nesting_is_capped_where_json_encode_caps_it() {
+test "nesting is capped where json encode caps it" {
     # The innermost node's empty `kids` array is one more level.
     text := chain(1999).to_json()
     assert ok(read_text[Node](text)).to_json() == text
@@ -176,7 +176,7 @@ test fn nesting_is_capped_where_json_encode_caps_it() {
     assert message.contains("exceeded max depth")
 }
 
-test fn an_enum_uses_the_tagged_form() {
+test "an enum uses the tagged form" {
     leaf := Node(3, [])
     for v, doc in [
         (Event.Started, "\"Started\""),
@@ -190,7 +190,7 @@ test fn an_enum_uses_the_tagged_form() {
     }
 }
 
-test fn an_enum_error_names_the_path() {
+test "an enum error names the path" {
     for doc, want in {
         "\"Nope\"": "unknown variant 'Nope' at $",
         r"""{"Halted": {}}""": "unknown variant 'Halted' at $",
@@ -229,7 +229,7 @@ struct Line(Schema) {
     ends: List[Pair]
 }
 
-test fn a_hand_written_type_nests_in_a_derived_one() {
+test "a hand written type nests in a derived one" {
     line := Line([Pair((1, 2)), Pair((3, 4))])
     assert line.to_json() == r"""{"ends":[[1,2],[3,4]]}"""
     assert ok(read_text[Line](line.to_json())) == line
@@ -368,7 +368,7 @@ struct LineSink(Sink) {
     }
 }
 
-test fn a_custom_format_reads_and_writes_the_same_type() {
+test "a custom format reads and writes the same type" {
     n := Node(1, [Node(2, []), Node(3, [Node(4, [])])])
     sink := LineSink()
     n.write(Encoder(sink))
@@ -392,7 +392,7 @@ struct Globals(Schema) {
     y: int = e + d
 }
 
-test fn a_default_may_name_any_global() {
+test "a default may name any global" {
     assert ok(read_text[Globals]("{{}}")) == Globals(5, 11)
 }
 
@@ -409,7 +409,7 @@ struct Named(Schema) {
     packed: str? = ?encoder.name
 }
 
-test fn a_default_may_name_a_global_called_like_a_generated_parameter() {
+test "a default may name a global called like a generated parameter" {
     assert ok(json.decode[Named]("{{}}")) == Named()
     assert ok(read_text[Named]("{{}}")) == Named("utf-8", ?"gzip")
     assert ok(json.decode[List[Named]]("[{{}}]")) == [Named()]
@@ -434,7 +434,7 @@ enum OddTag(Schema) {
     One(int)
 }
 
-test fn a_renamed_key_is_unescaped() {
+test "a renamed key is unescaped" {
     text := r"""{"a\"b":1,"a\tb\nc\\d":2,"{a}":3}"""
     assert Odd(1, 2, 3).to_json() == text
     assert json.encode(Odd(1, 2, 3)) == text

@@ -9,7 +9,7 @@ struct DiskErr(Error) {
     }
 }
 
-test fn a_struct_with_error_is_an_error() {
+test "a struct with error is an error" {
     fn boom() -> int! {
         return !DiskErr(5)
     }
@@ -19,11 +19,11 @@ test fn a_struct_with_error_is_an_error() {
     }
 }
 
-test fn a_str_answers_error_with_itself() {
+test "a str answers error with itself" {
     assert "boom".error() == "boom"
 }
 
-test fn recv_error_answers_error() {
+test "recv error answers error" {
     ch := Channel[int](1)
     ch.close()
     match ch.recv() {
@@ -32,7 +32,7 @@ test fn recv_error_answers_error() {
     }
 }
 
-test fn panic_of_a_str_error_keeps_its_origin() {
+test "panic of a str error keeps its origin" {
     fn inner() -> int! {
         return !"boom"
     }

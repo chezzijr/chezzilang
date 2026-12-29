@@ -11,7 +11,7 @@ struct Node[T] {
     }
 }
 
-test fn self_field_is_the_enclosing_type() {
+test "self field is the enclosing type" {
     n: Node[int] = Node(1, ?Node(2, None))
     assert (n.next ?? Node(0, None)).v == 2
     f: Node[float] = Node(1.5, None)
@@ -27,7 +27,7 @@ struct D {
     }
 }
 
-test fn self_field_with_a_default() {
+test "self field with a default" {
     assert D().is_none()
 }
 
@@ -45,7 +45,7 @@ fn llen(l: Lst[int]) -> int {
     }
 }
 
-test fn self_payload_is_the_enclosing_enum() {
+test "self payload is the enclosing enum" {
     l: Lst[int] = Lst.Cons(1, Lst.Cons(2, Lst.Nil))
     assert llen(l) == 2
 }
@@ -71,7 +71,7 @@ struct S {
     }
 }
 
-test fn nested_fn_resolves_self_in_its_body() {
+test "nested fn resolves self in its body" {
     assert S.via_static(4) == 4
     assert S.via_ctor(5) == 5
     assert S.unannotated(6) == 6
@@ -85,7 +85,7 @@ type S2 = str
 type LI = List[int]
 type MS = Map[str, int]
 
-test fn alias_is_a_call_head() {
+test "alias is a call head" {
     assert M() == 0
     assert B() == false
     assert S2() == ""
@@ -101,7 +101,7 @@ test fn alias_is_a_call_head() {
 # A builtin FN is a value and keeps its call (`keyword_binder_grid` T17 pins `type print = int`).
 type Bytes = Set[int]
 
-test fn a_type_alias_shadows_the_builtin_type_as_a_call_head() {
+test "a type alias shadows the builtin type as a call head" {
     xs: Bytes = Bytes()
     xs.insert(7)
     assert 7 in xs, "`Bytes()` is `Set[int]()`, not the builtin `bytes()`"
@@ -121,7 +121,7 @@ struct K(Hashable) {
     }
 }
 
-test fn hashable_listing_grants_the_eq_hook() {
+test "hashable listing grants the eq hook" {
     a := K(1)
     b := K(8)
     assert a == b, "the declared `eq` drives `==` through the Hashable -> Eq parent chain"
@@ -129,7 +129,7 @@ test fn hashable_listing_grants_the_eq_hook() {
     assert (a == K(2)) == false
 }
 
-test fn hashable_eq_is_the_map_and_set_key_equality() {
+test "hashable eq is the map and set key equality" {
     m: Map[K, str] = {K(1): "x"}
     assert m[K(8)] == "x", "a lookup key equal by `eq` hits the stored key"
     s: Set[K] = {K(1)}
@@ -144,7 +144,7 @@ struct SP(Hashable) {
     }
 }
 
-test fn hashable_without_eq_stays_structural() {
+test "hashable without eq stays structural" {
     assert SP(1) == SP(1)
     assert (SP(1) == SP(2)) == false
 }
@@ -161,6 +161,6 @@ struct C(Comparable) {
     }
 }
 
-test fn comparable_listing_grants_the_eq_hook() {
+test "comparable listing grants the eq hook" {
     assert C(1) == C(2), "Comparable -> Eq grants the declared `eq`"
 }

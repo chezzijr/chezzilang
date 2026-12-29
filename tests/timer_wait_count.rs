@@ -122,7 +122,7 @@ fn a_timer_that_lost_its_wait_does_not_hide_a_deadlock() {
 fn a_timer_left_by_one_test_does_not_hide_the_next_tests_deadlock() {
     let src = "import std.time
 
-test fn a_timer_loses() {
+test \"a_timer_loses\" {
     c := Channel[int](0)
     parallel {
         spawn {
@@ -138,7 +138,7 @@ test fn a_timer_loses() {
     }
 }
 
-test fn b_deadlock() {
+test \"b_deadlock\" {
     c := Channel[int](0)
     _ := c.recv()
 }
@@ -209,7 +209,7 @@ fn an_early_timeout_wake_does_not_mark_the_timer_fired() {
 
 t := time.timer(300)
 
-test fn a_times_out() {
+test \"a_times_out\" {
     parallel {
         spawn {
             _ := t.recv()
@@ -217,7 +217,7 @@ test fn a_times_out() {
     }
 }
 
-test fn b_waits() {
+test \"b_waits\" {
     parallel {
         spawn {
             _ := t.recv()

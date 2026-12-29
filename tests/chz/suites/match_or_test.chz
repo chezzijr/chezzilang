@@ -21,13 +21,13 @@ fn is_primary(c: Color) -> bool {
     }
 }
 
-test fn or_pattern_literals() {
+test "or pattern literals" {
     assert size(1) == "small"
     assert size(4) == "medium"
     assert size(9) == "large", "9 falls to the catch-all"
 }
 
-test fn or_pattern_variants_exhaustive() {
+test "or pattern variants exhaustive" {
     assert is_primary(Color.Red)
     assert is_primary(Color.Blue)
 }

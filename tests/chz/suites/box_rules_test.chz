@@ -36,7 +36,7 @@ fn via_executor(x: int) -> int {
     return x + got
 }
 
-test fn executor_submit_and_recv_inside_a_box_closure() {
+test "executor submit and recv inside a box closure" {
     s := Shared(1)
     s.update(via_executor)
     assert s.get() == 6
@@ -65,7 +65,7 @@ fn wait_for_a_sibling(x: int) -> int {
 }
 
 # A channel wait and a timed wait inside the closure; the nursery joins inside the box.
-test fn a_wait_inside_a_box_closure_completes() {
+test "a wait inside a box closure completes" {
     s := Shared(1)
     s.update(wait_for_a_sibling)
     assert s.get() == 8
@@ -93,7 +93,7 @@ fn sum_gen(x: int) -> int {
     return total
 }
 
-test fn a_generator_created_and_advanced_inside_a_box_closure() {
+test "a generator created and advanced inside a box closure" {
     s := Shared(0)
     s.update(sum_gen)
     assert s.get() == 16
@@ -130,7 +130,7 @@ fn rw_caller(w: RwShared[int]) {
 }
 
 # The TICKET-245 cells: a `parallel` nursery inside the closure, called from three tasks.
-test fn a_parallel_nursery_inside_a_box_closure_from_three_tasks() {
+test "a parallel nursery inside a box closure from three tasks" {
     s := Shared(0)
     w := RwShared(0)
     parallel {
@@ -174,7 +174,7 @@ fn bump_global_cell(x: int) -> int {
 # A closure whose cell a module global also holds: the box closure reads and writes the run's one
 # copy (M3.1), so its read is fresh and its write lands. Go: a locked update that calls a package
 # `var`'s method sees and changes the one counter.
-test fn a_cell_a_module_global_also_holds_reads_fresh_and_a_write_lands() {
+test "a cell a module global also holds reads fresh and a write lands" {
     GLOBAL_CTR.inc()
     before := GLOBAL_CTR.get()
     s := Shared(0)
@@ -201,7 +201,7 @@ struct BadKey(Eq, Hashable) {
     }
 }
 
-test fn a_fault_in_a_key_hook_inside_the_box_is_caught_and_the_box_keeps_serving() {
+test "a fault in a key hook inside the box is caught and the box keeps serving" {
     w: RwShared[Map[BadKey, int]] = RwShared({})
     w.write(fn(m): put_bad(m, 1))
     r := recover: w.write(fn(m): put_bad(m, 2))
@@ -233,7 +233,7 @@ fn slow_rw_writer(w: RwShared[int], started: Channel[int], gate: Channel[int]) {
 # A reader beside a slow writer WAITS and then sees the new value. M3.3: a `str` takes no guard (Go's
 # `fmt` takes no lock): it shows the box's slot as it is, the old value while the writer's closure
 # runs (Go `print/main.go`: `print_beside_writer 0`, `locked_read_waits 1`).
-test fn a_reader_waits_for_a_slow_writer_and_a_print_does_not() {
+test "a reader waits for a slow writer and a print does not" {
     s := Shared(0)
     w := RwShared(0)
     started := Channel[int](2)
@@ -259,7 +259,7 @@ struct Pair {
     other: Shared[Pair?]
 }
 
-test fn two_boxes_that_hold_each_other_print_with_a_cycle_marker() {
+test "two boxes that hold each other print with a cycle marker" {
     a: Shared[Pair?] = Shared(None)
     b: Shared[Pair?] = Shared(None)
     a.set(?Pair(b))
@@ -321,7 +321,7 @@ fn addr_of(ln: net.Listener) -> str {
     }
 }
 
-test fn a_socket_wait_inside_a_shared_update_closure_completes() {
+test "a socket wait inside a shared update closure completes" {
     ln := listen_local()
     go := Channel[int](1)
     s := Shared(10)
@@ -333,7 +333,7 @@ test fn a_socket_wait_inside_a_shared_update_closure_completes() {
     assert s.get() == 17
 }
 
-test fn a_socket_wait_inside_a_shared_read_closure_completes() {
+test "a socket wait inside a shared read closure completes" {
     ln := listen_local()
     go := Channel[int](1)
     s := Shared(10)
@@ -346,7 +346,7 @@ test fn a_socket_wait_inside_a_shared_read_closure_completes() {
     assert got == 17 and s.get() == 10
 }
 
-test fn a_socket_wait_inside_a_rwshared_write_closure_completes() {
+test "a socket wait inside a rwshared write closure completes" {
     ln := listen_local()
     go := Channel[int](1)
     s := RwShared(10)

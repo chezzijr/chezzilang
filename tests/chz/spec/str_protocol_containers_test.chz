@@ -46,7 +46,7 @@ struct Holder(Stringable) {
     fn str(self) -> str { return "H{self.items}" }
 }
 
-test fn hooked_elements_render_in_place_in_every_container() {
+test "hooked elements render in place in every container" {
     assert "{[T(1), T(2)]}" == "[t1, t2]"
     assert "{(T(1), "a")}" == "(t1, 'a')"
     m := {"k": T(3)}
@@ -55,20 +55,20 @@ test fn hooked_elements_render_in_place_in_every_container() {
     assert "{[T(5)]:>6}|" == "  [t5]|"
 }
 
-test fn a_hook_that_grows_the_list_renders_the_snapshot() {
+test "a hook that grows the list renders the snapshot" {
     grown.push(Grows(1))
     grown.push(Grows(2))
     assert "{grown}" == "[g1, g2]"
     assert grown.len() == 4
 }
 
-test fn a_hook_that_renders_its_own_list_meets_a_back_edge() {
+test "a hook that renders its own list meets a back edge" {
     h := Holder([])
     h.items.push(h)
     assert "{[h]}" == "[H[H[...]]]"
 }
 
-test fn a_hook_fault_mid_render_leaves_no_open_container_behind() {
+test "a hook fault mid render leaves no open container behind" {
     c := Cell([], Div(0))
     c.kids.push(c)
     r := recover: "{[c]}"
@@ -80,7 +80,7 @@ test fn a_hook_fault_mid_render_leaves_no_open_container_behind() {
     assert "{[c]}" == "[Cell(kids=[...], d=d2)]"
 }
 
-test fn two_tasks_parked_mid_render_each_render_their_list_in_full() {
+test "two tasks parked mid render each render their list in full" {
     xs := [Waits(1)]
     a := Shared([""])
     b := Shared([""])

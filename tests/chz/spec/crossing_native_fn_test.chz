@@ -6,7 +6,7 @@ import std.math
 import Shared from std.concurrency
 
 # Channel.send/recv a native fn, then call it in the parent.
-test fn native_crosses_channel() {
+test "native crosses channel" {
     ch := Channel[fn(float) -> float](1)
     ch.send(math.sqrt)
     f := ch.recv() else: panic("ch closed")
@@ -14,13 +14,13 @@ test fn native_crosses_channel() {
 }
 
 # Store a native fn in a Shared box, read it back, call it.
-test fn native_crosses_shared() {
+test "native crosses shared" {
     box := Shared(math.sqrt)
     assert box.get()(9.0) == 3.0
 }
 
 # A native fn passed as a spawn fn-ARG; the task writes the result into a Shared.
-test fn native_crosses_spawn_arg() {
+test "native crosses spawn arg" {
     out := Shared(0.0)
     fn compute(g: fn(float) -> float) {
         out.set(g(16.0))
@@ -32,7 +32,7 @@ test fn native_crosses_spawn_arg() {
 }
 
 # A native captured by a `spawn` BLOCK: the task calls the same fn value.
-test fn native_crosses_spawn_block() {
+test "native crosses spawn block" {
     out := Shared(0.0)
     sq := math.sqrt
     parallel {

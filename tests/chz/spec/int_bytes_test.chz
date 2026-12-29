@@ -113,7 +113,7 @@ fn cells() -> List[(int, int, bool, bytes!, bytes!)] {
     ]
 }
 
-test fn to_bytes_grid_round_trips() {
+test "to bytes grid round trips" {
     for n, len, signed, be, le in cells() {
         got_be := n.to_be_bytes(len, signed)
         assert got_be == be, "{n}.to_be_bytes({len}, signed={signed}): {got_be}"
@@ -130,7 +130,7 @@ test fn to_bytes_grid_round_trips() {
     }
 }
 
-test fn signed_defaults_to_false() {
+test "signed defaults to false" {
     # Python `(258).to_bytes(2, 'big')` is b'\x01\x02', `int.from_bytes(b'\xff\xff', 'big')` is 65535.
     assert (258).to_be_bytes(2) == ?b"\x01\x02"
     assert (258).to_le_bytes(2) == ?b"\x02\x01"
@@ -141,14 +141,14 @@ test fn signed_defaults_to_false() {
     assert int.from_le_bytes(b"\x02\x01") == ?258
 }
 
-test fn from_bytes_reads_twos_complement_when_signed() {
+test "from bytes reads twos complement when signed" {
     assert int.from_be_bytes(b"\xff\xff", true) == ?-1
     assert int.from_le_bytes(b"\x00\x80", true) == ?-32768
     assert int.from_be_bytes(b"\x80\x00\x00\x00\x00\x00\x00\x00", true) == ?(-9223372036854775807 - 1)
     assert int.from_be_bytes(b"\x7f\xff\xff\xff\xff\xff\xff\xff") == ?9223372036854775807
 }
 
-test fn from_bytes_edges() {
+test "from bytes edges" {
     # Python `int.from_bytes(b'', 'big')` is 0.
     assert int.from_be_bytes(b"") == ?0
     assert int.from_le_bytes(b"", true) == ?0
@@ -163,7 +163,7 @@ test fn from_bytes_edges() {
     assert int.from_le_bytes(b"\x01\x00\x00\x00\x00\x00\x00\x00") == ?1
 }
 
-test fn to_bytes_unwraps_and_propagates() {
+test "to bytes unwraps and propagates" {
     b: bytes = (7).to_be_bytes(4) ?? b""
     assert b == b"\x00\x00\x00\x07"
     assert header(1, 2) == ?b"\x01\x00\x02"
@@ -176,13 +176,13 @@ fn header(kind: int, size: int) -> bytes! {
     return ?bytes.from_iter([k[0], s[0], s[1]])
 }
 
-test fn a_static_read_as_a_value_takes_its_default() {
+test "a static read as a value takes its default" {
     g := int.from_le_bytes
     assert g(b"\xff\xff") == ?65535
     assert g(b"\xff\xff", true) == ?-1
 }
 
-test fn signed_binds_by_name() {
+test "signed binds by name" {
     assert (-1).to_be_bytes(2, signed=true) == ?b"\xff\xff"
     assert (-1).to_le_bytes(len=2, signed=true) == ?b"\xff\xff"
     assert (258).to_be_bytes(signed=false, len=2) == ?b"\x01\x02"

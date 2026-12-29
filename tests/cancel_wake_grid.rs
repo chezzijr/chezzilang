@@ -31,9 +31,9 @@
 //! |---|---|---|
 //! | `fault` | a `parallel` task under `recover` | a sibling's `panic("boom")` |
 //! | `exit` | a `parallel` task | a sibling's `os.exit(3)` |
-//! | `timeout` | a `parallel` task of a test fn | `chezzi test --timeout=200` |
+//! | `timeout` | a `parallel` task of a test | `chezzi test --timeout=200` |
 //! | `job_exit` | an Executor job (a daemon) | main's `os.exit(3)` |
-//! | `main_heap` | an Executor job of a test fn | the test fn's own allocation passes `--max-heap=8000000` |
+//! | `main_heap` | an Executor job of a test | the test's own allocation passes `--max-heap=8000000` |
 //!
 //! Every source runs with every kind (75 pairs, each at 3 worker counts). A guard kind's `holder`
 //! runs where the waiter runs (a sibling task, or a job of the same Executor).
@@ -247,7 +247,7 @@ fn full_program(k: &Kind, source: &str) -> (String, &'static str) {
             indent(cut, 12)
         ),
         "timeout" => format!(
-            "test fn waits() {{\n    parallel {{\n{}        spawn waiter()\n        spawn {{\n            _ := time.timer(5000).recv()\n        }}\n    }}\n}}\n",
+            "test \"waits\" {{\n    parallel {{\n{}        spawn waiter()\n        spawn {{\n            _ := time.timer(5000).recv()\n        }}\n    }}\n}}\n",
             sib(8)
         ),
         "job_exit" => format!(
@@ -255,7 +255,7 @@ fn full_program(k: &Kind, source: &str) -> (String, &'static str) {
             indent(cut, 4)
         ),
         "main_heap" => format!(
-            "test fn waits() {{\n    ex := Executor.new({workers})\n{job}    _ := ex.submit(fn(_): waiter())\n    _ := ready.recv()\n    xs := [\"\"]\n    for _i in 0..20000 {{\n        xs.push(\"x\".repeat(1000))\n    }}\n    print(xs.len())\n    ex.shutdown()\n}}\n"
+            "test \"waits\" {{\n    ex := Executor.new({workers})\n{job}    _ := ex.submit(fn(_): waiter())\n    _ := ready.recv()\n    xs := [\"\"]\n    for _i in 0..20000 {{\n        xs.push(\"x\".repeat(1000))\n    }}\n    print(xs.len())\n    ex.shutdown()\n}}\n"
         ),
         other => panic!("no source {other}"),
     };
@@ -685,7 +685,7 @@ fn waiter() {
     }
 }
 
-test fn waits() {
+test \"waits\" {
     ex := Executor.new(1)
     _ := ex.submit(fn(_): waiter())
     _ := ready.recv()

@@ -97,14 +97,14 @@ struct Shown(Show) {
     }
 }
 
-test fn test_a_helper_uses_its_parameter_defaults() {
+test "test a helper uses its parameter defaults" {
     assert @defaults() == "<--a>"
     assert @lib_defaults() == "<--a>"
     assert @some_defaults() == "<+a>"
     assert @lib_some_defaults() == "<+a>"
 }
 
-test fn test_a_macro_reads_a_destructured_binding() {
+test "test a macro reads a destructured binding" {
     assert @destructured() == 12
     assert @lib_destructured() == 12
     assert @default_reads_destructured() == 3
@@ -113,14 +113,14 @@ test fn test_a_macro_reads_a_destructured_binding() {
     assert @lib_hole() == 6
 }
 
-test fn test_quoted_code_may_use_what_a_macro_may_not() {
+test "test quoted code may use what a macro may not" {
     assert @quoted_default() == 17
     assert @lib_quoted_default() == 17
     assert @quoted_destructured() == 4
     assert @lib_quoted_destructured() == 4
 }
 
-test fn test_the_program_keeps_the_same_values() {
+test "test the program keeps the same values" {
     assert LIB_ONE == 1
     assert pick() == 3
     assert Shown(1).show() == 6

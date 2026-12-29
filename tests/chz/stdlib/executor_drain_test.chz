@@ -41,7 +41,7 @@ fn guarded_bump(tok: cancel.Token, c: concurrency.AtomicInt) {
 }
 
 # A HANDLE job's fault is its handle's `!e`: `shutdown()` raises nothing, and no sibling is cut.
-test fn every_job_runs_despite_a_handle_job_fault() {
+test "every job runs despite a handle job fault" {
     ex := Executor.new(1)
     c := concurrency.AtomicInt(0)
     t := ex.submit(fn(_): blow_up_int())
@@ -53,7 +53,7 @@ test fn every_job_runs_despite_a_handle_job_fault() {
     assert c.load() == 111, "every non-faulting job must run, got {c.load()}"
 }
 
-test fn each_handle_carries_its_own_fault() {
+test "each handle carries its own fault" {
     ex := Executor.new(1)
     a := ex.submit(fn(_): blow_up_int())
     b := ex.submit(fn(_): blow_up_late_int())
@@ -63,7 +63,7 @@ test fn each_handle_carries_its_own_fault() {
     assert err_of(b.get()).contains("late boom"), err_of(b.get())
 }
 
-test fn a_later_jobs_result_survives_an_earlier_handle_fault() {
+test "a later jobs result survives an earlier handle fault" {
     ex := Executor.new(1)
     t := ex.submit(fn(_): blow_up_int())
     ch := ex.submit(fn(_) -> int: 7)
@@ -72,7 +72,7 @@ test fn a_later_jobs_result_survives_an_earlier_handle_fault() {
     assert (ch.get() ?? 0) == 7, "the surviving result must be the job's real value"
 }
 
-test fn a_second_shutdown_after_a_handle_fault_is_a_no_op() {
+test "a second shutdown after a handle fault is a no op" {
     ex := Executor.new(1)
     c := concurrency.AtomicInt(0)
     t := ex.submit(fn(_): blow_up_int())
@@ -83,7 +83,7 @@ test fn a_second_shutdown_after_a_handle_fault_is_a_no_op() {
     assert c.load() == 1, "the second shutdown must not re-run anything, got {c.load()}"
 }
 
-test fn a_pre_cancelled_token_stops_the_jobs() {
+test "a pre cancelled token stops the jobs" {
     # The abort-siblings behaviour is not gone, it moved into the caller's hands. Cancel the token on
     # the main task BEFORE submitting/shutting down the queued jobs — no cancelling job is queued, so
     # there is nothing to race: `guarded_bump` observes an already-cancelled token deterministically,
@@ -99,7 +99,7 @@ test fn a_pre_cancelled_token_stops_the_jobs() {
     assert c.load() == 0, "a cancelled token must stop the later jobs, got {c.load()}"
 }
 
-test fn a_job_may_cancel_its_own_executor() {
+test "a job may cancel its own executor" {
     # `cancel()` never waits, so a job may call it on its own pool: the worker returns, and the
     # `shutdown()` after it joins that worker. No accumulator assertion: a queued sibling is dropped
     # by the cancel, which is exactly what the pool promises.
@@ -112,7 +112,7 @@ test fn a_job_may_cancel_its_own_executor() {
     }
 }
 
-test fn an_uncancelled_token_is_a_no_op() {
+test "an uncancelled token is a no op" {
     ex := Executor.new(1)
     tok := cancel.manual()
     c := concurrency.AtomicInt(0)

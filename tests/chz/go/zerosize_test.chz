@@ -4,7 +4,7 @@
 struct E {  # Go: struct{}
 }
 
-test fn main_() {
+test "main " {
     _ := Channel[bytes](0)  # Go: _ = make(chan [0]byte)
     _ := Channel[bytes](1)  # Go: _ = make(chan [0]byte, 1)
     _ := Channel[E](0)  # Go: _ = make(chan struct{})

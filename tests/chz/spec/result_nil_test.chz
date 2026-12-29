@@ -4,7 +4,7 @@ fn done() -> !str {
     return
 }
 
-test fn ok_zero_arg_constructs_a_result_nil() {
+test "ok zero arg constructs a result nil" {
     r := done()
     assert "{r}" == "()"
     match r {

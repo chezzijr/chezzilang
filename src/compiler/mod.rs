@@ -19,8 +19,8 @@ use crate::ast::{
 use crate::base::builtin::Builtin;
 use crate::base::module_id::ResolvedImport;
 use crate::base::op::{
-    AssertCmp, CapEntry, CapSrc, CffiDef, CompileError, LIFECYCLE_HOOKS, ModuleProto, NO_IC, Op,
-    Program, ProtoId, StructDef, SuiteInfo, VariantDef,
+    AssertCmp, CapEntry, CapSrc, CffiDef, CompileError, ModuleProto, NO_IC, Op, Program, ProtoId,
+    StructDef, VariantDef,
 };
 use crate::native::cffi::CType;
 use crate::resolver::ModuleGraph;
@@ -139,7 +139,7 @@ pub fn compile_graph(graph: &ModuleGraph) -> Result<Program, CompileError> {
     let entry_idx = graph.modules.len().saturating_sub(1);
     let binds = crate::resolver::graph_global_binds(graph);
     // Pass 2: compile each module's toplevel + functions. The entry module is last (deps first);
-    // only its `test fn`s / suites are recorded for `chezzi test` discovery.
+    // only its tests are recorded for `chezzi test` discovery.
     for (idx, lm) in graph.modules.iter().enumerate() {
         c.skip_fns = graph.fn_skips(lm);
         c.native_body_skips = graph.native_body_skips(lm);
@@ -635,7 +635,6 @@ impl Compiler {
             task_entry: 0,
             cffi_defs: Vec::new(),
             tests: Vec::new(),
-            suites: Vec::new(),
             nested_tests: HashMap::new(),
         };
         // Built-in Result / Option variants, available without declaration. M19 lever #2 — these are
@@ -672,7 +671,6 @@ impl Compiler {
                     methods: HashMap::new(),
                     module_idx: 0,
                     tid,
-                    test_methods: Vec::new(),
                     // Native std structs are not module-keyed; key == display name.
                     display_name: name.to_string(),
                 },
@@ -854,7 +852,6 @@ impl Compiler {
                             // methods loop). `json.decode` field-type resolution relies on this.
                             module_idx,
                             tid,
-                            test_methods: Vec::new(), // filled in pass 2
                             // ROOT REDESIGN — bare name for display; `key` is the identity it's keyed by.
                             display_name: name.clone(),
                         },
@@ -1015,9 +1012,6 @@ impl Compiler {
                 let key = self.type_key(module_idx, name);
                 // The struct's `[T]`s are in scope for every method body + field default below (they
                 // shadow a same-named module `type T = float` alias at each coercion site).
-                let mut test_methods: Vec<String> = Vec::new();
-                let mut suite_tests: Vec<(String, ProtoId)> = Vec::new();
-                let mut hooks: HashMap<String, ProtoId> = HashMap::new();
                 if let Some(set) = self.hook_table.get(&(module_idx, key.clone())) {
                     self.hook_sets.insert(key.clone(), *set);
                 }
@@ -1030,12 +1024,6 @@ impl Compiler {
                     let def = self.program.structs.get_mut(&key).expect("hoisted");
                     def.module_idx = module_idx;
                     def.methods.insert(mname, pid);
-                    if m.is_test {
-                        test_methods.push(m.name.clone());
-                        suite_tests.push((m.name.clone(), pid));
-                    } else if LIFECYCLE_HOOKS.contains(&m.name.as_str()) {
-                        hooks.insert(m.name.clone(), pid);
-                    }
                 }
                 // Its inherited defaults join the row after Pass 2.5, when they are compiled.
                 let listed = self.listed_protocols.get(&key).cloned().unwrap_or_default();
@@ -1054,23 +1042,6 @@ impl Compiler {
                         slot: InheritSlot::Struct(key.clone()),
                         listed,
                     });
-                }
-                if !test_methods.is_empty() {
-                    let def = self.program.structs.get_mut(&key).expect("hoisted");
-                    def.test_methods = test_methods;
-                    // A struct with ≥1 `test fn` method is a suite. Emit a zero-arg constructor thunk
-                    // (returns `Suite(<each field default>)`) so the runner builds the instance via
-                    // `run_proto`, then record discovery metadata — entry module only.
-                    if is_entry {
-                        let new_thunk = self.compile_suite_new_thunk(name, fields, stmt.span)?;
-                        // Only retain hooks that are actually lifecycle methods (already filtered above).
-                        self.program.suites.push(SuiteInfo {
-                            name: name.clone(),
-                            new_thunk,
-                            tests: suite_tests,
-                            hooks,
-                        });
-                    }
                 }
             }
         }
@@ -1217,9 +1188,9 @@ impl Compiler {
                 fc.emit(Op::MakeFunc(pid), stmt.span);
                 let fn_slot = self.global_slot(&decl.name);
                 fc.emit(Op::DefineGlobalSlot(fn_slot), stmt.span);
-                // `chezzi test` discovery — a free `test fn` (entry module only).
+                // `chezzi test` discovery (entry module only).
                 if decl.is_test && is_entry {
-                    let name = crate::ast::test_block_name(&decl.name).unwrap_or(&decl.name);
+                    let name = crate::ast::test_block_name(&decl.name).expect("a test's fn name");
                     self.program.tests.push((name.to_string(), pid));
                 }
             }
@@ -1300,41 +1271,6 @@ impl Compiler {
         }
         fc.emit(Op::NewStruct(key, argc), span);
         Ok(())
-    }
-
-    /// Emit a synthetic zero-arg constructor thunk for a test suite: `return Suite(<field defaults>)`.
-    /// Reuses the ordinary struct-construction op (`NewStruct`) over each field's already-desugared
-    /// default expr, so the runner can build the instance via `run_proto` without Rust knowing the
-    /// field values. Every suite field must carry a default (a zero-arg suite cannot be built otherwise).
-    fn compile_suite_new_thunk(
-        &mut self,
-        name: &str,
-        fields: &[crate::ast::Field],
-        span: Span,
-    ) -> Result<ProtoId, CompileError> {
-        let mut fc = FnComp::new(crate::ast::private_name(&format!("new_{name}")), 0, false);
-        for f in fields {
-            match &f.default {
-                Some(d) => {
-                    self.compile_expr(&mut fc, d)?;
-                }
-                None => {
-                    return Err(CompileError {
-                        message: format!(
-                            "test suite '{name}' field '{}' must have a default value (suites are constructed with no arguments)",
-                            f.name
-                        ),
-                        span,
-                    });
-                }
-            }
-        }
-        // ROOT REDESIGN — construct under the suite struct's IDENTITY KEY (always qualified), not its
-        // bare name; the struct table is keyed by the qualified key. Suites are entry-module only.
-        let key = self.type_key(self.current_module_idx, name);
-        self.emit_new_struct(&mut fc, key, fields.len(), span)?;
-        fc.emit(Op::Return, span);
-        Ok(self.finish(fc))
     }
 }
 

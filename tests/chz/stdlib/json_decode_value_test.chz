@@ -14,7 +14,7 @@ fn id[T](x: T) -> T {
     return x
 }
 
-test fn let_and_hof() {
+test "let and hof" {
     d := json.decode[int]
     assert d("5") == ?5
     assert ["1", "2"].map(json.decode[int]) == [?1, ?2]
@@ -24,7 +24,7 @@ test fn let_and_hof() {
     }
 }
 
-test fn typed_let_struct_default_and_float() {
+test "typed let struct default and float" {
     dp: fn(str) -> P! = json.decode
     match dp("{{\"x\": 1}}") {
         ?p { assert p.x == 1 and p.y == 7 }
@@ -34,11 +34,11 @@ test fn typed_let_struct_default_and_float() {
     assert df("2.5") == ?2.5
 }
 
-test fn pinned_by_generic_callee() {
+test "pinned by generic callee" {
     assert app2(json.decode, 3) == ?5
 }
 
-test fn pinned_through_a_bare_generic_slot_and_an_option() {
+test "pinned through a bare generic slot and an option" {
     f: fn(str) -> int! = id(json.decode)
     assert f("5") == ?5
     o: (fn(str) -> int!)? = ?json.decode
@@ -48,7 +48,7 @@ test fn pinned_through_a_bare_generic_slot_and_an_option() {
     }
 }
 
-test fn crosses_spawn() {
+test "crosses spawn" {
     g := json.decode[int]
     ch := Channel[int](1)
     parallel {

@@ -43,7 +43,7 @@ fn share(i: int, n: int) -> int? {
     return ?(i / n)
 }
 
-test fn a_default_and_a_match() {
+test "a default and a match" {
     t := 0
     u := 0
     for i in 0..3000 {
@@ -73,14 +73,14 @@ fn first_odd(xs: List[int]) -> int? {
     return ?t
 }
 
-test fn a_try_on_success_and_on_failure() {
+test "a try on success and on failure" {
     assert first_bad(2991) == ?4471545
     assert first_bad(3000) == !"too big"
     assert first_odd([0, 2, 4].repeat(1000)) == ?6000
     assert first_odd([0, 2, 4].repeat(1000) + [5]) == None
 }
 
-test fn a_method_that_writes_runs_once_per_call() {
+test "a method that writes runs once per call" {
     it := Upto(0, 3000)
     t := 0
     calls := 0
@@ -94,7 +94,7 @@ test fn a_method_that_writes_runs_once_per_call() {
     assert calls == 3000
 }
 
-test fn peek_and_take_on_a_list() {
+test "peek and take on a list" {
     p := Toks([1, 2, 3].repeat(1000), 0)
     t := 0
     while true {
@@ -106,7 +106,7 @@ test fn peek_and_take_on_a_list() {
     assert p.peek() == None
 }
 
-test fn a_fault_in_the_body_is_caught_by_the_caller() {
+test "a fault in the body is caught by the caller" {
     t := 0
     faults := 0
     for i in 0..3000 {
@@ -120,7 +120,7 @@ test fn a_fault_in_the_body_is_caught_by_the_caller() {
     assert faults == 750
 }
 
-test fn a_result_that_leaves_is_a_value() {
+test "a result that leaves is a value" {
     all: List[int?] = []
     for i in 0..3000 {
         r := even(i)

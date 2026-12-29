@@ -23,7 +23,7 @@ fn wait_then_join(f: AtomicInt, c: Channel[int], x: int) -> int {
     return x + got.load()
 }
 
-test fn a_map_callback_spin_lets_its_sibling_run() {
+test "a map callback spin lets its sibling run" {
     flag := AtomicInt(0)
     out := Shared([0])
     parallel {
@@ -38,7 +38,7 @@ test fn a_map_callback_spin_lets_its_sibling_run() {
     assert out.get() == [1001]
 }
 
-test fn an_update_callback_spin_lets_its_sibling_run() {
+test "an update callback spin lets its sibling run" {
     flag := AtomicInt(0)
     s := Shared(0)
     parallel {
@@ -50,7 +50,7 @@ test fn an_update_callback_spin_lets_its_sibling_run() {
     assert s.get() == 1000
 }
 
-test fn a_sibling_fault_cancels_a_spinning_update() {
+test "a sibling fault cancels a spinning update" {
     flag := AtomicInt(0)
     s := Shared(0)
     r := recover {
@@ -65,7 +65,7 @@ test fn a_sibling_fault_cancels_a_spinning_update() {
     assert s.get() == 0
 }
 
-test fn a_nursery_inside_a_preempted_callback_joins() {
+test "a nursery inside a preempted callback joins" {
     flag := AtomicInt(0)
     ch := Channel[int](0)
     out := Shared([0])

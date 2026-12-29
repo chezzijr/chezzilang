@@ -7,22 +7,22 @@
 # `Any` carries no methods, so an element cannot be interrogated directly; `"{xs}"` of the whole list
 # is the observable that separates `1` from `1.0`.
 
-test fn list_any_keeps_int_element() {
+test "list any keeps int element" {
     xs: List[Any] = [1, 3.0]
     assert "{xs}" == "[1, 3.0]", "List[Any] must not widen the int (CPython prints [1, 3.0])"
 }
 
-test fn list_any_keeps_int_element_float_first() {
+test "list any keeps int element float first" {
     xs: List[Any] = [3.0, 1]
     assert "{xs}" == "[3.0, 1]"
 }
 
-test fn list_float_annotation_takes_float_literals() {
+test "list float annotation takes float literals" {
     ys: List[float] = [1.0, 3.0]
     assert "{ys}" == "[1.0, 3.0]"
 }
 
-test fn list_any_homogeneous_and_non_numeric_unchanged() {
+test "list any homogeneous and non numeric unchanged" {
     a: List[Any] = [1, 2]
     assert "{a}" == "[1, 2]"
     b: List[Any] = [1, "a"]
@@ -61,37 +61,37 @@ struct AnyBox {
     v: List[Any]
 }
 
-test fn list_any_call_argument_keeps_int_element() {
+test "list any call argument keeps int element" {
     assert take_any([1, 3.0]) == "[1, 3.0]"
 }
 
-test fn variadic_any_pack_keeps_int_element() {
+test "variadic any pack keeps int element" {
     # `...xs: Any` desugars to a synthesized `List` literal at the variadic slot, so it is the same
     # site as the call argument above -- and must answer the same.
     assert vari_any(1, 3.0) == "[1, 3.0]"
 }
 
-test fn list_any_return_keeps_int_element() {
+test "list any return keeps int element" {
     assert "{ret_any()}" == "[1, 3.0]"
 }
 
-test fn list_any_struct_ctor_argument_keeps_int_element() {
+test "list any struct ctor argument keeps int element" {
     b := AnyBox([1, 3.0])
     assert "{b.v}" == "[1, 3.0]"
 }
 
-test fn list_float_slots_all_take_float_literals() {
+test "list float slots all take float literals" {
     assert take_float([1.0, 3.0]) == "[1.0, 3.0]"
     assert vari_float(1.0, 3.0) == "[1.0, 3.0]"
     assert "{ret_float()}" == "[1.0, 3.0]"
 }
 
-test fn list_any_slots_homogeneous_and_non_numeric_unchanged() {
+test "list any slots homogeneous and non numeric unchanged" {
     assert take_any([1, 2]) == "[1, 2]"
     assert take_any([1, "a"]) == "[1, 'a']"
 }
 
-test fn alias_of_any_element_keeps_int_element() {
+test "alias of any element keeps int element" {
     # The slot is judged on its RESOLVED type, so an alias spelling of the top type decides the same
     # way the bare one does.
     xs: List[AnyAlias] = [1, 3.0]
@@ -111,19 +111,19 @@ fn vari_any_tail_float(a: str, ...ys: float) -> str {
     return a + "|{ys}"
 }
 
-test fn variadic_pack_does_not_alias_the_first_literal() {
+test "variadic pack does not alias the first literal" {
     assert vari_any([1.0, 3.0], 2.5, 1) == "[[1.0, 3.0], 2.5, 1]"
 }
 
-test fn literal_into_a_typed_first_param_takes_floats() {
+test "literal into a typed first param takes floats" {
     assert vari_head_float([1.0, 3.0], 2.5, 1) == 0.5
 }
 
-test fn two_variadic_packs_in_one_nested_call_do_not_alias() {
+test "two variadic packs in one nested call do not alias" {
     assert vari_any_tail_float(vari_any([1.0, 3.0], 2.5, 7), 1.0, 2.0) == "[[1.0, 3.0], 2.5, 7]|[1.0, 2.0]"
 }
 
-test fn list_any_slot_reaches_an_if_arm_literal() {
+test "list any slot reaches an if arm literal" {
     # An `if`/`match` ARM inherits the expected hint, so a `List[Any]` slot reaches the arm literal
     # and it keeps its ints like any other `List[Any]` literal.
     assert take_any(if true: [1, 3.0] else: [2, 4.0]) == "[1, 3.0]"

@@ -1,5 +1,5 @@
 # JIT wave 1b — `List.push` / `List.len` in a compiled proto must match the interpreter byte for
-# byte. The interpreter runs `assert`, so every `test fn` calls a plain helper whose whole
+# byte. The interpreter runs `assert`, so every test calls a plain helper whose whole
 # body is the compiled code under test (the parity gate runs this file on both engines).
 
 fn sum_push(n: int) -> int {
@@ -12,7 +12,7 @@ fn sum_push(n: int) -> int {
     return xs.len()
 }
 
-test fn a_push_loop_and_len() {
+test "a push loop and len" {
     assert sum_push(0) == 0
     assert sum_push(1) == 1
     assert sum_push(7) == 7
@@ -28,7 +28,7 @@ fn count_pushes(n: int) -> int {
     return xs.len()
 }
 
-test fn a_push_loop_with_a_computed_item() {
+test "a push loop with a computed item" {
     assert count_pushes(3) == 3
     assert count_pushes(50) == 50
 }
@@ -40,6 +40,6 @@ fn one_then_push() -> int {
     return xs.len()
 }
 
-test fn a_literal_and_a_push() {
+test "a literal and a push" {
     assert one_then_push() == 2
 }

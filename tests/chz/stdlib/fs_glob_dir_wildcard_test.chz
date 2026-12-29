@@ -50,7 +50,7 @@ fn rel(d: str, pattern: str) -> List[str] {
     return out
 }
 
-test fn glob_matches_a_wildcard_in_a_directory_part() {
+test "glob matches a wildcard in a directory part" {
     d := fixture("dir")
     defer cleanup(d)
     assert rel(d, "/*/x.txt") == ["/a/x.txt", "/a-b/x.txt", "/b/x.txt"], "{rel(d, "/*/x.txt")}"
@@ -63,7 +63,7 @@ test fn glob_matches_a_wildcard_in_a_directory_part() {
     assert rel(d, "/*/") == [], "{rel(d, "/*/")}"
 }
 
-test fn glob_without_a_wildcard_returns_the_path_when_it_exists() {
+test "glob without a wildcard returns the path when it exists" {
     d := fixture("lit")
     defer cleanup(d)
     assert rel(d, "/a/") == ["/a/"], "{rel(d, "/a/")}"
@@ -72,7 +72,7 @@ test fn glob_without_a_wildcard_returns_the_path_when_it_exists() {
     assert rel(d, "/a/nope") == [], "{rel(d, "/a/nope")}"
 }
 
-test fn glob_checks_every_part_of_the_pattern() {
+test "glob checks every part of the pattern" {
     for p in ["nope_globdir/[/x.txt", "nope_globdir/[a/b]x", "[/*"] {
         match fs.glob(p) {
             ?m { assert false, p + " must be a bad pattern, got {m}" }
@@ -84,7 +84,7 @@ test fn glob_checks_every_part_of_the_pattern() {
 # Each wildcard directory part is one level of recursion. Go 1.27 stops at 10000 levels with
 # `syntax error in pattern` (CVE-2022-30632): 9999 parts give `[]`, 10000 give the error. Before
 # the limit, 1000000 parts overflowed the native stack and aborted the process.
-test fn glob_limits_wildcard_directory_depth_as_go() {
+test "glob limits wildcard directory depth as go" {
     match fs.glob("nope_globdir/" + "*/".repeat(9999) + "x") {
         ?m { assert m == [], "{m}" }
         !e { assert false, "9999 parts must not error: " + e.error() }
@@ -100,7 +100,7 @@ test fn glob_limits_wildcard_directory_depth_as_go() {
 # A long literal prefix before many wildcard parts must cost linear time. Each level used to rescan
 # the whole prefix for a wildcard: 400 KB of `q/` before 9998 `*/` took about 16 s (Go 1.27 is just
 # as slow on it). The bound is wide so a loaded box cannot flake it.
-test fn glob_long_literal_prefix_is_linear() {
+test "glob long literal prefix is linear" {
     start := time.monotonic()
     match fs.glob("q/".repeat(200000) + "*/".repeat(9998) + "x") {
         ?m { assert m == [], "{m.len()} matches" }

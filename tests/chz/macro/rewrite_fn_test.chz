@@ -279,16 +279,6 @@ struct Account {
     }
 }
 
-struct Suite {
-    runs: int = 0
-
-    @timed
-    test fn a_test_method_stays_a_test(self) {
-        self.runs += 1
-        assert self.runs == 1
-    }
-}
-
 enum Shape {
     Dot
     Line(int)
@@ -304,25 +294,31 @@ enum Shape {
 
 # ----- tests -----------------------------------------------------------------------------------
 
-test fn the_body_stands_in_place() {
+test "a rewritten method runs in a nested test" {
+    a := Account.open("ann")
+    test "first" { assert a.add(2) == 2 }
+    test "second" { assert a.add(3) == 5 }
+}
+
+test "the body stands in place" {
     reset(log)
     assert load("a") == "a!"
     assert load("") == "empty"
     assert log == ["start load", "load", "end load", "start load", "load", "end load"]
 }
 
-test fn a_void_fn_and_an_empty_one() {
+test "a void fn and an empty one" {
     reset(log)
     nothing(2)
     empty()
     assert log == ["start nothing", "0", "1", "end nothing", "start empty", "end empty"]
 }
 
-test fn an_expression_body_returns_its_value() {
+test "an expression body returns its value" {
     assert inline(4) == 8
 }
 
-test fn parameters_keep_their_defaults_and_kinds() {
+test "parameters keep their defaults and kinds" {
     assert sum(1, 2, 3) == 6
     assert sum() == 0
     assert scaled(2) == "x40"
@@ -330,14 +326,14 @@ test fn parameters_keep_their_defaults_and_kinds() {
     assert scaled(2, 3) == "x6"
 }
 
-test fn a_generic_fn_with_its_body_twice() {
+test "a generic fn with its body twice" {
     reset(log)
     assert pick(1, 2) == 2
     assert pick("b", "a") == "b"
     assert log == ["first 2", "first b"]
 }
 
-test fn a_try_leaves_the_body_alone() {
+test "a try leaves the body alone" {
     reset(log)
     failures = 0
     assert flaky(3).unwrap() == 30
@@ -350,54 +346,54 @@ test fn a_try_leaves_the_body_alone() {
     assert failures == 3
 }
 
-test fn a_generator_stays_one() {
+test "a generator stays one" {
     reset(trace)
     assert [x for x in counted(3)] == [0, 1, 2]
     assert trace == ["call counted"]
 }
 
-test fn the_nearest_macro_runs_first() {
+test "the nearest macro runs first" {
     reset(log)
     failures = 0
     assert stacked(2).unwrap() == 3
     assert log == ["start stacked", "retry 1", "end stacked"]
 }
 
-test fn stacked_copies_of_one_body() {
+test "stacked copies of one body" {
     reset(log)
     assert four(1) == 4
     assert log == ["first 4", "first 4", "first 4"]
 }
 
-test fn a_macro_of_another_module_keeps_its_names() {
+test "a macro of another module keeps its names" {
     reset(trace)
     assert far("a") == "a?"
     assert trace == ["call far"]
 }
 
-test fn a_macro_may_return_the_fn_as_it_is_or_ignore_the_body() {
+test "a macro may return the fn as it is or ignore the body" {
     assert unchanged(1) == 2
     assert ignored(1) == 42
     assert f(3) == 3
 }
 
-test fn a_macro_reads_the_whole_signature() {
+test "a macro reads the whole signature" {
     m: Map[str, int] = {}
     want := "lookup|m: Map[K, V], key: K, n: int = 3, ...rest: str|str|K, V|K: Hashable, V: Comparable|@tag(1 + 2)|Reads one thing."
     assert lookup(m, "a") == want, lookup(m, "a")
 }
 
-test fn a_macro_reads_the_text_of_a_body() {
+test "a macro reads the text of a body" {
     want := "{{if n > 1 {{\n    return \"many\"   # a comment\n}}\nreturn \"one\"}}"
     assert source(1) == want, source(1)
     assert source_inline(1) == "{{return \"{{n}}\"}}", source_inline(1)
 }
 
-test fn macro_calls_in_a_body_run() {
+test "macro calls in a body run" {
     assert nested(3) == 16
 }
 
-test fn methods() {
+test "methods" {
     reset(log)
     a := Account.open("ann")
     assert a.add(2) == 2
@@ -408,20 +404,20 @@ test fn methods() {
     assert log.len() == 11
 }
 
-test fn code_after_the_body_of_a_generator() {
+test "code after the body of a generator" {
     reset(log)
     assert [n for n in two(1)] == [1, 2]
     assert log == ["ended"]
 }
 
-test fn code_after_a_body_that_returns_a_value() {
+test "code after a body that returns a value" {
     reset(log)
     assert (sign(3) ?? 0) == 1
     assert (sign(-3) ?? 0) == 0
     assert log == []
 }
 
-test fn each_run_of_the_body_gets_the_arguments() {
+test "each run of the body gets the arguments" {
     reset(log)
     match fetch("a.com", "t") {
         ?_ { assert false }

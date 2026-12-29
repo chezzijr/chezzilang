@@ -32,7 +32,7 @@ struct Ver(Comparable, Eq) {
     }
 }
 
-test fn user_eq_owns_the_equality_operator() {
+test "user eq owns the equality operator" {
     a := Ver(1, "alpha")
     b := Ver(1, "beta")
     assert (a < b) == false
@@ -48,7 +48,7 @@ test fn user_eq_owns_the_equality_operator() {
     assert (a == a) == true
 }
 
-test fn eq_method_and_operator_agree() {
+test "eq method and operator agree" {
     a := Ver(1, "alpha")
     b := Ver(1, "beta")
     assert a.eq(b) == (a == b), "the method spelling and the operator are ONE dispatch"
@@ -72,7 +72,7 @@ enum Plain {
     B(int)
 }
 
-test fn enum_eq_dispatches_across_variants() {
+test "enum eq dispatches across variants" {
     assert (Tag.Num(1) == Tag.Num(2)) == true, "same variant, different payload"
     assert (Tag.Num(1) == Tag.Word("x")) == true, "DIFFERENT variants still ask the user `eq`"
     assert (Tag.Word("a") != Tag.Num(9)) == false
@@ -90,7 +90,7 @@ struct Pt {
     y: int
 }
 
-test fn struct_without_eq_stays_structural() {
+test "struct without eq stays structural" {
     assert (Pt(1, 2) == Pt(1, 2)) == true
     assert (Pt(1, 2) == Pt(1, 3)) == false
     assert (Pt(1, 2) != Pt(1, 3)) == true
@@ -122,7 +122,7 @@ struct Ci(Sized_) {
     }
 }
 
-test fn two_different_types_behind_one_protocol_stay_structural() {
+test "two different types behind one protocol stay structural" {
     x: Sized_ = Sq(1)
     y: Sized_ = Ci(1)
     assert (x == y) == false, "different types: structural false, `Sq.eq` is never called"
@@ -154,7 +154,7 @@ struct Holder[T] {
     }
 }
 
-test fn a_generic_operand_eq_is_an_ordinary_method() {
+test "a generic operand eq is an ordinary method" {
     a := Opt2[int].Some(1)
     b := Opt2[int].Some(2)
     assert a.eq(7) == true, "the method spelling still works"
@@ -190,7 +190,7 @@ struct Key(Hashable) {
     }
 }
 
-test fn non_hook_eq_satisfies_eq_too() {
+test "non hook eq satisfies eq too" {
     k1 := Key(1)
     k2 := Key(2)
     assert (k1 == k2) == false, "== stays structural — the escape hatch is not the hook"
@@ -207,7 +207,7 @@ struct Boom(Eq) {
     }
 }
 
-test fn a_faulting_eq_propagates() {
+test "a faulting eq propagates" {
     r := recover: Boom(1) == Boom(1)
     assert msg_of(r, "Boom ==") == "division by zero"
 }
@@ -226,7 +226,7 @@ fn differs[T: Eq](a: T, b: T) -> bool {
     return a != b
 }
 
-test fn an_int_warmed_eq_site_still_dispatches_user_eq() {
+test "an int warmed eq site still dispatches user eq" {
     # warm the site hard on ints
     n := 0
     for i in 0..50 {
@@ -274,7 +274,7 @@ struct Witness(Eq, Named) {
     }
 }
 
-test fn atomic_cas_never_calls_a_user_eq() {
+test "atomic cas never calls a user eq" {
     a: Named = Witness(1)
     b: Named = Witness(2)
     box: Atomic[Named] = Atomic(a)
@@ -306,7 +306,7 @@ fn double(n: int) -> int {
     return n * 2
 }
 
-test fn one_eq_bound_covers_every_join_point() {
+test "one eq bound covers every join point" {
     assert eq_bound(1, 1) == true
     assert eq_bound(1, 2) == false
     assert eq_bound([1, 2], [1, 2]) == true
@@ -339,7 +339,7 @@ struct EBox[T: Comparable](Eq) {
     }
 }
 
-test fn a_cross_instantiation_eq_faults_recoverably() {
+test "a cross instantiation eq faults recoverably" {
     a: Any = EBox(1)
     b: Any = EBox("x")
     r := recover: a == b
@@ -370,7 +370,7 @@ fn eqm[T: Eq](a: T, b: T) -> bool {
     return a.eq(b)
 }
 
-test fn an_erased_eq_bound_can_call_eq_on_every_granted_receiver() {
+test "an erased eq bound can call eq on every granted receiver" {
     assert eqm(En.A, En.B) == false, "a plain enum"
     assert eqm(En.A, En.A) == true
     assert eqm(?1, ?1) == true, "Option is an Obj::Enum at runtime"
@@ -384,7 +384,7 @@ test fn an_erased_eq_bound_can_call_eq_on_every_granted_receiver() {
     assert eqm(D1Pt(1), D1Pt(2)) == false, "a struct with no `eq` of its own"
 }
 
-test fn the_method_and_the_operator_agree_on_every_granted_receiver() {
+test "the method and the operator agree on every granted receiver" {
     assert eqm(?1, ?1) == (?1 == ?1)
     assert eqm(En.A, En.B) == (En.A == En.B)
     assert eqm(?1, ?2) == (?1 == ?2)
@@ -416,7 +416,7 @@ struct Cond[T](Eq, Comparable) {
     }
 }
 
-test fn a_satisfied_conditional_eq_still_dispatches() {
+test "a satisfied conditional eq still dispatches" {
     assert (Cond(1) == Cond(1)) == true
     assert (Cond(1) == Cond(2)) == false
     assert (Cond(1) != Cond(2)) == true

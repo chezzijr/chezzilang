@@ -11,7 +11,7 @@ fn recover_with_spawn(ch: Channel[int]) -> ! {
     return r
 }
 
-test fn spawn_inside_recover_in_a_fn_body_runs() {
+test "spawn inside recover in a fn body runs" {
     ch := Channel[int]()
     r := recover_with_spawn(ch)
     match r {
@@ -21,7 +21,7 @@ test fn spawn_inside_recover_in_a_fn_body_runs() {
     assert ch.recv() == ?7
 }
 
-test fn spawn_inside_recover_in_a_closure_body_runs() {
+test "spawn inside recover in a closure body runs" {
     ch := Channel[int]()
     f := fn() -> !: recover {
         spawn: ch.send(9)

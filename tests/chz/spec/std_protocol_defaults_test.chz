@@ -69,7 +69,7 @@ struct Emptyish(Sized) {
 
 # ---- Sized.is_empty ----
 
-test fn a_builtin_that_lists_sized_inherits_is_empty() {
+test "a builtin that lists sized inherits is empty" {
     xs: List[int] = []
     assert xs.is_empty()
     ys := [1, 2]
@@ -80,16 +80,16 @@ test fn a_builtin_that_lists_sized_inherits_is_empty() {
     assert not b"a".is_empty()
 }
 
-test fn a_user_struct_listing_sized_inherits_is_empty() {
+test "a user struct listing sized inherits is empty" {
     assert Bag(0).is_empty()
     assert not Bag(2).is_empty()
 }
 
-test fn a_written_is_empty_wins() {
+test "a written is empty wins" {
     assert not NeverEmpty(0).is_empty()
 }
 
-test fn heap_and_deque_inherit_is_empty_from_sized() {
+test "heap and deque inherit is empty from sized" {
     h: Heap[int] = Heap([], fn(a: int, b: int) -> bool: a < b)
     assert h.is_empty()
     h.push(1)
@@ -102,7 +102,7 @@ test fn heap_and_deque_inherit_is_empty_from_sized() {
 
 # ---- Eq.ne ----
 
-test fn a_builtin_that_lists_eq_inherits_ne() {
+test "a builtin that lists eq inherits ne" {
     assert (1).ne(2)
     assert not (1).ne(1)
     assert (1.5).ne(2.5)
@@ -110,12 +110,12 @@ test fn a_builtin_that_lists_eq_inherits_ne() {
     assert not ([1, 2].ne([1, 2]))
 }
 
-test fn a_user_struct_listing_eq_inherits_ne() {
+test "a user struct listing eq inherits ne" {
     assert Pt(1).ne(Pt(2))
     assert not Pt(1).ne(Pt(1))
 }
 
-test fn a_written_ne_wins() {
+test "a written ne wins" {
     # `not eq` would be false; the written method answers.
     assert AlwaysNe(1).ne(AlwaysNe(1))
 }
@@ -147,7 +147,7 @@ fn ne_bound[T: Eq](a: T, b: T) -> bool {
     return a.ne(b)
 }
 
-test fn a_bound_serves_ne_for_every_free_eq_witness() {
+test "a bound serves ne for every free eq witness" {
     assert ne_bound(Free(1), Free(2))
     assert not ne_bound(Free(1), Free(1))
     assert ne_bound(FreeE.A(1), FreeE.B)
@@ -167,13 +167,13 @@ test fn a_bound_serves_ne_for_every_free_eq_witness() {
 
 # ---- Neither is a hook ----
 
-test fn ne_does_not_drive_eq_or_ne() {
+test "ne does not drive eq or ne" {
     assert Marker(1) == Marker(1)
     assert not (Marker(1) != Marker(1))
     assert Marker(1).ne(Marker(1))
 }
 
-test fn is_empty_does_not_drive_display_or_eq() {
+test "is empty does not drive display or eq" {
     assert Emptyish(1) == Emptyish(1)
     assert Emptyish(1) != Emptyish(2)
     assert "{Emptyish(1)}" == "Emptyish(n=1)"

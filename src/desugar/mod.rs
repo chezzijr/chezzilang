@@ -1003,7 +1003,7 @@ struct Walker {
     /// Current [`Walker::walk_expr`] recursion depth — see that method. This counter is what turns
     /// [`crate::parser::MAX_AST_DEPTH`] into a **global** bound instead of a per-`Parser` one.
     depth: usize,
-    /// TICKET-109 — how many `fn` bodies (a top-level or nested `fn`, a `test fn`, or a struct, enum
+    /// TICKET-109 — how many `fn` bodies (a top-level or nested `fn`, a `test`, or a struct, enum
     /// or native-struct method) enclose the statement being walked. See [`MAX_FN_NESTING`].
     fn_depth: usize,
     /// TICKET-255 — true once a range literal that builds a `Range` value was walked (a counting-loop
@@ -1025,7 +1025,7 @@ struct Walker {
     native_body_skips: crate::resolver::SkippedFns,
 }
 
-/// TICKET-109 / W12-12 — how deep `fn` declarations may nest. A top-level `fn`, a `test fn` or a
+/// TICKET-109 / W12-12 — how deep `fn` declarations may nest. A top-level `fn`, a `test` or a
 /// method is level 1; each `fn` declared in its body adds one. The bound is CPython's INDENTATION
 /// bound, not a performance bound: `compile()` on a 100-deep `def` chain raises `IndentationError: too
 /// many levels of indentation` (measured on CPython 3.14.7), so 100 is the ancestor's limit and
@@ -1081,8 +1081,7 @@ impl Walker {
                 // The DECL-SITE copy of each default is normalized here, outside the param scope
                 // (no param is bound where a default runs; the checker owns default legality,
                 // `Checker::check_default_scope`). This copy is what the checker type-checks against the param's
-                // declared type, and what `compile_suite_new_thunk` compiles for a test suite's
-                // fields; the provider carries an independent copy of the same expression.
+                // declared type; the provider carries an independent copy of the same expression.
                 for p in decl.params.iter_mut() {
                     if let Some(d) = &mut p.default {
                         self.walk_expr(d)?;

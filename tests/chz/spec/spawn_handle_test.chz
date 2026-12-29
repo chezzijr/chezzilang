@@ -14,7 +14,7 @@ fn fill(m: Map[int, int], done: Channel[int]) {
 }
 
 # The block waits on `done`, so its write to `xs` comes after `fill`'s write (Go: no race).
-test fn a_spawn_block_and_a_spawned_call_write_the_parents_values() {
+test "a spawn block and a spawned call write the parents values" {
     xs: Map[int, int] = {}
     n := 0
     done := Channel[int](1)
@@ -30,7 +30,7 @@ test fn a_spawn_block_and_a_spawned_call_write_the_parents_values() {
     assert n == 5
 }
 
-test fn a_loop_capture_is_one_cell_per_iteration() {
+test "a loop capture is one cell per iteration" {
     out := [0, 0, 0]
     for i in 0..3 {
         parallel {
@@ -43,7 +43,7 @@ test fn a_loop_capture_is_one_cell_per_iteration() {
 }
 
 # Each task sends its own iteration's pair, and the parent writes the map (Go: no race).
-test fn spawned_loop_tasks_each_see_their_own_iteration() {
+test "spawned loop tasks each see their own iteration" {
     out: Map[int, int] = {}
     got := Channel[(int, int)](3)
     parallel {
@@ -68,7 +68,7 @@ struct Counter {
     }
 }
 
-test fn a_spawned_method_writes_its_receiver() {
+test "a spawned method writes its receiver" {
     c := Counter(0)
     parallel {
         spawn c.bump()
@@ -80,7 +80,7 @@ fn put_b(m: Map[str, int]) {
     m["b"] = 2
 }
 
-test fn an_executor_job_writes_a_captured_map() {
+test "an executor job writes a captured map" {
     shared := {"a": 1}
     ex := Executor.new(1)
     _ := ex.submit(fn(_): put_b(shared))
@@ -92,7 +92,7 @@ fn apply(f: fn(float) -> float, x: float, out: List[float]) {
     out.push(f(x))
 }
 
-test fn a_module_fn_value_passes_to_a_spawned_call() {
+test "a module fn value passes to a spawned call" {
     out: List[float] = []
     parallel {
         spawn apply(math.abs[float], -3.0, out)

@@ -6,7 +6,7 @@ import std.net
 import std.request
 import Headers from std.request
 
-test fn a_name_is_found_in_any_spelling_and_holds_many_values() {
+test "a name is found in any spelling and holds many values" {
     h := Headers()
     h.add("Set-Cookie", "a=1")
     h.add("X-One", "solo")
@@ -25,7 +25,7 @@ test fn a_name_is_found_in_any_spelling_and_holds_many_values() {
     assert "{h}" == "Headers([('set-cookie', 'c=3')])"
 }
 
-test fn two_empty_headers_share_nothing() {
+test "two empty headers share nothing" {
     a := Headers()
     a.add("x", "1")
     assert Headers().all("x") == []
@@ -52,7 +52,7 @@ fn _cookies(q: http.Request) -> http.Response {
     return r
 }
 
-test fn two_set_cookie_headers_arrive_as_two_values() {
+test "two set cookie headers arrive as two values" {
     _serving(_cookies, fn(addr: str) {
         r := request.get("http://{addr}/").unwrap()
         assert r.headers.all("SET-COOKIE") == ["a=1", "b=2"], "{r.headers}"
@@ -61,7 +61,7 @@ test fn two_set_cookie_headers_arrive_as_two_values() {
     })
 }
 
-test fn a_repeated_request_header_reaches_the_handler_as_two_values() {
+test "a repeated request header reaches the handler as two values" {
     _serving(_cookies, fn(addr: str) {
         s := net.connect(addr).unwrap()
         defer s.close()

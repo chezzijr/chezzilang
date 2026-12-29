@@ -24,7 +24,7 @@ fn cat(a: bytes, b: bytes) -> bytes {
     return bytes.from_iter(ba)
 }
 
-# `T!E` unwrappers that ASSERT instead of propagating (a `test fn` returns None, so `?` is out).
+# `T!E` unwrappers that ASSERT instead of propagating (a test returns None, so `?` is out).
 fn paths(r: List[path.Path]!) -> List[path.Path] {
     match r {
         ?v { return v }
@@ -67,7 +67,7 @@ fn cleanup(d: bytes) {
     _ := fs.remove_dir(d)
 }
 
-test fn list_dir_round_trips_a_non_utf8_name() {
+test "list dir round trips a non utf8 name" {
     d := fixture("list_dir")
     defer cleanup(d)
     names := paths(fs.list_dir(d))
@@ -84,7 +84,7 @@ test fn list_dir_round_trips_a_non_utf8_name() {
 
 # W7-8 review — `glob`'s `?` consumes one Unicode SCALAR wherever the name is valid UTF-8 (and one raw
 # BYTE only inside a byte run that is not), which is what the matcher does and what the docs must say.
-test fn glob_question_matches_one_scalar() {
+test "glob question matches one scalar" {
     d := os.temp_dir().str() + "/chz_w7_8_globq_{os.getpid()}"
     ok_nil(fs.mkdir(d), "mkdir")
     defer fs.remove_dir(d)
@@ -97,7 +97,7 @@ test fn glob_question_matches_one_scalar() {
     assert hits[0].bytes() == f
 }
 
-test fn walk_round_trips_a_non_utf8_name() {
+test "walk round trips a non utf8 name" {
     d := fixture("walk")
     defer cleanup(d)
     found := paths(fs.walk(d))
@@ -108,7 +108,7 @@ test fn walk_round_trips_a_non_utf8_name() {
     assert fs.is_file(found[0])
 }
 
-test fn glob_round_trips_a_non_utf8_name() {
+test "glob round trips a non utf8 name" {
     d := fixture("glob")
     defer cleanup(d)
     hits := paths(fs.glob(cat(d, b"/*.txt")))
@@ -117,7 +117,7 @@ test fn glob_round_trips_a_non_utf8_name() {
     assert fs.exists(hits[0])
 }
 
-test fn canonicalize_round_trips_a_non_utf8_name() {
+test "canonicalize round trips a non utf8 name" {
     d := fixture("canon")
     defer cleanup(d)
     c := one(fs.canonicalize(cat(cat(d, b"/"), BAD)))
@@ -128,7 +128,7 @@ test fn canonicalize_round_trips_a_non_utf8_name() {
 }
 
 # The stat + whole-file read paths take the same byte path unchanged.
-test fn stat_and_reads_take_a_non_utf8_path() {
+test "stat and reads take a non utf8 path" {
     d := fixture("stat")
     defer cleanup(d)
     f := cat(cat(d, b"/"), BAD)
@@ -157,12 +157,12 @@ test fn stat_and_reads_take_a_non_utf8_path() {
 # pool (args extracted to primitives, run with no `Vm`, `NativeRet` lowered by the resuming worker),
 # while the same call at top level runs inline (`mn == None`). This pins the offloaded round trip of
 # the `?Struct{…}` return: nothing else calls `fs.stat` from inside a nursery. Its sibling `fs.walk`
-# needs no case here — `path_crosses_a_spawn` below already walks from a `spawn`.
+# needs no case here — `path crosses a spawn` below already walks from a `spawn`.
 #
 # NOT a fence on the CLASSIFICATION: this passes with either `Kind`, since an inline call returns the
 # same values (measured). What fails if `_stat`/`_walk` go back to `Kind::Inline` is the Rust test
 # `native::tests::every_syscall_module_member_is_blocking`.
-test fn stat_survives_the_offload_boundary() {
+test "stat survives the offload boundary" {
     d := fixture("offload")
     defer cleanup(d)
     f := cat(cat(d, b"/"), BAD)
@@ -196,7 +196,7 @@ test fn stat_survives_the_offload_boundary() {
 # A `Path` crosses a spawn by handle like any other struct over immutable `bytes`.
 # (It is also W7-19's `fs.walk` offload-boundary coverage: `walk` runs here from a FIBER, so under
 # M:N it takes the dirty-pool path, and the assert is byte-exact on what came back.)
-test fn path_crosses_a_spawn() {
+test "path crosses a spawn" {
     d := fixture("spawn")
     defer cleanup(d)
     out := Shared(b"")

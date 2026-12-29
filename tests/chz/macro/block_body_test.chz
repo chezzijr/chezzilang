@@ -93,7 +93,7 @@ fn derive_block(sig: std.meta.Member, item: Item) -> std.meta.Expr {
 
 # ----- tests ---------------------------------------------------------------------------------
 
-test fn a_trailing_plain_becomes_the_return() {
+test "a trailing plain becomes the return" {
     match Row(1, "ann").dump() {
         Value.Obj(m) {
             assert m["id"] == Value.Int(1)
@@ -105,7 +105,7 @@ test fn a_trailing_plain_becomes_the_return() {
     }
 }
 
-test fn an_explicit_return_in_the_block_is_kept() {
+test "an explicit return in the block is kept" {
     match Row(2, "bob").dump_ret() {
         Value.Obj(m) {
             assert m["id"] == Value.Int(2)

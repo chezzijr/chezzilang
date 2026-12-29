@@ -29,19 +29,19 @@ struct F(Error) {
     }
 }
 
-test fn a_data_field_does_not_take_the_default_slot() {
+test "a data field does not take the default slot" {
     d := D("here")
     assert d.origin == "here"
     loc := d.origin()
     assert loc == None
 }
 
-test fn a_same_named_method_of_another_signature_is_ordinary() {
+test "a same named method of another signature is ordinary" {
     w := W()
     assert w.origin() == "own"
 }
 
-test fn a_callable_field_shadows_the_default() {
+test "a callable field shadows the default" {
     f := F(fn() -> str: "field")
     assert f.origin() == "field"
 }

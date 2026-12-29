@@ -44,21 +44,21 @@ fn try_then_coalesce(v: int??) -> int? {
     return ?(v? ?? 1)
 }
 
-test fn postfix_double_question_is_two_tries() {
+test "postfix double question is two tries" {
     assert two_tries(1) == ?1
     assert two_tries_then_minus(1) == ?0
     assert tries_in_brackets(7) == ?8
 }
 
-test fn postfix_question_then_range() {
+test "postfix question then range" {
     assert try_then_range(1) == ?"1..5"
 }
 
-test fn question_question_dot_is_a_try_then_a_chain() {
+test "question question dot is a try then a chain" {
     assert try_then_chain(3) == ?3
 }
 
-test fn a_coalesce_keeps_its_meaning() {
+test "a coalesce keeps its meaning" {
     a: int? = None
     b := ?3
     assert (a ?? 7) == 7
@@ -68,7 +68,7 @@ test fn a_coalesce_keeps_its_meaning() {
     assert try_then_coalesce(??5) == ?5
 }
 
-test fn a_prefix_run_is_two_wraps() {
+test "a prefix run is two wraps" {
     x := ??5
     y := ?? 5
     assert x == y
@@ -80,7 +80,7 @@ test fn a_prefix_run_is_two_wraps() {
     }
 }
 
-test fn a_glued_type_run_is_two_options() {
+test "a glued type run is two options" {
     v: int??=None
     assert v == None
     xs: List[int??]=[]

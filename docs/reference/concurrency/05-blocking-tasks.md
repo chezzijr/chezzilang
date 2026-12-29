@@ -279,11 +279,13 @@ print("main ends")      # the only line printed; rc=0
 - A test's daemons are cancelled at the end of that test and their `defer`s run, so a daemon a test
   leaks cannot reach the next test. Go has no such end. The exception is a deadlock, which runs no
   `defer` (see the last item).
-- A daemon from a `*_test.chz` module top level or a suite's `before_all` lives until the end of the
-  file, so one server can serve every test.
+- A daemon belongs to the innermost test that started it. Its fault ends that nested test alone, and
+  the test around it goes on.
+- A daemon from a `*_test.chz` module top level lives until the end of the file, so one server can
+  serve every test.
 - A test daemon's fault errors that test only, and the file's daemons keep running. A fault while
-  `before_each` runs cuts that hook, so the test body does not run. A fault while `after_each` runs
-  does not cut it: `after_each` and the daemons it starts still run to their end.
+  the body runs cuts the body. A fault while a `cleanup` runs does not cut it: the cleanup and the
+  daemons it starts still run to their end.
 - A file daemon's fault ends the file: the running test errors and no later test starts. The
   summary counts the tests it stopped: `(2 not run: a file daemon faulted)`, and `--errors=json`
   totals carry `not_run`. A run with such tests fails. A `--fail-fast` stop counts no `not run`. A
@@ -291,11 +293,9 @@ print("main ends")      # the only line printed; rc=0
   never panics).
 - **Every fault is reported once, on its owner's row.** The first fault of a test sets its verdict.
   Each later one is listed under it as `  also <STATUS> (<file:line:col>) <msg>`, then its frames:
-  a daemon's fault that lands after the test failed, an `after_each` that fails after the body did,
+  a daemon's fault that lands after the test failed, a `cleanup` that fails after the body did,
   a `defer` that faults while a daemon's fault unwinds the body. The counts stay one per test.
-  A phase prefix (`before_each failed:`, `after_each failed:`, `before_all failed:`,
-  `after_all failed:`, `suite construction failed:`) names only that hook's own fault; a daemon's
-  fault reads as its own message plus its frames. A daemon and a file daemon each report their first
+  The prefix `cleanup failed:` names only a cleanup's own fault; a daemon's fault reads as its own message plus its frames. A daemon and a file daemon each report their first
   fault only (Go: the first panic is the report). A test reports the `--max-heap` cap once, as its
   first over-memory fault, whichever task tripped it. A fault no test owns gets its own row, named by
   its source: `(file daemon)` for one during the module's top level (every test is then `not run`).

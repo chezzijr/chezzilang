@@ -12,7 +12,7 @@ enum F {
     Y
 }
 
-test fn tuple_product_of_two_enums() {
+test "tuple product of two enums" {
     fn f(a: E, b: F) -> str {
         match (a, b) {
             (E.A, F.X) { return "ax" }
@@ -25,7 +25,7 @@ test fn tuple_product_of_two_enums() {
     assert f(E.B, F.X) == "bx"
 }
 
-test fn nested_option_arms() {
+test "nested option arms" {
     fn f(x: int??) -> str {
         match x {
             ?None { return "in" }
@@ -38,7 +38,7 @@ test fn nested_option_arms() {
     assert f(None) == "on"
 }
 
-test fn product_with_a_bool_column() {
+test "product with a bool column" {
     fn f(a: E, b: bool) -> str {
         match (a, b) {
             (E.A, true) { return "at" }
@@ -50,7 +50,7 @@ test fn product_with_a_bool_column() {
     assert f(E.B, true) == "b"
 }
 
-test fn product_with_a_wildcard_column() {
+test "product with a wildcard column" {
     fn f(a: E, n: int) -> str {
         match (a, n) {
             (E.A, 0..5) { return "a-lo" }

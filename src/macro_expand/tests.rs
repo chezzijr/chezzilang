@@ -2030,14 +2030,14 @@ fn grid_macro_cells(grid: &str) -> Vec<(String, Vec<String>)> {
     out
 }
 
-/// The cell macros a `test fn` body calls. A call site in an uncalled helper still splices at compile
+/// The cell macros a test body calls. A call site in an uncalled helper still splices at compile
 /// time, but only a test body also RUNS the spliced expression, which is what the grid asserts.
 fn grid_test_calls(grid: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut inside = false;
     for line in grid.lines() {
         let trimmed = line.trim_start();
-        if trimmed.starts_with("test fn ") {
+        if trimmed.starts_with("test \"") {
             inside = true;
             continue;
         }
@@ -2075,7 +2075,7 @@ fn grid_cell_macro<'a>(
 }
 
 /// Every variant `std/meta.chz` declares must be CONSTRUCTED by a macro AND that macro must be
-/// called in a `test fn`, so the encode -> decode -> splice -> run path executes. A comment, a match
+/// called in a test, so the encode -> decode -> splice -> run path executes. A comment, a match
 /// pattern arm, or a definition with no call site does not count.
 #[test]
 fn the_wire_grid_covers_every_meta_variant() {
@@ -2113,7 +2113,7 @@ fn the_wire_grid_covers_every_meta_variant() {
         });
         assert!(
             called.iter().any(|c| c == mac),
-            "the cell macro `{mac}` for `{key}` is not called in a `test fn`"
+            "the cell macro `{mac}` for `{key}` is not called in a test"
         );
     }
     let pats = enum_variants(META, "Pat");
@@ -2125,7 +2125,7 @@ fn the_wire_grid_covers_every_meta_variant() {
         });
         assert!(
             called.iter().any(|c| c == mac),
-            "the cell macro `{mac}` for `{key}` is not called in a `test fn`"
+            "the cell macro `{mac}` for `{key}` is not called in a test"
         );
     }
 }
@@ -2195,24 +2195,24 @@ fn expr_program(kind: &ExprKind) -> &'static str {
         | ExprKind::Binary { .. } => "leaves",
         ExprKind::Interp(_) => "interp",
         ExprKind::Bytes(_) => "bytes",
-        ExprKind::RawStr(_) => "raw_str",
-        ExprKind::Void => "pass_body",
-        ExprKind::Set(_) => "set_literal",
+        ExprKind::RawStr(_) => "raw str",
+        ExprKind::Void => "pass body",
+        ExprKind::Set(_) => "set literal",
         ExprKind::Comprehension { .. } => "comprehension",
         ExprKind::Compare { .. } => "compare",
         ExprKind::Range { .. } => "range",
         ExprKind::Call { .. } => "call",
         ExprKind::Field { .. } => "postfix",
         ExprKind::Index { .. } => "index",
-        ExprKind::Try(_) => "try_expr",
-        ExprKind::OptChain { .. } => "opt_chain",
+        ExprKind::Try(_) => "try expr",
+        ExprKind::OptChain { .. } => "opt chain",
         ExprKind::NullCoalesce { .. } => "coalesce",
         ExprKind::Closure { .. } => "closure",
-        ExprKind::Match { .. } => "match_expr",
-        ExprKind::IfElse { .. } => "if_else",
-        ExprKind::Recover(..) => "recover_expr",
-        ExprKind::ElseGuard { .. } => "else_guard",
-        ExprKind::Hole { .. } => "a_quotes_text_holds_the_text_of_its_holes",
+        ExprKind::Match { .. } => "match expr",
+        ExprKind::IfElse { .. } => "if else",
+        ExprKind::Recover(..) => "recover expr",
+        ExprKind::ElseGuard { .. } => "else guard",
+        ExprKind::Hole { .. } => "a quotes text holds the text of its holes",
         // Refused: `a_quote_or_an_argument_refuses_a_macro_call`.
         ExprKind::Quote(_) | ExprKind::MacroCall { .. } => "",
     }
@@ -2225,17 +2225,17 @@ fn stmt_program(kind: &StmtKind) -> &'static str {
         StmtKind::Assign { .. }
         | StmtKind::For { .. }
         | StmtKind::If { .. }
-        | StmtKind::Return(_) => "for_and_if_and_assign",
-        StmtKind::Fn(_) => "nested_fn",
-        StmtKind::While { .. } | StmtKind::Break | StmtKind::Continue => "while_break_continue",
-        StmtKind::Match { .. } => "match_stmt",
-        StmtKind::Yield(_) => "yield_stmt",
-        StmtKind::Defer(_) => "defer_stmt",
+        | StmtKind::Return(_) => "for and if and assign",
+        StmtKind::Fn(_) => "nested fn",
+        StmtKind::While { .. } | StmtKind::Break | StmtKind::Continue => "while break continue",
+        StmtKind::Match { .. } => "match stmt",
+        StmtKind::Yield(_) => "yield stmt",
+        StmtKind::Defer(_) => "defer stmt",
         StmtKind::Parallel { .. } | StmtKind::Spawn(_) | StmtKind::Wait { .. } => {
-            "parallel_spawn_wait"
+            "parallel spawn wait"
         }
-        StmtKind::Assert { .. } => "assert_and_pass",
-        StmtKind::Expr(_) => "a_statement_hole_holds_a_block",
+        StmtKind::Assert { .. } => "assert and pass",
+        StmtKind::Expr(_) => "a statement hole holds a block",
         // The parser refuses these below the top level of a module, so in a quote too.
         StmtKind::Struct { .. }
         | StmtKind::Protocol { .. }
@@ -2279,36 +2279,36 @@ fn every_kind_has_a_quoted_program() {
         "leaves",
         "interp",
         "bytes",
-        "raw_str",
-        "pass_body",
-        "set_literal",
+        "raw str",
+        "pass body",
+        "set literal",
         "comprehension",
         "compare",
         "range",
         "call",
         "postfix",
         "index",
-        "try_expr",
-        "opt_chain",
+        "try expr",
+        "opt chain",
         "coalesce",
         "closure",
-        "match_expr",
-        "if_else",
-        "recover_expr",
-        "else_guard",
-        "a_quotes_text_holds_the_text_of_its_holes",
+        "match expr",
+        "if else",
+        "recover expr",
+        "else guard",
+        "a quotes text holds the text of its holes",
         "lets",
-        "for_and_if_and_assign",
-        "nested_fn",
-        "while_break_continue",
-        "match_stmt",
-        "yield_stmt",
-        "defer_stmt",
-        "parallel_spawn_wait",
-        "assert_and_pass",
-        "a_statement_hole_holds_a_block",
+        "for and if and assign",
+        "nested fn",
+        "while break continue",
+        "match stmt",
+        "yield stmt",
+        "defer stmt",
+        "parallel spawn wait",
+        "assert and pass",
+        "a statement hole holds a block",
     ] {
-        if !seen.0.remove(name) || !SRC.contains(&format!("\ntest fn {name}() {{")) {
+        if !seen.0.remove(name) || !SRC.contains(&format!("\ntest \"{name}\" {{")) {
             missing.push(name);
         }
     }

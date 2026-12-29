@@ -183,7 +183,7 @@ fn m24_2_a_type_named_like_a_user_module_is_rejected() {
     // and the closure still forwards `$w:T` (the old fault was "internal: no type witness in scope
     // to forward as 'T' into the call to 'mk'"). Multi-file because a USER module bind takes two
     // files; the std-module spelling is
-    // `tests/chz/spec/static_witness_test.chz::a_type_named_like_a_std_module_keeps_the_witness`.
+    // `tests/chz/spec/static_witness_test.chz::a type named like a std module keeps the witness`.
     let dir = std::env::temp_dir().join(format!("chezzi_m24_2_typehead_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
@@ -1327,7 +1327,7 @@ fn a_cross_module_default_is_evaluated_per_call_in_the_definers_module() {
 /// Entry-last backstop — when the ENTRY file IS the always-injected prelude stub
 /// (`chezzi run std/prelude.chz`), the resolver dedups the entry's own visit and the entry-last
 /// reorder must restore `modules.last() == entry` so the positional-entry consumers designate the
-/// right module. The stub is side-effect-free (no top-level output, no test fns), so it
+/// right module. The stub is side-effect-free (no top-level output, no tests), so it
 /// must run clean with empty stdout —
 /// byte-identical. Proves "runs clean, no panic" against a literal golden.
 #[test]

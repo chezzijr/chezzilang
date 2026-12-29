@@ -6,26 +6,26 @@ struct CycNode {
     next: List[CycNode]
 }
 
-test fn a_self_referencing_list_renders_its_back_edge_as_ellipsis() {
+test "a self referencing list renders its back edge as ellipsis" {
     xs: List[Any] = [1]
     xs.push(xs)
     assert "{xs}" == "[1, [...]]", "{xs}"
     assert "{xs}" == "[1, [...]]", "{xs}"
 }
 
-test fn a_self_referencing_map_renders_its_back_edge_as_braces() {
+test "a self referencing map renders its back edge as braces" {
     m: Map[str, Any] = {}
     m["a"] = m
     assert "{m}" == "{{'a': {{...}}}}", "{m}"
 }
 
-test fn a_cycle_through_a_tuple_stops_at_the_list() {
+test "a cycle through a tuple stops at the list" {
     t: List[Any] = [1]
     t.push((t,))
     assert "{t}" == "[1, ([...],)]", "{t}"
 }
 
-test fn a_cycle_through_a_map_and_a_list_renders_both_sides() {
+test "a cycle through a map and a list renders both sides" {
     l: List[Any] = []
     m: Map[str, Any] = {"k": l}
     l.push(m)
@@ -33,18 +33,18 @@ test fn a_cycle_through_a_map_and_a_list_renders_both_sides() {
     assert "{m}" == "{{'k': [{{...}}]}}", "{m}"
 }
 
-test fn a_shared_but_acyclic_list_prints_in_full() {
+test "a shared but acyclic list prints in full" {
     x: List[Any] = []
     assert "{[x, x]}" == "[[], []]", "{[x, x]}"
 }
 
-test fn a_self_referencing_struct_renders_its_back_edge_as_dots() {
+test "a self referencing struct renders its back edge as dots" {
     s := SelfRef(1)
     s.me = s
     assert "{s}" == "SelfRef(me=...)", "{s}"
 }
 
-test fn a_struct_cycle_through_lists_matches_the_dataclass_rendering() {
+test "a struct cycle through lists matches the dataclass rendering" {
     a := CycNode([])
     b := CycNode([])
     a.next.push(b)
@@ -52,7 +52,7 @@ test fn a_struct_cycle_through_lists_matches_the_dataclass_rendering() {
     assert "{a}" == "CycNode(next=[CycNode(next=[...])])", "{a}"
 }
 
-test fn a_deep_acyclic_nest_still_faults_recoverably() {
+test "a deep acyclic nest still faults recoverably" {
     x: Any = 0
     for _ in 0..12000 {
         x = [x]
@@ -64,7 +64,7 @@ test fn a_deep_acyclic_nest_still_faults_recoverably() {
     }
 }
 
-test fn a_faulted_render_leaves_no_open_object_behind() {
+test "a faulted render leaves no open object behind" {
     x: Any = 0
     for _ in 0..12000 {
         x = [x]

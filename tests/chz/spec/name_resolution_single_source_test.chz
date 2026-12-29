@@ -23,18 +23,18 @@ fn param_shadows_struct(P: fn(int) -> str) -> str {
     return P(4)
 }
 
-test fn local_closure_shadows_builtin_ord() {
+test "local closure shadows builtin ord" {
     assert local_shadows_builtin() == 1000
 }
 
-test fn param_shadows_struct_ctor() {
+test "param shadows struct ctor" {
     assert param_shadows_struct(fn(n: int) -> str: "v{n}") == "v4"
 }
 
-test fn fn_beside_a_type_alias_is_a_fn() {
+test "fn beside a type alias is a fn" {
     assert q_of("abc").x == 0
 }
 
-test fn type_alias_is_the_ctor() {
+test "type alias is the ctor" {
     assert Q(x=3).x == 3
 }

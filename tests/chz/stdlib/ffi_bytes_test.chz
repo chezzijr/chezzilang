@@ -11,7 +11,7 @@ fn fault(f: fn() -> Any) -> str {
     }
 }
 
-test fn every_byte_value_goes_round() {
+test "every byte value goes round" {
     all := bytes.from_iter([i for i in 0..256])
     p := ffi.alloc(256)
     defer ffi.free(p)
@@ -20,7 +20,7 @@ test fn every_byte_value_goes_round() {
     assert ffi.load_uint8_at(p, 200) == 200
 }
 
-test fn a_megabyte_goes_round() {
+test "a megabyte goes round" {
     data := bytes.from_iter([i % 251 for i in 0..1000000])
     p := ffi.alloc(data.len())
     defer ffi.free(p)
@@ -28,7 +28,7 @@ test fn a_megabyte_goes_round() {
     assert ffi.load_bytes(p, data.len()) == data
 }
 
-test fn an_offset_moves_the_copy() {
+test "an offset moves the copy" {
     p := ffi.alloc_zeroed(8)
     defer ffi.free(p)
     ffi.store_bytes_at(p, 3, b"abc")
@@ -36,7 +36,7 @@ test fn an_offset_moves_the_copy() {
     assert ffi.load_bytes_at(p, 4, 2) == b"bc"
 }
 
-test fn nothing_to_copy() {
+test "nothing to copy" {
     p := ffi.alloc_zeroed(2)
     defer ffi.free(p)
     ffi.store_bytes(p, b"")
@@ -46,7 +46,7 @@ test fn nothing_to_copy() {
     assert ffi.load_bytes(p, 2) == b"\x00\x00"
 }
 
-test fn a_bad_argument_is_a_recoverable_error() {
+test "a bad argument is a recoverable error" {
     p := ffi.alloc(4)
     defer ffi.free(p)
     n := ffi.null()

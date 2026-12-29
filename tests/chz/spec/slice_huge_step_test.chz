@@ -4,7 +4,7 @@
 #
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
-test fn huge_positive_step_on_a_list_takes_the_start_only() {
+test "huge positive step on a list takes the start only" {
     xs := [0, 1, 2, 3, 4, 5]
     assert xs[(1..).by(9223372036854775807)] == [1]
     assert xs[(1..2).by(9223372036854775807)] == [1]
@@ -12,23 +12,23 @@ test fn huge_positive_step_on_a_list_takes_the_start_only() {
     assert [0, 1, 2][(0..).by(9223372036854775807)] == [0]
 }
 
-test fn huge_negative_step_still_works() {
+test "huge negative step still works" {
     assert [0, 1, 2][(..).by(-9223372036854775807)] == [2]
 }
 
-test fn huge_step_on_str_and_bytes() {
+test "huge step on str and bytes" {
     assert "abc"[(1..2).by(9223372036854775807)] == "b"
     assert b"abc"[(1..2).by(9223372036854775807)] == b"b"
     ba := bytearray.from_iter(b"abc")
     assert ba[(1..2).by(9223372036854775807)] == bytearray.from_iter(b"b")
 }
 
-test fn huge_step_under_recover_is_a_value_not_a_crash() {
+test "huge step under recover is a value not a crash" {
     r := recover: [0, 1, 2, 3][(1..).by(9223372036854775807)]
     assert r == ?[1]
 }
 
-test fn huge_step_on_a_range_value() {
+test "huge step on a range value" {
     r := List.from_iter(0..10)
     assert r[(1..2).by(9223372036854775807)] == [1]
     assert r[(..).by(9223372036854775807)] == [0]

@@ -20,39 +20,39 @@ fn none_stays() -> int? {
     return None
 }
 
-test fn a_written_value_is_present_at_an_option_sink() {
+test "a written value is present at an option sink" {
     match opt() {
         ?v { assert v == 1 }
         _ { assert false, "wrong shape" }
     }
 }
 
-test fn a_written_value_is_success_at_a_result_sink() {
+test "a written value is success at a result sink" {
     match res() {
         ?v { assert v == 1 }
         _ { assert false, "wrong shape" }
     }
 }
 
-test fn a_bare_return_is_success_at_a_result_nil_sink() {
+test "a bare return is success at a result nil sink" {
     match resnil() {
         ?_ { assert true }
         !e { assert false, e }
     }
 }
 
-test fn a_written_value_at_an_inline_expr_body() {
+test "a written value at an inline expr body" {
     match inline_opt() {
         ?v { assert v == "hi" }
         _ { assert false, "wrong shape" }
     }
 }
 
-test fn explicit_none_stays_unaffected() {
+test "explicit none stays unaffected" {
     assert "{none_stays()}" == "None"
 }
 
-test fn a_written_value_at_a_closure_sink() {
+test "a written value at a closure sink" {
     c := fn() -> int?: ?1
     match c() {
         ?v { assert v == 1 }
@@ -86,7 +86,7 @@ fn nested_coalesce(o: int?, c: bool) -> int? {
     return if c: ?(o ?? 0) else: None
 }
 
-test fn if_expr_mixed_branches_keep_their_values() {
+test "if expr mixed branches keep their values" {
     match opt_mixed(2) {
         ?v { assert v == 2 }
         _ { assert false, "wrong shape" }
@@ -94,7 +94,7 @@ test fn if_expr_mixed_branches_keep_their_values() {
     assert "{opt_mixed(-1)}" == "None"
 }
 
-test fn if_expr_mixed_branches_at_a_result_sink() {
+test "if expr mixed branches at a result sink" {
     match res_mixed(2) {
         ?v { assert v == 2 }
         _ { assert false, "wrong shape" }
@@ -106,7 +106,7 @@ test fn if_expr_mixed_branches_at_a_result_sink() {
     assert failed
 }
 
-test fn match_expr_mixed_branches_keep_their_values() {
+test "match expr mixed branches keep their values" {
     match match_mixed(S.C(7)) {
         ?v { assert v == 7 }
         _ { assert false, "wrong shape" }
@@ -114,7 +114,7 @@ test fn match_expr_mixed_branches_keep_their_values() {
     assert "{match_mixed(S.P)}" == "None"
 }
 
-test fn elif_chain_mixed_branches_keep_their_values() {
+test "elif chain mixed branches keep their values" {
     match elif_mixed(2) {
         ?v { assert v == 2 }
         _ { assert false, "wrong shape" }
@@ -126,7 +126,7 @@ test fn elif_chain_mixed_branches_keep_their_values() {
     }
 }
 
-test fn a_coalesce_branch_is_wrapped_once() {
+test "a coalesce branch is wrapped once" {
     match nested_coalesce(?5, true) {
         ?v { assert v == 5 }
         _ { assert false, "wrong shape" }
@@ -138,7 +138,7 @@ test fn a_coalesce_branch_is_wrapped_once() {
     assert "{nested_coalesce(?5, false)}" == "None"
 }
 
-test fn closure_if_expr_mixed_branches_keep_their_values() {
+test "closure if expr mixed branches keep their values" {
     g := fn(n: int) -> int?: if n > 0: ?n else: None
     match g(3) {
         ?v { assert v == 3 }
@@ -155,7 +155,7 @@ fn else_nested_mixed(n: int) -> int! {
     return if n > 0: ?n else: (if n == 0: ?0 else: ?(0 - n))
 }
 
-test fn an_elif_tail_of_written_values() {
+test "an elif tail of written values" {
     match elif_tail_mixed(2) {
         ?v { assert v == 2 }
         _ { assert false, "wrong shape" }

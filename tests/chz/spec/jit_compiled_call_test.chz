@@ -13,7 +13,7 @@ fn fib(n: int) -> int {
     return fib(n - 1) + fib(n - 2)
 }
 
-test fn a_self_recursive_callee_uses_call_proto() {
+test "a self recursive callee uses call proto" {
     assert fib(20) == 6765
 }
 
@@ -33,7 +33,7 @@ fn even(n: int) -> bool {
     return odd(n - 1)
 }
 
-test fn a_forward_declared_callee_stays_op_call() {
+test "a forward declared callee stays op call" {
     assert even(10)
     assert odd(7)
 }
@@ -55,7 +55,7 @@ fn total_area(xs: List[Sq]) -> int {
     return acc
 }
 
-test fn a_method_body_runs_in_the_helper() {
+test "a method body runs in the helper" {
     assert total_area([Sq(3), Sq(4)]) == 25
 }
 
@@ -79,7 +79,7 @@ fn drive(acc: Acc, n: int) -> int {
     return total
 }
 
-test fn a_pure_method_body_is_inlined_and_matches() {
+test "a pure method body is inlined and matches" {
     assert drive(Acc(1), 100) == 300
 }
 
@@ -93,7 +93,7 @@ fn bump(acc: int, n: int) -> int {
     return bump(acc, n - 1)
 }
 
-test fn a_parameter_writing_callee_yields_without_replay() {
+test "a parameter writing callee yields without replay" {
     assert bump(0, 100) == 5050
 }
 
@@ -107,7 +107,7 @@ fn count_chars(s: str) -> int {
     return acc
 }
 
-test fn an_ineligible_iterand_deopts_and_matches() {
+test "an ineligible iterand deopts and matches" {
     assert count_chars("abcde") == 5
 }
 

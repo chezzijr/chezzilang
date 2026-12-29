@@ -176,34 +176,34 @@ fn reuseaddr_before_bind() -> ! {
     }
 }
 
-test fn udp_send_and_recv_round_trip_with_a_timeout() {
+test "udp send and recv round trip with a timeout" {
     expect_ok(udp_round_trip())
 }
 
-test fn unix_listen_and_connect_round_trip() {
+test "unix listen and connect round trip" {
     expect_ok(unix_stream_round_trip())
 }
 
-test fn resolve_returns_numeric_loopback_addresses() {
+test "resolve returns numeric loopback addresses" {
     expect_ok(resolve_localhost())
 }
 
-test fn udp_send_to_a_hostname_uses_the_socket_family() {
+test "udp send to a hostname uses the socket family" {
     expect_ok(udp_send_to_hostname())
 }
 
-test fn listen_tries_every_resolved_address() {
+test "listen tries every resolved address" {
     expect_ok(listen_hostname_falls_back())
 }
 
-test fn close_write_ends_one_direction() {
+test "close write ends one direction" {
     expect_ok(half_close())
 }
 
-test fn socket_options_apply_live_and_err_after_close() {
+test "socket options apply live and err after close" {
     expect_ok(socket_options())
 }
 
-test fn reuseaddr_must_be_set_before_bind() {
+test "reuseaddr must be set before bind" {
     expect_ok(reuseaddr_before_bind())
 }

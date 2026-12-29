@@ -1,0 +1,73 @@
+# tests/chz/suites/nested_test.chz — nested tests: setup in a function with its `cleanup`, a new
+# fixture for each test, one test per case of a loop, and tests that run at the same time.
+
+import cleanup, make_temp_dir from std.testing
+import std.fs
+
+struct Counter {
+    n: int = 0
+    fn bump(self) {
+        self.n = self.n + 1
+    }
+}
+
+closed: List[int] = []
+
+fn make_counter() -> Counter {
+    c := Counter()
+    cleanup(fn(): closed.push(c.n))
+    return c
+}
+
+test "counter" {
+    test "starts at zero" {
+        assert make_counter().n == 0
+    }
+    test "bump increments" {
+        c := make_counter()
+        c.bump()
+        c.bump()
+        assert c.n == 2, "two bumps -> 2"
+    }
+    test "isolated from previous" {
+        c := make_counter()
+        c.bump()
+        assert c.n == 1, "each test has a counter of its own"
+    }
+    assert closed == [0, 2, 1], "each cleanup ran at the end of its own test"
+}
+
+test "one test per case" {
+    seen: List[int] = []
+    for n in [1, 2, 3] {
+        test "square of {n}" {
+            seen.push(n * n)
+            assert seen[n - 1] == n * n
+        }
+    }
+    assert seen == [1, 4, 9]
+}
+
+test "parallel tests all end before the block does" {
+    done := Channel[int](3)
+    parallel {
+        for n in [1, 2, 3] {
+            test "task {n}" { done.send(n) }
+        }
+    }
+    sum := 0
+    for _ in 0..3 {
+        sum += done.recv() ?? 0
+    }
+    assert sum == 6
+}
+
+test "a temp directory is gone after its test" {
+    dirs: List[str] = []
+    test "uses it" {
+        dir := make_temp_dir()
+        dirs.push(dir.str())
+        assert fs.exists(dir)
+    }
+    assert not fs.exists(dirs[0])
+}

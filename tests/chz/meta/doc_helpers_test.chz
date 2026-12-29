@@ -38,17 +38,17 @@ fn derive_markdown(sig: std.meta.Member, item: Item) -> std.meta.Expr {
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(text))
 }
 
-test fn the_derive_renders_a_struct_with_its_fields_and_member_docs() {
+test "the derive renders a struct with its fields and member docs" {
     want := "# `struct Profile`\n\nA documented user record.\n\n## Fields\n\n- `id: int` — The profile id.\n- `name: str` — The display name.\n\n### `fn markdown() -> str`\n\nRender this declaration as Markdown."
     assert Profile.markdown() == want
 }
 
-test fn the_derive_renders_an_enum_with_its_variants_and_member_docs() {
+test "the derive renders an enum with its variants and member docs" {
     want := "# `enum Mode`\n\nA documented choice.\n\n## Variants\n\n- `Read` — Read-only.\n- `Write` — Read and write.\n\n### `fn markdown() -> str`\n\nRender this declaration as Markdown."
     assert Mode.markdown() == want
 }
 
-test fn an_undocumented_empty_type_renders_only_its_heading_and_member() {
+test "an undocumented empty type renders only its heading and member" {
     want := "# `struct Empty`\n\n### `fn markdown() -> str`\n\nRender this declaration as Markdown."
     assert Empty.markdown() == want
 }
@@ -63,21 +63,21 @@ fn ty(text: str) -> std.meta.TypeExpr {
     return std.meta.TypeExpr(text, span())
 }
 
-test fn field_renders_a_bullet_with_an_optional_multiline_doc() {
+test "field renders a bullet with an optional multiline doc" {
     documented := std.meta.Field("count", ty("int"), [], span(), "How many.\nSecond line.")
     assert std.doc.field(documented) == "- `count: int` — How many.\n  Second line."
     bare := std.meta.Field("count", ty("int"), [], span())
     assert std.doc.field(bare) == "- `count: int`"
 }
 
-test fn variant_renders_a_bullet_with_its_payload_and_doc() {
+test "variant renders a bullet with its payload and doc" {
     payload := std.meta.Variant("Pair", [ty("int"), ty("str")], [], span(), "Two values.")
     assert std.doc.variant(payload) == "- `Pair(int, str)` — Two values."
     unit := std.meta.Variant("Unit", [], [], span())
     assert std.doc.variant(unit) == "- `Unit`"
 }
 
-test fn member_renders_a_signature_without_its_body() {
+test "member renders a signature without its body" {
     params := [std.meta.Param("self", ty("()"), span())]
     documented := std.meta.Member("get", params, ty("int"), [], [], None, span(), "Read it.")
     assert std.doc.member(documented) == "### `fn get(self) -> int`\n\nRead it."
@@ -85,7 +85,7 @@ test fn member_renders_a_signature_without_its_body() {
     assert std.doc.member(bare) == "### `fn get(self) -> int`"
 }
 
-test fn item_renders_type_parameters_without_fields_or_variants() {
+test "item renders type parameters without fields or variants" {
     empty := std.meta.Struct("Box", ["T"], [], span(), [], "A box.")
     assert std.doc.item(Item.Struct(empty)) == "# `struct Box[T]`\n\nA box."
     choice := std.meta.Enum("Result", ["T", "E"], [], span(), [], "A result.")

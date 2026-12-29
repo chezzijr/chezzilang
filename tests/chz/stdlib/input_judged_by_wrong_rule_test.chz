@@ -15,7 +15,7 @@ import std.datetime
 import std.fs
 import std.os
 
-test fn duration_parse_bounds_by_value_not_digit_count() {
+test "duration parse bounds by value not digit count" {
     # 13 digits of milliseconds is well within i64 ms; expect success, not an error.
     r := duration.parse("2562047788015ms")
     match r {
@@ -48,7 +48,7 @@ test fn duration_parse_bounds_by_value_not_digit_count() {
     }
 }
 
-test fn duration_round_trips_the_int_extremes() {
+test "duration round trips the int extremes" {
     i64max := 9223372036854775807
     i64min := -9223372036854775807 - 1
     for ms in [i64max, i64min] {
@@ -60,7 +60,7 @@ test fn duration_round_trips_the_int_extremes() {
     }
 }
 
-test fn flagset_parse_resets_positionals_per_call() {
+test "flagset parse resets positionals per call" {
     fs := flag.new()
     r1 := fs.parse(["a"])
     match r1 {
@@ -74,7 +74,7 @@ test fn flagset_parse_resets_positionals_per_call() {
     }
 }
 
-test fn flagset_help_flag_reaches_usage() {
+test "flagset help flag reaches usage" {
     fs := flag.new()
     _ := fs.str("name", "world", "who to greet")
     expected := "flag: help requested\n  --name (str) default=world: who to greet"
@@ -93,7 +93,7 @@ test fn flagset_help_flag_reaches_usage() {
     }
 }
 
-test fn datetime_parse_iso8601_accepts_cpython_forms() {
+test "datetime parse iso8601 accepts cpython forms" {
     r1 := datetime.parse_iso8601("2024-01-01T12:34")
     match r1 {
         ?_ { assert true }
@@ -129,7 +129,7 @@ fn cleanup_glob_dir(d: str) {
     _ := fs.remove_dir(d)
 }
 
-test fn fs_glob_does_not_silently_drop_character_classes() {
+test "fs glob does not silently drop character classes" {
     d := os.temp_dir().str() + "/chz_w8_33_{os.getpid()}"
     r1 := fs.mkdir(d)
     match r1 {

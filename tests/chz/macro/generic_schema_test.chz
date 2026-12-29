@@ -241,7 +241,7 @@ fn parse_value(s: str) -> Value! {
 
 # ----- tests ---------------------------------------------------------------------------------
 
-test fn a_nested_struct_round_trips() {
+test "a nested struct round trips" {
     p := Pair(Point(1, 2), Point(3, 4))
     match decode[Pair](json.encode(p)) {
         ?back {
@@ -253,11 +253,11 @@ test fn a_nested_struct_round_trips() {
     }
 }
 
-test fn a_nested_struct_shape_records_the_field_types() {
+test "a nested struct shape records the field types" {
     assert Pair.shape().to_source() == "Pair(a: Point, b: Point)"
 }
 
-test fn a_nested_struct_dump_delegates_to_the_field() {
+test "a nested struct dump delegates to the field" {
     dumped := Pair(Point(1, 2), Point(3, 4)).dump()
     match parse_value(r"""{"a": {"x": 1, "y": 2}, "b": {"x": 3, "y": 4}}""") {
         ?want {
@@ -269,11 +269,11 @@ test fn a_nested_struct_dump_delegates_to_the_field() {
     }
 }
 
-test fn a_generic_struct_shape_records_the_parameter_text() {
+test "a generic struct shape records the parameter text" {
     assert Holder.shape().to_source() == "Holder(item: T)"
 }
 
-test fn a_generic_struct_dump_delegates_to_the_item() {
+test "a generic struct dump delegates to the item" {
     h := Holder(User(1, "ann"))
     match h.dump() {
         Value.Obj(m) {

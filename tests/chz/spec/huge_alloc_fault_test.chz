@@ -6,7 +6,7 @@
 # pre-existing isize/null checks would NOT fault them; only the budget does.
 # The two big golden grids (`alloc_fault_grid_test.chz`, `list_test.chz`) cover these among many.
 
-test fn a_huge_list_repeat_faults_without_filling() {
+test "a huge list repeat faults without filling" {
     r := recover: [0, 1, 2].repeat(1099511627776)
     match r {
         ?_ { assert false, "expected a capacity fault, got a value" }
@@ -14,7 +14,7 @@ test fn a_huge_list_repeat_faults_without_filling() {
     }
 }
 
-test fn a_huge_string_repeat_faults_without_filling() {
+test "a huge string repeat faults without filling" {
     r := recover: "ab".repeat(1 << 43)
     match r {
         ?_ { assert false, "expected a capacity fault, got a value" }
@@ -22,7 +22,7 @@ test fn a_huge_string_repeat_faults_without_filling() {
     }
 }
 
-test fn a_huge_string_pad_faults_without_filling() {
+test "a huge string pad faults without filling" {
     r := recover: "a".pad_left(1 << 43, "x")
     match r {
         ?_ { assert false, "expected a capacity fault, got a value" }

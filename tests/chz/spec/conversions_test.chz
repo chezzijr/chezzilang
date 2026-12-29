@@ -3,7 +3,7 @@
 # Ported from src/vm/golden_tests.rs (`scalar_ctor_conversions_parity`, `bool_ctor_parity`).
 # Run: `cargo run -- test tests/chz/`. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
-test fn a_scalar_ctor_gives_the_zero_value() {
+test "a scalar ctor gives the zero value" {
     # Python `int()` 0, `float()` 0.0, `str()` '', `bool()` False, `bytes()` b''.
     assert int() == 0
     assert float() == 0.0
@@ -12,13 +12,13 @@ test fn a_scalar_ctor_gives_the_zero_value() {
     assert bytes().len() == 0
 }
 
-test fn str_to_int() {
+test "str to int" {
     assert "5".to_int() == ?5
     assert "-42".to_int() == ?-42
     assert "x".to_int() == !"to_int: cannot parse 'x' as int"
 }
 
-test fn float_to_int_truncates_toward_zero() {
+test "float to int truncates toward zero" {
     assert (3.9).to_int() == ?3
     assert (-3.9).to_int() == ?-3
     z := 0.0
@@ -26,19 +26,19 @@ test fn float_to_int_truncates_toward_zero() {
     assert (1.0 / z).to_int() == None, "inf has no int"
 }
 
-test fn to_float() {
+test "to float" {
     assert "1.5".to_float() == ?1.5
     assert (2).to_float() == 2.0
 }
 
-test fn interpolation_renders_a_scalar() {
+test "interpolation renders a scalar" {
     n := 123
     assert "{n}" == "123"
     assert "{4.5}" == "4.5"
     assert "{true}" == "true"
 }
 
-test fn float_repr_breaks_an_exact_tie_to_even() {
+test "float repr breaks an exact tie to even" {
     # When the two shortest candidate reprs are EXACTLY equidistant from the value, CPython
     # (David Gay's dtoa) breaks the tie to EVEN. Rust's shortest formatter breaks it away from
     # zero, which used to leak straight into `str`/`print`/interpolation/`json.stringify`.
@@ -56,14 +56,14 @@ test fn float_repr_breaks_an_exact_tie_to_even() {
     assert "{5.960464477539063e-8}" == "5.960464477539063e-08"
 }
 
-test fn bytes_ctor() {
+test "bytes ctor" {
     b := bytes.from_iter([104, 105])
     assert b.len() == 2
     assert b[0] == 104
     assert b[1] == 105
 }
 
-test fn bytearray_ctor_and_push() {
+test "bytearray ctor and push" {
     ba := bytearray.from_iter([65, 66])
     assert ba.len() == 2
     assert ba[0] == 65
@@ -72,7 +72,7 @@ test fn bytearray_ctor_and_push() {
     assert ba[2] == 67
 }
 
-test fn truth_is_an_explicit_test() {
+test "truth is an explicit test" {
     # No bool conversion (Go, Rust): a number tests against zero, a str against its length.
     nz := 0.0
     assert not (-nz != 0.0), "negative zero equals zero"

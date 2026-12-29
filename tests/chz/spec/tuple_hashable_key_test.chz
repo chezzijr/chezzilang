@@ -24,53 +24,53 @@ fn h[T: Hashable](x: T) -> int {
     return x.hash()
 }
 
-test fn tuple_is_a_map_key() {
+test "tuple is a map key" {
     m := {(1, 2): "a"}
     assert m[(1, 2)] == "a"
 }
 
-test fn tuple_is_a_set_element() {
+test "tuple is a set element" {
     s := {(1, "x")}
     assert s.contains((1, "x"))
 }
 
-test fn tuple_of_a_struct_with_hash_is_a_key() {
+test "tuple of a struct with hash is a key" {
     m := {(1, P(1)): "a"}
     assert m[(1, P(1))] == "a"
 }
 
-test fn nested_tuple_is_a_key() {
+test "nested tuple is a key" {
     m := {((1, 2), 3): "a"}
     assert m[((1, 2), 3)] == "a"
 }
 
-test fn str_bool_tuple_is_a_key() {
+test "str bool tuple is a key" {
     m := {("a", true): 1}
     assert m[("a", true)] == 1
 }
 
-test fn equal_tuples_dedupe_in_a_set() {
+test "equal tuples dedupe in a set" {
     assert Set.from_iter([(1, 2), (1, 2), (2, 1)]).len() == 2
 }
 
-test fn a_stored_tuple_key_does_not_alias_its_struct() {
+test "a stored tuple key does not alias its struct" {
     p := P(1)
     m := {(1, p): "a"}
     p.x = 5
     assert m[(1, P(1))] == "a"
 }
 
-test fn a_map_read_as_an_iterable_of_pairs_destructures_its_keys() {
+test "a map read as an iterable of pairs destructures its keys" {
     assert total({(1, 2): "x"}.keys()) == 12
 }
 
-test fn a_map_with_tuple_keys_binds_key_and_value() {
+test "a map with tuple keys binds key and value" {
     for k, v in {(1, 2): "x"} {
         assert k == (1, 2)
         assert v == "x"
     }
 }
 
-test fn hash_through_a_bound_agrees_for_equal_tuples() {
+test "hash through a bound agrees for equal tuples" {
     assert h((1, "x")) == h((1, "x"))
 }

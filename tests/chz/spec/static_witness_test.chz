@@ -106,65 +106,65 @@ fn second_of[T: Default, U: Default](a: T, b: U) -> U {
 
 # ---- the driver shape ----
 
-test fn a_static_requirement_dispatches_to_the_concrete_type() {
+test "a static requirement dispatches to the concrete type" {
     assert reset(Counter(9)).n == 0, "T.default() must build Counter, not the argument"
 }
 
-test fn two_different_concrete_types_flow_through_one_generic() {
+test "two different concrete types flow through one generic" {
     # the identity key is per CALL SITE, so the same `reset` must answer differently here
     assert reset(Counter(9)).n == 0
     assert reset(Tag("hi")).s == "none"
 }
 
-test fn an_enum_can_host_the_static_requirement() {
+test "an enum can host the static requirement" {
     assert reset(Col.Red) == Col.Blue
 }
 
 # ---- arguments, and the reserved `From[S]` bound ----
 
-test fn a_static_requirement_takes_arguments() {
+test "a static requirement takes arguments" {
     assert mk(Wrap(0), 21).v == 42
 }
 
-test fn the_reserved_convert_bound_dispatches_too() {
+test "the reserved convert bound dispatches too" {
     assert make(Port(0), 41).v == 42
 }
 
 # ---- pinning `T` without a value argument ----
 
-test fn a_turbofish_pins_a_nullary_generic() {
+test "a turbofish pins a nullary generic" {
     assert empty[Counter]().n == 0
     assert empty[Tag]().s == "none"
 }
 
-test fn an_annotated_result_pins_a_nullary_generic() {
+test "an annotated result pins a nullary generic" {
     c: Counter = empty()
     assert c.n == 0
 }
 
 # ---- witness ORDER: two params, and the second one is the answer ----
 
-test fn two_witness_params_keep_their_declaration_order() {
+test "two witness params keep their declaration order" {
     assert second_of(Counter(1), Tag("x")).s == "none", "U's witness must not be T's"
     assert second_of(Tag("x"), Counter(1)).n == 0
 }
 
 # ---- call sites the witness constant has to survive ----
 
-test fn a_nested_call_site_gets_its_own_witness() {
+test "a nested call site gets its own witness" {
     assert reset(reset(Counter(9))).n == 0
 }
 
-test fn an_interpolation_fragment_is_a_real_call_site() {
+test "an interpolation fragment is a real call site" {
     assert "{reset(Counter(9)).n}" == "0"
 }
 
-test fn a_witness_call_site_inside_a_closure() {
+test "a witness call site inside a closure" {
     f := fn(): reset(Counter(9)).n
     assert f() == 0
 }
 
-test fn a_witness_call_site_inside_a_spawn_block() {
+test "a witness call site inside a spawn block" {
     ch := Channel[int](4)
     parallel {
         spawn {
@@ -179,7 +179,7 @@ test fn a_witness_call_site_inside_a_spawn_block() {
     assert a + b == 0
 }
 
-test fn a_witness_call_site_inside_a_defer_block() {
+test "a witness call site inside a defer block" {
     seen := [1]
     fn body() {
         defer {
@@ -208,20 +208,20 @@ fn apply2(f: fn(int, int) -> int, a: int, b: int) -> int {
     return f(a, b)
 }
 
-test fn a_non_static_bound_is_untouched_and_still_a_function_value() {
+test "a non static bound is untouched and still a function value" {
     assert biggest(3, 7) == 7
     assert apply2(biggest, 4, 1) == 4
     assert ident("hi") == "hi"
 }
 
-test fn a_nested_fn_does_not_inherit_a_module_fns_witness_arity() {
+test "a nested fn does not inherit a module fns witness arity" {
     fn reset(k: int) -> int {
         return k * 10
     }
     assert reset(4) == 40, "the nested `reset` is a plain 1-arg fn"
 }
 
-test fn a_keyword_argument_reaches_a_witness_call() {
+test "a keyword argument reaches a witness call" {
     # named args are normalized to positional by desugar BEFORE the witness lowering sees the call,
     # so the hidden trailing witness still lands last.
     assert reset(old=Counter(9)).n == 0
@@ -255,7 +255,7 @@ fn apply_tag(f: fn(Node) -> str, x: Node) -> str {
     return f(x)
 }
 
-test fn a_generic_that_never_constructs_stays_a_function_value() {
+test "a generic that never constructs stays a function value" {
     assert tagged(Node(2)) == "node2"
     # instantiated (`[Node]`), because a BARE `g := tagged` determines nothing — that binding is now
     # refused at the read, Go-style. The value position this test guards is the one that WORKS.
@@ -264,7 +264,7 @@ test fn a_generic_that_never_constructs_stays_a_function_value() {
     assert apply_tag(tagged, Node(3)) == "node3"
 }
 
-test fn a_generic_that_never_constructs_can_be_a_spawn_or_defer_target() {
+test "a generic that never constructs can be a spawn or defer target" {
     seen := [1]
     fn body() {
         defer tagged(Node(1))
@@ -289,7 +289,7 @@ fn twice[U: Default](x: U) -> U {
     return reset(reset(x))
 }
 
-test fn a_generic_forwards_its_own_witness_into_another_generic() {
+test "a generic forwards its own witness into another generic" {
     assert twice(Counter(9)).n == 0
     # the SAME `twice` with a different outer type — the forwarded key follows the caller's argument
     assert twice(Tag("hi")).s == "none"
@@ -309,7 +309,7 @@ fn lvl3[T: Default](x: T) -> T {
     return T.default()
 }
 
-test fn a_witness_forwards_transitively_through_three_generics() {
+test "a witness forwards transitively through three generics" {
     assert lvl1(Counter(5)).n == 0
     assert lvl1(Tag("z")).s == "none"
 }
@@ -324,7 +324,7 @@ fn second_of_two[T: Default, U: Default](a: T, b: U) -> U {
     return reset(b)
 }
 
-test fn a_forward_picks_the_right_witness_slot_of_two() {
+test "a forward picks the right witness slot of two" {
     assert first_of_two(Counter(1), Tag("x")).n == 0
     assert second_of_two(Counter(1), Tag("x")).s == "none"
     # …and with the two hosts swapped, so a slot mix-up cannot pass by coincidence
@@ -337,7 +337,7 @@ fn mk_fwd[T: Conv](seed: T, n: int) -> T {
     return mk(seed, n + 1)
 }
 
-test fn a_forwarded_witness_stays_after_the_real_arguments() {
+test "a forwarded witness stays after the real arguments" {
     assert mk_fwd(Wrap(0), 20).v == 42
 }
 
@@ -349,7 +349,7 @@ fn rec[T: Default](x: T, n: int) -> T {
     return rec(x, n - 1)
 }
 
-test fn a_recursive_generic_forwards_its_own_witness() {
+test "a recursive generic forwards its own witness" {
     assert rec(Counter(5), 3).n == 0
     assert rec(Tag("a"), 4).s == "none"
 }
@@ -366,7 +366,7 @@ fn pong[T: Default](x: T, n: int) -> T {
     return ping(x, n - 1)
 }
 
-test fn mutually_recursive_generics_forward_a_witness() {
+test "mutually recursive generics forward a witness" {
     assert ping(Counter(3), 5).n == 0
     assert ping(Tag("q"), 4).s == "none"
 }
@@ -382,7 +382,7 @@ fn fwd_interp[T: Default](x: T) -> str {
     return "{reset(x)}"
 }
 
-test fn an_interpolation_fragment_root_is_a_real_call_site() {
+test "an interpolation fragment root is a real call site" {
     c := Counter(9)
     assert "{reset(c)}" == "Counter(n=0)"
     assert fwd_interp(Tag("hi")) == "Tag(s='none')"
@@ -405,24 +405,24 @@ fn sib_in_generic[T: Default](x: T, c: Counter) -> str {
     return "{ "{reset(c)}" }{ "{T.default()}" }"
 }
 
-test fn two_sibling_nested_fragments_keep_their_own_witness() {
+test "two sibling nested fragments keep their own witness" {
     c := Counter(5)
     t := Tag("z")
     assert "{ "{reset(c)}" }{ "{reset(t)}" }" == "Counter(n=0)Tag(s='none')"
     assert "{ "{reset(t)}" }{ "{reset(c)}" }" == "Tag(s='none')Counter(n=0)"
 }
 
-test fn a_double_nested_fragment_keeps_its_own_witness() {
+test "a double nested fragment keeps its own witness" {
     c := Counter(5)
     t := Tag("z")
     assert "{ "{ "{reset(c)}" }" }{ "{reset(t)}" }" == "Counter(n=0)Tag(s='none')"
 }
 
-test fn sibling_nested_fragments_inside_a_generic_fn() {
+test "sibling nested fragments inside a generic fn" {
     assert sib_in_generic(Tag("z"), Counter(5)) == "Counter(n=0)Tag(s='none')"
 }
 
-test fn a_nested_fragment_past_a_newline_keeps_its_own_witness() {
+test "a nested fragment past a newline keeps its own witness" {
     # A hole may span a newline — a hole is one bracket deep, so layout is off and this lexes and
     # runs. The two inner literals sit on different physical lines, so they key apart. Under the old
     # fragment-relative column both second halves landed on `(line + 1, col 1)`, shared a
@@ -433,7 +433,7 @@ test fn a_nested_fragment_past_a_newline_keeps_its_own_witness() {
 '{reset(Tag("z")).s}']}" == "['x', '0']['x', 'none']"
 }
 
-test fn sibling_nested_fragments_separated_by_an_escape_keep_their_own_witness() {
+test "sibling nested fragments separated by an escape keep their own witness" {
     # M24-6: an ESCAPE between two siblings is where a "record a position at newlines only" map
     # drifts — `\t` is TWO source chars for one content char, so the second sibling's real column is
     # one further right than any count over the post-escape payload says. Drift far enough and a
@@ -444,7 +444,7 @@ test fn sibling_nested_fragments_separated_by_an_escape_keep_their_own_witness()
     assert "{ "{reset(t)}" }\t{ "{reset(c)}" }" == "Tag(s='none')\tCounter(n=0)"
 }
 
-test fn sibling_nested_fragments_across_a_real_newline_keep_their_own_witness() {
+test "sibling nested fragments across a real newline keep their own witness" {
     # …and a REAL newline between two siblings inside a `"""` literal: the second sibling's column
     # restarts at 1 on a NEW physical line, which is exactly the shape the old design could not
     # allow (resetting the column aliased the two). Real positions make the reset safe, because the
@@ -457,7 +457,7 @@ test fn sibling_nested_fragments_across_a_real_newline_keep_their_own_witness() 
 { "{reset(c)}" }""" == "Tag(s='none')\nCounter(n=0)"
 }
 
-test fn a_keyword_argument_survives_a_nested_fragment() {
+test "a keyword argument survives a nested fragment" {
     # the call plan is keyed by NodeId, so a re-lexed fragment's keyword call keeps its own entry
     assert "{ "{greet(1, b=2)}" }" == "1-2"
     assert "{ "{greet(1, b=2)}" }{ "{greet(3, b=4)}" }" == "1-23-4"
@@ -478,7 +478,7 @@ fn outer_w[T: Default](x: T, ignored: Counter) -> str {
     return "{ignored.n}"
 }
 
-test fn two_witness_calls_in_one_interpolation_fragment_keep_their_own_witnesses() {
+test "two witness calls in one interpolation fragment keep their own witnesses" {
     c := Counter(5)
     t := Tag("hi")
     s := "{outer_w(t, reset(c))}"
@@ -533,24 +533,24 @@ struct Gen[K] {
     }
 }
 
-test fn a_generic_method_constructs_through_its_own_bound() {
+test "a generic method constructs through its own bound" {
     h := Holder(1)
     assert h.make(Counter(9)).n == 0
     assert h.make(Tag("hi")).s == "none"
 }
 
-test fn a_generic_static_method_constructs_through_its_own_bound() {
+test "a generic static method constructs through its own bound" {
     assert Holder.build(Counter(9)).n == 0
     assert Holder.build(Tag("hi")).s == "none"
 }
 
-test fn a_method_turbofish_pins_the_witness() {
+test "a method turbofish pins the witness" {
     h := Holder(1)
     assert h.make[Counter](Counter(9)).n == 0
     assert Holder.build[Tag](Tag("hi")).s == "none"
 }
 
-test fn an_enum_hosts_a_witness_taking_member() {
+test "an enum hosts a witness taking member" {
     e := Host.One
     assert e.make(Counter(9)).n == 0
     assert e.make(Tag("hi")).s == "none"
@@ -558,7 +558,7 @@ test fn an_enum_hosts_a_witness_taking_member() {
     assert Host.build(Tag("hi")).s == "none"
 }
 
-test fn a_generic_host_leaves_its_own_param_unwitnessed() {
+test "a generic host leaves its own param unwitnessed" {
     g := Gen(7)
     assert g.make(Counter(9)).n == 0
     assert g.make(Tag("hi")).s == "none"
@@ -567,24 +567,24 @@ test fn a_generic_host_leaves_its_own_param_unwitnessed() {
     assert Gen[str].build(Tag("hi")).s == "none"
 }
 
-test fn a_witness_param_after_a_plain_one_keeps_its_slot() {
+test "a witness param after a plain one keeps its slot" {
     h := Holder(1)
     assert h.tail("a", Counter(9)).n == 0
     assert h.tail(5, Tag("hi")).s == "none"
 }
 
-test fn a_member_witness_takes_arguments() {
+test "a member witness takes arguments" {
     h := Holder(1)
     assert h.conv[Wrap](21).v == 42
 }
 
-test fn a_method_forwards_its_own_witness_into_a_free_generic() {
+test "a method forwards its own witness into a free generic" {
     h := Holder(1)
     assert h.fwd(Counter(9)).n == 0
     assert h.fwd(Tag("hi")).s == "none"
 }
 
-test fn two_witness_method_calls_chain_without_sharing_a_key() {
+test "two witness method calls chain without sharing a key" {
     h := Holder(1)
     assert h.make(Counter(9)).n == 0
     assert h.make(h.make(Tag("hi"))).s == "none"
@@ -602,7 +602,7 @@ struct Frag {
     }
 }
 
-test fn a_member_witness_call_inside_an_interpolation_fragment() {
+test "a member witness call inside an interpolation fragment" {
     f := Frag(1)
     assert "{f.make(Counter(9)).n}" == "0"
     assert f.show(Counter(9)) == "Counter(n=0)|Counter(n=0)"
@@ -625,7 +625,7 @@ struct Rec {
     }
 }
 
-test fn a_member_forwards_its_own_witness_into_a_member() {
+test "a member forwards its own witness into a member" {
     r := Rec(1)
     assert r.down(Counter(9), 3).n == 0
     assert r.down(Tag("hi"), 2).s == "none"
@@ -645,7 +645,7 @@ struct Pair[K] {
     }
 }
 
-test fn two_member_witness_params_keep_their_declaration_order() {
+test "two member witness params keep their declaration order" {
     p := Pair(1, 2)
     assert p.both(Counter(1), Tag("x")) == "Counter(n=0)/Tag(s='none')"
     assert p.both(Tag("x"), Counter(1)) == "Tag(s='none')/Counter(n=0)"
@@ -660,7 +660,7 @@ fn chain_sink[T: Default](old: T, sink: List[str]) -> fn(int) -> int {
     return fn(k: int) -> int: k
 }
 
-test fn a_deferred_value_call_keeps_its_head_links_witness() {
+test "a deferred value call keeps its head links witness" {
     sink: List[str] = []
     fn body() {
         defer chain_sink(Counter(9), sink)(5)
@@ -677,7 +677,7 @@ test fn a_deferred_value_call_keeps_its_head_links_witness() {
     assert sink2 == ["Tag(s='none')", "body"]
 }
 
-test fn a_spawned_value_call_keeps_its_head_links_witness() {
+test "a spawned value call keeps its head links witness" {
     sink: List[str] = []
     parallel {
         spawn chain_sink(Counter(9), sink)(5)
@@ -723,7 +723,7 @@ struct Recorder {
     }
 }
 
-test fn a_deferred_witness_call_constructs_the_callers_type() {
+test "a deferred witness call constructs the callers type" {
     sink: List[str] = []
     fn body() {
         defer reset_into(Counter(9), sink)
@@ -735,7 +735,7 @@ test fn a_deferred_witness_call_constructs_the_callers_type() {
     assert sink == ["body", "Tag(s='none')", "Counter(n=0)"]
 }
 
-test fn a_spawned_witness_call_constructs_the_callers_type() {
+test "a spawned witness call constructs the callers type" {
     ch := Channel[str](4)
     parallel {
         spawn reset_send(Counter(9), ch)
@@ -747,7 +747,7 @@ test fn a_spawned_witness_call_constructs_the_callers_type() {
     assert ch.recv() == ?"Tag(s='none')"
 }
 
-test fn a_keyword_spelled_deferred_witness_call_keeps_its_witness_last() {
+test "a keyword spelled deferred witness call keeps its witness last" {
     # the hidden argument is TRAILING, so it must land after the arguments have been permuted into
     # their declared slots — including when they are spelled out of order
     sink: List[str] = []
@@ -759,7 +759,7 @@ test fn a_keyword_spelled_deferred_witness_call_keeps_its_witness_last() {
     assert sink == ["Tag(s='none')", "Counter(n=0)"]
 }
 
-test fn a_deferred_member_witness_call_constructs_the_callers_type() {
+test "a deferred member witness call constructs the callers type" {
     sink: List[str] = []
     r := Recorder(4)
     fn body() {
@@ -771,7 +771,7 @@ test fn a_deferred_member_witness_call_constructs_the_callers_type() {
     assert sink == ["body", "4:Tag(s='none')", "4:Counter(n=0)"]
 }
 
-test fn a_spawned_member_witness_call_constructs_the_callers_type() {
+test "a spawned member witness call constructs the callers type" {
     ch := Channel[str](4)
     r := Recorder(7)
     parallel {
@@ -798,14 +798,14 @@ fn spawn_forward[T: Default](x: T, ch: Channel[str]) {
     }
 }
 
-test fn a_deferred_target_forwards_the_enclosing_witness() {
+test "a deferred target forwards the enclosing witness" {
     sink: List[str] = []
     defer_forward(Counter(9), sink)
     defer_forward(Tag("hi"), sink)
     assert sink == ["body", "Counter(n=0)", "body", "Tag(s='none')"]
 }
 
-test fn a_spawned_target_forwards_the_enclosing_witness_across_tasks() {
+test "a spawned target forwards the enclosing witness across tasks" {
     ch := Channel[str](4)
     spawn_forward(Counter(9), ch)
     assert ch.recv() == ?"Counter(n=0)"
@@ -831,12 +831,12 @@ fn build[T: Default](x: T) -> fn() -> T {
     return fn(): T.default()
 }
 
-test fn a_closure_reaches_the_witness() {
+test "a closure reaches the witness" {
     f := fn(): reset(Counter(9))
     assert f().n == 0
 }
 
-test fn an_escaping_closure_carries_its_witness_by_value() {
+test "an escaping closure carries its witness by value" {
     mk_counter := build(Counter(9))
     mk_tag := build(Tag("hi"))
     # both defining frames are gone; each closure still knows its own type
@@ -853,7 +853,7 @@ fn via_nested[T: Default](x: T) -> T {
     return inner()
 }
 
-test fn a_nested_fn_reaches_the_witness() {
+test "a nested fn reaches the witness" {
     assert via_nested(Counter(9)).n == 0
     assert via_nested(Tag("hi")).s == "none"
 }
@@ -873,14 +873,14 @@ fn defer_closure[T: Default](x: T, sink: List[str]) {
     sink.push("body")
 }
 
-test fn a_defer_block_reaches_the_witness() {
+test "a defer block reaches the witness" {
     sink: List[str] = []
     defer_block(Counter(9), sink)
     defer_block(Tag("hi"), sink)
     assert sink == ["body", "Counter(n=0)", "body", "Tag(s='none')"]
 }
 
-test fn a_deferred_closure_reaches_the_witness() {
+test "a deferred closure reaches the witness" {
     sink: List[str] = []
     defer_closure(Counter(9), sink)
     defer_closure(Tag("hi"), sink)
@@ -897,7 +897,7 @@ fn spawn_block[T: Default](x: T, ch: Channel[str]) {
     }
 }
 
-test fn a_spawn_block_reaches_the_witness() {
+test "a spawn block reaches the witness" {
     ch := Channel[str](4)
     spawn_block(Counter(9), ch)
     assert ch.recv() == ?"Counter(n=0)"
@@ -918,7 +918,7 @@ fn spawn_from_nested[T: Default](x: T, ch: Channel[str]) {
     go()
 }
 
-test fn a_spawn_block_two_frames_down_reaches_the_witness() {
+test "a spawn block two frames down reaches the witness" {
     ch := Channel[str](4)
     spawn_from_nested(Counter(9), ch)
     assert ch.recv() == ?"Counter(n=0)"
@@ -932,7 +932,7 @@ fn fwd_from_closure[T: Default](x: T) -> fn() -> T {
     return fn(): reset(x)
 }
 
-test fn a_closure_forwards_the_witness_into_another_generic() {
+test "a closure forwards the witness into another generic" {
     assert fwd_from_closure(Counter(9))().n == 0
     assert fwd_from_closure(Tag("hi"))().s == "none"
 }
@@ -944,7 +944,7 @@ fn both_in_one_closure[T: Default, U: Default](a: T, b: U) -> str {
     return f()
 }
 
-test fn two_witnesses_reach_one_nested_body_in_order() {
+test "two witnesses reach one nested body in order" {
     assert both_in_one_closure(Counter(1), Tag("x")) == "Counter(n=0)/Tag(s='none')"
     assert both_in_one_closure(Tag("x"), Counter(1)) == "Tag(s='none')/Counter(n=0)"
 }
@@ -955,7 +955,7 @@ fn twice_nested[T: Default](x: T) -> fn() -> fn() -> T {
     return fn(): fn(): T.default()
 }
 
-test fn a_closure_inside_a_closure_reaches_the_witness() {
+test "a closure inside a closure reaches the witness" {
     assert twice_nested(Counter(9))()().n == 0
     assert twice_nested(Tag("hi"))()().s == "none"
 }
@@ -977,13 +977,13 @@ struct Nest {
     }
 }
 
-test fn a_member_witness_reaches_a_closure_in_its_own_body() {
+test "a member witness reaches a closure in its own body" {
     n := Nest(1)
     assert n.go(Counter(9)) == "Counter(n=0)"
     assert n.go(Tag("hi")) == "Tag(s='none')"
 }
 
-test fn a_member_witness_reaches_a_spawn_block_in_its_own_body() {
+test "a member witness reaches a spawn block in its own body" {
     n := Nest(1)
     ch := Channel[str](4)
     n.deep(Counter(9), ch)
@@ -1001,7 +1001,7 @@ fn gen_defaults[T: Default](x: T, n: int) -> Iterator[T] {
     }
 }
 
-test fn a_generators_closure_reaches_the_witness() {
+test "a generators closure reaches the witness" {
     out: List[int] = []
     for c in gen_defaults(Counter(9), 2) {
         out.push(c.n)
@@ -1034,12 +1034,12 @@ fn name_of[U: Default](u: U) -> str {
     return "{U.default()}+{u}"
 }
 
-test fn a_nested_chain_gives_each_link_its_own_witness() {
+test "a nested chain gives each link its own witness" {
     # link 1 sees Counter (so its Tag carries "Counter(n=0)"), link 2 sees Tag
     assert name_of(tag_of(Counter(1))) == "Tag(s='none')+Tag(s='Counter(n=0)')"
 }
 
-test fn a_nested_chain_with_two_different_protocols() {
+test "a nested chain with two different protocols" {
     # the harder half: link 2's bound is a protocol link 1's witness does not satisfy, so an aliased
     # key is not a wrong value but a hard fault ("type 'Wrap' has no static method 'default'").
     assert conv_of(to_wrap(Counter(1))) == "Wrap(v=4)+Wrap(v=12)"
@@ -1053,13 +1053,13 @@ fn conv_of[U: Conv](u: U) -> str {
     return "{U.conv(2)}+{u}"
 }
 
-test fn a_nested_chain_repeating_one_callee_keeps_both_links() {
+test "a nested chain repeating one callee keeps both links" {
     # the same callee twice — two entries under one callee NAME, distinct callee TOKENS
     assert reset(reset(Counter(1))).n == 0
     assert reset(reset(Tag("hi"))).s == "none"
 }
 
-test fn a_nested_chain_inside_an_interpolation_fragment() {
+test "a nested chain inside an interpolation fragment" {
     assert "{name_of(tag_of(Counter(1)))}" == "Tag(s='none')+Tag(s='Counter(n=0)')"
 }
 
@@ -1091,7 +1091,7 @@ fn shadowing_builds[Shadowed: Default](x: Shadowed) -> Shadowed {
     return Shadowed.default()
 }
 
-test fn a_type_param_shadows_a_type_name_of_the_same_name() {
+test "a type param shadows a type name of the same name" {
     # `Counter.tag()` is 1, `Shadowed.tag()` is 7 — the argument's type decides, like Rust
     assert shadowing(Counter(1)) == 1
     assert shadowing(Tag("hi")) == 3
@@ -1127,7 +1127,7 @@ fn gshadowing[Gsh: Tagged](x: Gsh) -> int {
     return Gsh.tag()
 }
 
-test fn the_shadow_rule_leaves_every_unshadowed_position_alone() {
+test "the shadow rule leaves every unshadowed position alone" {
     # inside the shadowing scope the bound param answers, never the generic struct's 7
     assert gshadowing(Counter(1)) == 1
     assert gshadowing(Tag("hi")) == 3
@@ -1146,14 +1146,14 @@ test fn the_shadow_rule_leaves_every_unshadowed_position_alone() {
 # witness recorded`. A span used as a cross-half table key must not double as a diagnostic anchor:
 # the anchor is now carried beside the AST, never written into it.
 
-test fn a_witness_call_inside_a_nested_interpolation_keeps_its_key() {
+test "a witness call inside a nested interpolation keeps its key" {
     c := Counter(1)
     assert "{ "{reset(c).n}" }" == "0"
     # the same shape one level deeper still — the anchor is saved/restored per nesting level
     assert "{ "{ "{reset(c).n}" }" }" == "0"
 }
 
-test fn a_keyword_call_inside_a_nested_interpolation_keeps_its_key() {
+test "a keyword call inside a nested interpolation keeps its key" {
     # the call-plan twin of the case above — one nesting level deeper
     assert "{ "{greet(1, b=2)}" }" == "1-2"
 }
@@ -1189,7 +1189,7 @@ fn deferred_static(box: Shared[int]) {
     box.set(1)
 }
 
-test fn a_static_method_head_is_a_defer_target() {
+test "a static method head is a defer target" {
     box := Shared(0)
     deferred_static(box)
     # the deferred static ran at frame exit, on the box the enclosing fn had set to 1
@@ -1203,7 +1203,7 @@ fn deferred_static_lifo(box: Shared[int]) {
     box.set(2)
 }
 
-test fn defer_of_a_static_head_keeps_lifo_order_and_reaches_a_turbofish_head() {
+test "defer of a static head keeps lifo order and reaches a turbofish head" {
     box := Shared(0)
     deferred_static_lifo(box)
     assert box.get() == 23
@@ -1216,14 +1216,14 @@ fn deferred_static_snapshots_args(box: Shared[int]) -> int {
     return n
 }
 
-test fn a_deferred_static_head_snapshots_its_arguments_eagerly() {
+test "a deferred static head snapshots its arguments eagerly" {
     box := Shared(0)
     # the argument was evaluated AT the `defer` (Go semantics), so the later `n = 99` is not seen
     assert deferred_static_snapshots_args(box) == 99
     assert box.get() == 1
 }
 
-test fn a_static_method_head_is_a_spawn_target() {
+test "a static method head is a spawn target" {
     box := Shared(0)
     parallel {
         spawn Bumper.bump(box, 5)
@@ -1242,7 +1242,7 @@ fn spawned_static_snapshots_args(box: Shared[int]) -> int {
     return n
 }
 
-test fn a_spawned_static_head_snapshots_its_arguments_eagerly() {
+test "a spawned static head snapshots its arguments eagerly" {
     box := Shared(0)
     assert spawned_static_snapshots_args(box) == 99
     assert box.get() == 7
@@ -1262,7 +1262,7 @@ fn deferred_ctor_witness(box: Shared[int]) {
     defer box.set(Boxed[str].make(9).v)
 }
 
-test fn a_deferred_turbofish_static_constructs_its_own_type() {
+test "a deferred turbofish static constructs its own type" {
     box := Shared(0)
     deferred_ctor_witness(box)
     assert box.get() == 9
@@ -1278,7 +1278,7 @@ fn deferred_witness_static[T: Default](x: T, box: Shared[str]) {
     box.set("body")
 }
 
-test fn a_witness_static_head_is_a_defer_target() {
+test "a witness static head is a defer target" {
     box := Shared("")
     deferred_witness_static(Counter(1), box)
     assert box.get() == "Counter(n=0)"
@@ -1303,7 +1303,7 @@ fn apply_counter(f: fn(Counter) -> int, x: Counter) -> int {
     return f(x)
 }
 
-test fn a_forward_with_only_concrete_arguments_stays_a_function_value() {
+test "a forward with only concrete arguments stays a function value" {
     assert concrete_only(Counter(3)) == 100
     assert concrete_only(Tag("hi")) == 100
     g := concrete_only[Counter]
@@ -1326,7 +1326,7 @@ fn defaults_into[T: Default](x: T, box: Shared[str]) -> int {
     return 1
 }
 
-test fn an_uncharged_forward_is_a_spawn_target() {
+test "an uncharged forward is a spawn target" {
     box := Shared("")
     parallel {
         spawn defaults_into(Counter(3), box)
@@ -1340,7 +1340,7 @@ fn deferred_forward(box: Shared[str]) -> int {
     return 1
 }
 
-test fn an_uncharged_forward_is_a_defer_target() {
+test "an uncharged forward is a defer target" {
     box := Shared("")
     assert deferred_forward(box) == 1
     # the deferred forward ran at frame exit, AFTER the body's own write
@@ -1367,7 +1367,7 @@ fn cross_module_forward[T: Default](x: T, box: Shared[int]) -> int {
     return 1
 }
 
-test fn a_cross_module_concrete_forward_keeps_every_position() {
+test "a cross module concrete forward keeps every position" {
     box := Shared(0)
     parallel {
         spawn cross_module_forward(Counter(3), box)
@@ -1396,7 +1396,7 @@ fn shadowed_module_forward[T: Default](math: Holder, x: T) -> T {
     return f()
 }
 
-test fn a_parameter_shadowing_a_std_module_keeps_the_witness() {
+test "a parameter shadowing a std module keeps the witness" {
     assert shadowed_module_forward(Holder(1), Counter(9)).n == 0
     assert shadowed_module_forward(Holder(1), Tag("hi")).s == "none"
 }
@@ -1425,7 +1425,7 @@ fn type_named_like_a_module_forward[T: Default](x: T) -> T {
     return f()
 }
 
-test fn a_type_named_like_a_std_module_keeps_the_witness() {
+test "a type named like a std module keeps the witness" {
     assert type_named_like_a_module_forward(Counter(9)).n == 0
     assert type_named_like_a_module_forward(Tag("hi")).s == "none"
 }
@@ -1453,7 +1453,7 @@ fn member_only_in_a_closure[T: Default](h: Holder, x: T) -> T {
     return f()
 }
 
-test fn a_member_forward_is_charged_as_the_only_witness_use() {
+test "a member forward is charged as the only witness use" {
     assert member_only_forward(Holder(1), Counter(9)).n == 0
     assert member_only_forward(Holder(1), Tag("hi")).s == "none"
     # the same call without the turbofish — `T` is inferred from the ARGUMENT, still a forward
@@ -1472,7 +1472,7 @@ fn member_only_nested_arg[T: Default](h: Holder, xs: List[T]) -> T {
     return h.make(xs[0])
 }
 
-test fn a_member_forward_reads_idents_at_any_depth() {
+test "a member forward reads idents at any depth" {
     assert member_only_nested_arg(Holder(1), [Counter(9)]).n == 0
     assert member_only_nested_arg(Holder(1), [Tag("hi")]).s == "none"
 }
@@ -1498,7 +1498,7 @@ fn apply_maker(f: fn(Counter, PlainMaker) -> int, p: PlainMaker) -> int {
     return f(Counter(1), p)
 }
 
-test fn a_concrete_member_call_does_not_charge_its_caller() {
+test "a concrete member call does not charge its caller" {
     assert apply_maker(concrete_member_call_keeps_its_value_position, PlainMaker(10)) == 11
 }
 
@@ -1545,7 +1545,7 @@ fn apply_push(f: fn(Counter, List[int]) -> Counter) -> int {
     return f(Counter(5), [1]).n
 }
 
-test fn a_builtin_member_call_does_not_charge_its_caller() {
+test "a builtin member call does not charge its caller" {
     assert apply_get(uses_builtin_get, {"a": 1}) == 3
     assert apply_push(uses_builtin_push) == 5
     # and the witnessed methods whose names they collide with still work
@@ -1564,7 +1564,7 @@ fn t56_fwd[T: Tagged](k: int) -> int {
     return t56_mk_tag[T]() + k
 }
 
-test fn a_turbofish_forward_carries_the_outer_witness() {
+test "a turbofish forward carries the outer witness" {
     assert t56_fwd[Counter](10) == 11
     assert t56_fwd[Tag](10) == 13
 }

@@ -251,12 +251,12 @@ fn burn() {
 
 /// `PRELUDE`, `decls`, then `body` run by the party's context: inside `parallel` for a nursery
 /// party, between `ex := Executor.new(1)` and `end` for the others. `$S(f)` in a body line expands to
-/// the party's start of `f`. `test` wraps the context in `test fn cell()` instead of `main`.
+/// the party's start of `f`. `test` wraps the context in `test "cell"` instead of `main`.
 fn prog(p: &Party, decls: &str, body: &[&str], end: &str, test: bool) -> String {
     let mut s = String::from(PRELUDE);
     s.push_str(decls);
     s.push_str(if test {
-        "test fn cell() {\n"
+        "test \"cell\" {\n"
     } else {
         "fn main() {\n"
     });
@@ -704,10 +704,10 @@ fn slowbad() {
 }
 ex := Executor.new(1)
 _ := ex.submit(fn(_): slowbad())
-test fn a() {
+test \"a\" {
     time.sleep_ms(500)
 }
-test fn b() {
+test \"b\" {
     assert true
 }
 ";
@@ -833,7 +833,7 @@ fn job() {
     time.sleep_ms(3000)
     print(\"job ran\")
 }
-test fn cell() {
+test \"cell\" {
     ex.submit(fn(_): job())
     ex.shutdown()
 }
@@ -927,10 +927,10 @@ fn bad() {{
     panic(\"boom\")
 }}
 ex := Executor.new(1)
-test fn one() {{
+test \"one\" {{
     _ := ex.submit(fn(_): bad())
 }}
-test fn two() {{
+test \"two\" {{
     assert true
 }}
 "
@@ -1259,7 +1259,7 @@ fn a_hard_abort_in_a_job_is_never_a_task_outcome() {
                 "    r := recover: ex.shutdown()\n    assert false, \"REACHED shutdown\"\n"
             };
             let src = format!(
-                "import Executor from std.concurrency.executor\nimport Task from std.concurrency.executor\n{decl}test fn t() {{\n    ex := Executor.new(1)\n    t := ex.submit(fn(_): {name}())\n{main}}}\n"
+                "import Executor from std.concurrency.executor\nimport Task from std.concurrency.executor\n{decl}test \"t\" {{\n    ex := Executor.new(1)\n    t := ex.submit(fn(_): {name}())\n{main}}}\n"
             );
             for th in THREADS {
                 let g = run(cell, &src, mode, th, None);

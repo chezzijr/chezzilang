@@ -35,25 +35,25 @@ fn plainf(n: int) -> int {
     return n
 }
 
-test fn static_method_bound_then_reread_is_equal() {
+test "static method bound then reread is equal" {
     m := P.mk
     assert m == P.mk
 }
 
-test fn static_method_read_twice_is_equal() {
+test "static method read twice is equal" {
     assert P.mk == P.mk
 }
 
-test fn instance_method_through_type_is_equal() {
+test "instance method through type is equal" {
     x := P.name
     assert x == P.name
 }
 
-test fn turbofish_instantiation_is_equal() {
+test "turbofish instantiation is equal" {
     assert idt[int] == idt[int]
 }
 
-test fn path_value_ne_is_false() {
+test "path value ne is false" {
     m := P.mk
     assert not (m != P.mk)
 }
@@ -71,7 +71,7 @@ fn adder(k: int) -> fn(int) -> int {
 
 # Must still fail: one value per fn, not one value per signature, and a nested fn stays a fresh
 # closure per call (CPython `outer() == outer()` -> False).
-test fn distinct_fns_and_per_call_closures_stay_unequal() {
+test "distinct fns and per call closures stay unequal" {
     assert plainf != plaing
     assert not (adder(1) == adder(1))
 }
@@ -124,13 +124,13 @@ fn local_cells() -> List[str] {
     return bad
 }
 
-test fn grid_a_path_value_read_in_one_heap_is_one_value() {
+test "grid a path value read in one heap is one value" {
     bad := local_cells()
     assert bad.len() == 0, "red cells: {bad}"
 }
 
 # A spawned task reads its globals as the run's one copy (M3.1).
-test fn grid_a_path_value_read_inside_a_spawned_task_is_one_value() {
+test "grid a path value read inside a spawned task is one value" {
     r := Channel[List[str]](1)
     parallel {
         spawn {
@@ -142,7 +142,7 @@ test fn grid_a_path_value_read_inside_a_spawned_task_is_one_value() {
 }
 
 # A captured value crosses into the task by handle (CPython threads: True).
-test fn grid_a_path_value_captured_into_a_spawned_task_is_one_value() {
+test "grid a path value captured into a spawned task is one value" {
     f := plainf
     i := idt[int]
     m := P.mk
@@ -158,7 +158,7 @@ test fn grid_a_path_value_captured_into_a_spawned_task_is_one_value() {
     assert got == [true, true, true, true, true, false], "plain, turbofish, static, instance, alias, !=: {got}"
 }
 
-test fn grid_a_path_value_through_a_channel_or_an_atomic_is_one_value() {
+test "grid a path value through a channel or an atomic is one value" {
     ch := Channel[fn(str) -> P](1)
     ch.send(P.mk)
     got := ch.recv() else: panic("ch closed")
@@ -168,7 +168,7 @@ test fn grid_a_path_value_through_a_channel_or_an_atomic_is_one_value() {
 }
 
 # A native std fn and an extern fn cross like a path value (CPython threads and queue: True).
-test fn grid_a_native_or_extern_fn_after_a_crossing_is_one_value() {
+test "grid a native or extern fn after a crossing is one value" {
     s := math.sqrt
     c := cos
     r := Channel[List[bool]](1)

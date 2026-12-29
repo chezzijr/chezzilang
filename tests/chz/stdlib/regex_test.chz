@@ -6,14 +6,14 @@ import std.os
 import std.regex
 import std.time
 
-test fn replace_all_dollar_group_refs_work() {
+test "replace all dollar group refs work" {
     match regex.replace_all(r"(\d+)-(\d+)", "10-20", r"$2:$1") {
         ?v { assert v == "20:10" }
         !_ { assert false, "$2:$1 is the RE2 group-ref form and must keep working" }
     }
 }
 
-test fn replace_all_rejects_python_backslash_group_refs() {
+test "replace all rejects python backslash group refs" {
     # RE2 (the Rust `regex` crate) has no `\1` group-ref syntax; `$1` is the only form.
     # A replacement string containing a Python-style `\1`/`\2` must surface the dialect
     # mismatch as an error, not silently emit the literal backslash-digit text.
@@ -23,7 +23,7 @@ test fn replace_all_rejects_python_backslash_group_refs() {
     }
 }
 
-test fn replace_all_rejects_python_named_group_refs() {
+test "replace all rejects python named group refs" {
     # Python's `\g<name>` form fails the same silent way; `${name}` is the RE2 spelling.
     # The needle is a RAW string: in a normal string `{y}` is an interpolation hole (W8-1).
     match regex.replace_all(r"(?<y>\d+)", "1999", r"\g<y>!") {
@@ -32,7 +32,7 @@ test fn replace_all_rejects_python_named_group_refs() {
     }
 }
 
-test fn replace_all_keeps_a_literal_backslash_before_a_non_digit() {
+test "replace all keeps a literal backslash before a non digit" {
     # Only backslash-digit and `\g<` are rejected; every other backslash stays literal.
     match regex.replace_all(r"x", "x", r"\n") {
         ?v { assert v == r"\n", "a backslash not before a digit stays literal, got '" + v + "'" }
@@ -40,7 +40,7 @@ test fn replace_all_keeps_a_literal_backslash_before_a_non_digit() {
     }
 }
 
-test fn replace_all_rejects_a_dollar_ref_to_a_missing_group() {
+test "replace all rejects a dollar ref to a missing group" {
     # `$1px` names a group called `1px` (RE2 takes the longest `[0-9A-Za-z_]` run after `$`), which
     # this one-group pattern does not have.
     match regex.replace_all(r"(\d+)", "12 34", "$1px") {
@@ -56,7 +56,7 @@ test fn replace_all_rejects_a_dollar_ref_to_a_missing_group() {
 # only discriminates on a release build, so the test returns early on the debug binary that
 # `cargo test` runs this suite with (the Rust runners set `CHEZZI_TEST_DEBUG_BINARY=1` from their
 # `cfg!(debug_assertions)`).
-test fn find_all_text_extraction_over_a_million_tokens_is_not_too_slow() {
+test "find all text extraction over a million tokens is not too slow" {
     if (os.env("CHEZZI_TEST_DEBUG_BINARY") ?? "") == "1" {
         return
     }
@@ -114,7 +114,7 @@ fn all_texts(pat: str, subj: str) -> List[str] {
     return List[str]()
 }
 
-test fn find_all_text_is_the_text_of_every_find_all_match() {
+test "find all text is the text of every find all match" {
     for pat in [r"\d+", r"a*", r"(\d+)-(\d+)", r"\w+"] {
         for subj in ["1 22 333", "baaa", "1-2 x 33-44", "héllo wörld"] {
             assert all_texts(pat, subj) == match_texts(pat, subj), pat + " on " + subj

@@ -33,7 +33,7 @@ fn derive_describe(sig: std.meta.Member, item: Item) -> std.meta.Expr {
     }
 }
 
-test fn a_generated_static_member_is_callable() {
+test "a generated static member is callable" {
     assert User.describe() == "User(id: int, name: str)"
 }
 
@@ -43,7 +43,7 @@ struct Custom(Described) {
     }
 }
 
-test fn a_user_written_member_wins() {
+test "a user written member wins" {
     assert Custom.describe() == "custom"
 }
 
@@ -64,6 +64,6 @@ fn derive_audit(sig: std.meta.Member, item: std.meta.Item) -> std.meta.Expr {
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.NoneLit)
 }
 
-test fn a_void_generated_member_is_callable() {
+test "a void generated member is callable" {
     Order.audit()
 }

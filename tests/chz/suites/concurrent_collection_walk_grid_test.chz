@@ -98,7 +98,7 @@ fn sum_list(xs: ConcurrentList[int], mode: int, acc: int, x: int) -> int {
 
 # ---- mutator: the callback ----
 
-test fn set_for_each_visits_every_starting_entry_under_each_callback_mutation() {
+test "set for each visits every starting entry under each callback mutation" {
     for mode in 0..4 {
         s := six_set()
         seen: List[int] = []
@@ -107,7 +107,7 @@ test fn set_for_each_visits_every_starting_entry_under_each_callback_mutation() 
     }
 }
 
-test fn set_for_each_leaves_what_the_callback_left() {
+test "set for each leaves what the callback left" {
     s := six_set()
     seen: List[int] = []
     s.for_each(fn(x: int): visit_set(s, seen, 1, x))
@@ -117,7 +117,7 @@ test fn set_for_each_leaves_what_the_callback_left() {
     assert t.len() == 12
 }
 
-test fn set_fold_visits_every_starting_entry_under_each_callback_mutation() {
+test "set fold visits every starting entry under each callback mutation" {
     for mode in 0..4 {
         s := six_set()
         total := s.fold(0, fn(a: int, x: int) -> int: sum_set(s, mode, a, x))
@@ -125,7 +125,7 @@ test fn set_fold_visits_every_starting_entry_under_each_callback_mutation() {
     }
 }
 
-test fn map_for_each_entry_visits_every_starting_entry_under_each_callback_mutation() {
+test "map for each entry visits every starting entry under each callback mutation" {
     for mode in 0..4 {
         m := six_map()
         seen: List[int] = []
@@ -134,7 +134,7 @@ test fn map_for_each_entry_visits_every_starting_entry_under_each_callback_mutat
     }
 }
 
-test fn map_fold_entries_visits_every_starting_entry_under_each_callback_mutation() {
+test "map fold entries visits every starting entry under each callback mutation" {
     for mode in 0..4 {
         m := six_map()
         total := m.fold_entries(0, fn(a: int, k: int, v: str) -> int: sum_map(m, mode, a, k))
@@ -142,7 +142,7 @@ test fn map_fold_entries_visits_every_starting_entry_under_each_callback_mutatio
     }
 }
 
-test fn list_for_each_and_fold_visit_every_starting_entry_when_the_callback_pushes() {
+test "list for each and fold visit every starting entry when the callback pushes" {
     for mode in [0, 3] {
         xs := six_list()
         seen: List[int] = []
@@ -154,7 +154,7 @@ test fn list_for_each_and_fold_visit_every_starting_entry_when_the_callback_push
     }
 }
 
-test fn snapshot_and_display_are_one_whole_view() {
+test "snapshot and display are one whole view" {
     s := six_set()
     assert s.snapshot() == {1, 2, 3, 4, 5, 6}
     assert "{s.inner}" == "RwShared({s.snapshot()})"
@@ -201,7 +201,7 @@ fn reader(s: ConcurrentSet[int], m: ConcurrentMap[int, int], out: Channel[List[i
     out.send([a, b, c.get(), d.get(), e])
 }
 
-test fn a_walk_beside_a_remover_visits_every_entry_present_throughout() {
+test "a walk beside a remover visits every entry present throughout" {
     s := ConcurrentSet[int].new()
     m := ConcurrentMap[int, int].new()
     for i in 0..4000 {
@@ -233,7 +233,7 @@ fn list_reader(xs: ConcurrentList[int], out: Channel[bool]) {
     out.send(n >= 1000 and total >= n * (n - 1) / 2 and shown.starts_with("RwShared([0, 1, 2,"))
 }
 
-test fn a_list_walk_beside_a_pusher_visits_a_whole_prefix() {
+test "a list walk beside a pusher visits a whole prefix" {
     xs := ConcurrentList[int].new()
     for i in 0..1000 {
         xs.push(i)

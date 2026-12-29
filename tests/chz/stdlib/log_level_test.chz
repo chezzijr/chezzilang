@@ -5,27 +5,27 @@ import std.io
 import std.time
 import std.log
 
-test fn levels_sort_from_debug_to_error() {
+test "levels sort from debug to error" {
     want := [log.Level.Debug, log.Level.Info, log.Level.Warn, log.Level.Error]
     assert [want[3], want[0], want[2], want[1]].sorted() == want
     assert log.Level.Debug < log.Level.Info and not (log.Level.Error < log.Level.Warn)
 }
 
-test fn a_level_prints_as_its_log_name() {
+test "a level prints as its log name" {
     assert "{log.Level.Error}" == "ERROR"
     assert log.format_line(log.Level.Warn, "x") == "WARN x"
 }
 
-test fn a_level_is_a_map_key() {
+test "a level is a map key" {
     counts := {log.Level.Info: 1, log.Level.Warn: 2}
     assert counts[log.Level.Warn] == 2
 }
 
-test fn the_default_minimum_is_info() {
+test "the default minimum is info" {
     assert log.new().min_level == log.Level.Info
 }
 
-test fn a_logger_writes_to_the_writer_it_gets() {
+test "a logger writes to the writer it gets" {
     b := io.Buffer()
     lg := log.new(log.Level.Warn, b)
     lg.info("dropped")
@@ -44,7 +44,7 @@ struct Calls(io.Writer) {
     }
 }
 
-test fn each_line_is_one_write_from_every_task() {
+test "each line is one write from every task" {
     ch := Channel[bytes](400)
     lg := log.new(out=Calls(ch))
     lg.set_prefix("p")
@@ -66,7 +66,7 @@ struct Full(io.Writer) {
     }
 }
 
-test fn a_failed_write_is_ignored() {
+test "a failed write is ignored" {
     w := Full()
     lg := log.new(out=w)
     lg.info("a")
@@ -90,7 +90,7 @@ struct Alone(io.Writer) {
 }
 
 # Go `log.Logger`: it "guarantees to serialize access to the Writer".
-test fn tasks_that_share_a_logger_write_one_at_a_time() {
+test "tasks that share a logger write one at a time" {
     w := Alone()
     lg := log.new(out=w)
     parallel {
@@ -109,7 +109,7 @@ struct Panics(io.Writer) {
     }
 }
 
-test fn a_panic_of_the_writer_does_not_lock_the_logger() {
+test "a panic of the writer does not lock the logger" {
     w := Panics()
     lg := log.new(out=w)
     r := recover { lg.info("a") }

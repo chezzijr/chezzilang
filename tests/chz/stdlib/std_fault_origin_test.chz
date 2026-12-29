@@ -10,7 +10,7 @@ import std.cmp
 import std.iter
 import Executor from std.concurrency.executor
 
-test fn a_submit_on_a_shut_down_executor_settles_its_task_with_the_refusal() {
+test "a submit on a shut down executor settles its task with the refusal" {
     ex := Executor.new(1)
     ex.shutdown()
     t := ex.submit(fn(_): 1)
@@ -24,7 +24,7 @@ test fn a_submit_on_a_shut_down_executor_settles_its_task_with_the_refusal() {
     }
 }
 
-test fn a_std_panic_stays_unstamped() {
+test "a std panic stays unstamped" {
     r := recover: cmp.clamp(5, 3, 1)
     match r {
         ?_ { assert false, "inverted bounds must fault" }
@@ -35,7 +35,7 @@ test fn a_std_panic_stays_unstamped() {
     }
 }
 
-test fn a_first_class_panic_called_inside_std_stays_unstamped() {
+test "a first class panic called inside std stays unstamped" {
     r: List[int]!Error = recover: List.from_iter(iter.map(["boom"], panic))
     match r {
         ?_ { assert false, "a panic callback must fault" }

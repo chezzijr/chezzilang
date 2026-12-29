@@ -140,42 +140,42 @@ fn out_of_range_weekday() {
     }
 }
 
-test fn dst_boundaries_match_cpython() {
+test "dst boundaries match cpython" {
     expect_ok(dst_boundaries())
 }
 
-test fn in_zone_reports_local_fields_offset_and_abbreviation() {
+test "in zone reports local fields offset and abbreviation" {
     expect_ok(in_zone_is_a_local_view())
 }
 
-test fn utc_zone_round_trips_epochs() {
+test "utc zone round trips epochs" {
     expect_ok(utc_round_trip())
 }
 
-test fn fixed_and_southern_hemisphere_zones() {
+test "fixed and southern hemisphere zones" {
     expect_ok(other_zones())
 }
 
-test fn sub_minute_offsets_render_their_seconds() {
+test "sub minute offsets render their seconds" {
     expect_ok(sub_minute_offsets())
 }
 
-test fn unknown_and_traversal_zone_names_are_errors() {
+test "unknown and traversal zone names are errors" {
     expect_ok(name_errors())
 }
 
-test fn strftime_and_strptime_round_trip_both_directions() {
+test "strftime and strptime round trip both directions" {
     expect_ok(format_round_trip())
 }
 
-test fn malformed_input_to_strptime_is_a_clean_error() {
+test "malformed input to strptime is a clean error" {
     expect_ok(parse_errors())
 }
 
-test fn out_of_range_month_faults_with_the_value() {
+test "out of range month faults with the value" {
     out_of_range_month()
 }
 
-test fn out_of_range_weekday_faults_with_the_value() {
+test "out of range weekday faults with the value" {
     out_of_range_weekday()
 }

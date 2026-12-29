@@ -11,7 +11,7 @@ fn work(m: Map[int, int], s: Set[int], id: int) {
     }
 }
 
-test fn len_counts_the_entries_after_racing_inserts_and_removes() {
+test "len counts the entries after racing inserts and removes" {
     for _ in 0..150 {
         m: Map[int, int] = {}
         s: Set[int] = Set()

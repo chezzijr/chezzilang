@@ -7,7 +7,7 @@ fn f(left: Channel[int], right: Channel[int]) {
     left.send(v)
 }
 
-test fn main_() {
+test "main " {
     n := 1000  # Go: var n = 10000, or os.Args[1] parsed by strconv.Atoi
     leftmost := Channel[int](0)
     right := leftmost

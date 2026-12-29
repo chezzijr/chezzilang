@@ -13,7 +13,7 @@ fn g() -> str? {
 _ := f()
 _ := g()
 
-test fn blank_toplevel_let_twice() {
+test "blank toplevel let twice" {
     assert f() == None
     assert g() == None
 }

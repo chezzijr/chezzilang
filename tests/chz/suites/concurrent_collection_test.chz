@@ -10,7 +10,7 @@ import Eq, Hashable from std.cmp
 # 1 pre-bind increment + 100 spawned increments on the SAME key under `parallel` must total exactly
 # 101, observed by the PARENT after the join. If the struct were deep-copied, the parent would see 1.
 # If the RMW raced (get-then-set instead of one write closure), it would be < 101.
-test fn spawned_task_shares_the_wrapper_handle() {
+test "spawned task shares the wrapper handle" {
     ctr: collection.ConcurrentCounter[str] = collection.ConcurrentCounter(concurrency.RwShared({}))
     ctr.increment("k")
     parallel {
@@ -24,7 +24,7 @@ test fn spawned_task_shares_the_wrapper_handle() {
 }
 
 # Single-thread ConcurrentMap surface: set/get (a value / None), contains, len, remove, get_or_insert.
-test fn map_basic() {
+test "map basic" {
     m: collection.ConcurrentMap[str, int] = collection.ConcurrentMap(concurrency.RwShared({}))
     assert m.len() == 0
     assert m.get("a") == None
@@ -47,7 +47,7 @@ test fn map_basic() {
 }
 
 # snapshot returns a COPY of the map (a concurrent read).
-test fn map_snapshot() {
+test "map snapshot" {
     m: collection.ConcurrentMap[str, int] = collection.ConcurrentMap(concurrency.RwShared({}))
     _ := m.insert("x", 10)
     _ := m.insert("y", 20)
@@ -61,7 +61,7 @@ test fn map_snapshot() {
 }
 
 # Single-thread ConcurrentCounter surface: increment/add/count/total.
-test fn counter_basic() {
+test "counter basic" {
     c: collection.ConcurrentCounter[str] = collection.ConcurrentCounter(concurrency.RwShared({}))
     assert c.count("a") == 0            # absent -> 0
     c.increment("a")
@@ -78,7 +78,7 @@ test fn counter_basic() {
 
 # CORRECTNESS CORE: 100 spawned tasks each increment the SAME key once -> exactly 100.
 # The single-write-lock RMW serializes the read-modify-write; any get-then-set race would lose updates.
-test fn counter_race_exact() {
+test "counter race exact" {
     c: collection.ConcurrentCounter[str] = collection.ConcurrentCounter(concurrency.RwShared({}))
     parallel {
         for i in 0..100 {
@@ -92,7 +92,7 @@ test fn counter_race_exact() {
 }
 
 # Order-independent concurrent shape: each task writes its OWN key i -> i*i; parent reads them all.
-test fn map_each_own_key() {
+test "map each own key" {
     m: collection.ConcurrentMap[int, int] = collection.ConcurrentMap(concurrency.RwShared({}))
     parallel {
         for i in 0..10 {
@@ -116,7 +116,7 @@ test fn map_each_own_key() {
 # value read-back in TWO separate locks; a `remove` landing in the window made the read-back recurse
 # forever -> "maximum call depth exceeded". Now the check+insert+capture are one write lock, so this
 # can't happen. Reaching the asserts at all proves no task faulted; the only legal present value is 7.
-test fn get_or_insert_race_no_fault() {
+test "get or insert race no fault" {
     m: collection.ConcurrentMap[str, int] = collection.ConcurrentMap(concurrency.RwShared({}))
     parallel {
         for i in 0..50 {
@@ -151,7 +151,7 @@ struct CKey(Eq, Hashable) {
 
 # Every pushed row lands once, in order. Red when a push drops its element:
 # `[[1], [2], [4], [5, 6]]`. M3.3: `snapshot()` is a shallow copy, so its rows are the live ones.
-test fn list_push_keeps_nested_elements_apart() {
+test "list push keeps nested elements apart" {
     c := collection.ConcurrentList(concurrency.RwShared([[1], [2]]))
     c.push([3])
     c.push([4])
@@ -165,7 +165,7 @@ test fn list_push_keeps_nested_elements_apart() {
 }
 
 # A whole `set` / `write` on the box replaces the list; the next push must still land after it.
-test fn list_push_after_a_whole_store() {
+test "list push after a whole store" {
     c := collection.ConcurrentList(concurrency.RwShared([[1]]))
     c.push([2])
     c.push([3])
@@ -184,7 +184,7 @@ test fn list_push_after_a_whole_store() {
 
 # M3.3: a push stores its argument by handle, so the same object pushed three times is one object
 # (Go: `append` of one pointer three times).
-test fn list_push_holds_its_argument_by_handle() {
+test "list push holds its argument by handle" {
     a := [1]
     c := collection.ConcurrentList[List[int]].new()
     c.push(a)
@@ -194,7 +194,7 @@ test fn list_push_holds_its_argument_by_handle() {
     assert c.snapshot() == [[1, 2], [1, 2], [1, 2]]
 }
 
-test fn list_push_on_empty_and_readers() {
+test "list push on empty and readers" {
     c := collection.ConcurrentList[str].new()
     assert c.len() == 0
     assert c.at(0) == None
@@ -206,7 +206,7 @@ test fn list_push_on_empty_and_readers() {
 }
 
 # add is a no-op on a present element and remove on an absent one; colliding user hashes probe by eq.
-test fn set_add_and_remove_single_elements() {
+test "set add and remove single elements" {
     c := collection.ConcurrentSet[CKey].new()
     c.insert(CKey(1, [1]))
     c.insert(CKey(3, [3]))
@@ -229,7 +229,7 @@ test fn set_add_and_remove_single_elements() {
 # remove, add, remove on a set built from elements that held one shared list (a Set snapshots its
 # elements, so the stored set is flat): the survivors keep their own payload and the hash index
 # stays in step with the entries after each in-place removal.
-test fn set_remove_then_add_then_remove_keeps_the_survivors() {
+test "set remove then add then remove keeps the survivors" {
     shared := [7]
     c := collection.ConcurrentSet(concurrency.RwShared({CKey(1, shared), CKey(2, shared), CKey(3, shared)}))
     c.remove(CKey(1, []))
@@ -241,7 +241,7 @@ test fn set_remove_then_add_then_remove_keeps_the_survivors() {
 }
 
 # Writers from spawned tasks are visible to the parent: the collection crosses as a shared handle.
-test fn list_and_set_writes_from_tasks_reach_the_parent() {
+test "list and set writes from tasks reach the parent" {
     cl := collection.ConcurrentList[List[int]].new()
     cs := collection.ConcurrentSet[int].new()
     parallel {

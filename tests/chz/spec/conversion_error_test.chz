@@ -22,28 +22,28 @@ fn decode_cells() -> List[(bytes, str!)] {
     ]
 }
 
-test fn bytes_decode_names_the_cause() {
+test "bytes decode names the cause" {
     for b, want in decode_cells() {
         got := b.decode()
         assert got == want, "{b}: {got}"
     }
 }
 
-test fn bytearray_decode_names_the_cause() {
+test "bytearray decode names the cause" {
     for b, want in decode_cells() {
         got := bytearray.from_iter(b).decode()
         assert got == want, "{b}: {got}"
     }
 }
 
-test fn path_decode_names_the_cause() {
+test "path decode names the cause" {
     for b, want in decode_cells() {
         got := path.Path(b).decode()
         assert got == want, "{b}: {got}"
     }
 }
 
-test fn decode_unwraps_with_a_default() {
+test "decode unwraps with a default" {
     s: str = b"\xff".decode() ?? "?"
     assert s == "?"
     t: str = b"ok".decode() ?? "?"
@@ -55,12 +55,12 @@ fn first_line(b: bytes) -> str! {
     return ?s.split_lines()[0]
 }
 
-test fn decode_propagates_with_question_mark() {
+test "decode propagates with question mark" {
     assert first_line(b"a\nb") == ?"a"
     assert first_line(b"\xffa") == !"decode: invalid UTF-8 at byte 0 (0xff)"
 }
 
-test fn str_to_int_names_the_cause() {
+test "str to int names the cause" {
     assert "42".to_int() == ?42
     assert " 7 ".to_int() == ?7
     assert "1_000".to_int() == ?1000
@@ -74,7 +74,7 @@ test fn str_to_int_names_the_cause() {
     assert "9223372036854775807".to_int() == ?9223372036854775807
 }
 
-test fn str_to_float_names_the_cause() {
+test "str to float names the cause" {
     assert "42".to_float() == ?42.0
     assert " 7 ".to_float() == ?7.0
     assert "1_000".to_float() == ?1000.0
@@ -85,14 +85,14 @@ test fn str_to_float_names_the_cause() {
     assert "".to_float() == !"to_float: cannot parse '' as float"
 }
 
-test fn to_int_unwraps_with_a_default() {
+test "to int unwraps with a default" {
     n: int = "x".to_int() ?? -1
     assert n == -1
     m: float = "2.5".to_float() ?? 0.0
     assert m == 2.5
 }
 
-test fn float_to_int_keeps_its_option() {
+test "float to int keeps its option" {
     z := 0.0
     assert (z / z).to_int() == None
     assert (2.5).to_int() == ?2

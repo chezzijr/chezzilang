@@ -21,25 +21,25 @@ fn poll_after_delay(rz: Channel[int], got: Shared[int]) {
     }
 }
 
-test fn rendezvous_cap_is_zero_and_unbounded_is_minus_one() {
+test "rendezvous cap is zero and unbounded is minus one" {
     assert Channel[int](0).cap() == 0
     assert Channel[int]().cap() == -1
 }
 
 # TICKET-042(b) — a channel's stored capacity above 2^62 wraps through the 63-bit inline `Value::int`
 # encoding instead of boxing, so `cap()` returns a negative sentinel for a channel that is BOUNDED.
-test fn cap_does_not_wrap_above_2_pow_62() {
+test "cap does not wrap above 2 pow 62" {
     assert Channel[int](4611686018427387904).cap() == 4611686018427387904
 }
 
-test fn cap_reports_int_max() {
+test "cap reports int max" {
     assert Channel[int](9223372036854775807).cap() == 9223372036854775807
 }
 
 # TICKET-042(a) — `try_recv` polls only the internal queue, which is always empty on a rendezvous
 # channel (cap 0), so it can never see a sender that is already parked waiting to hand off. The
 # value is unambiguously deliverable: a plain blocking `recv()` right after takes it.
-test fn try_recv_sees_a_parked_rendezvous_sender() {
+test "try recv sees a parked rendezvous sender" {
     rz := Channel[int](0)
     got := Shared(-1)
     parallel {
@@ -60,12 +60,12 @@ test fn try_recv_sees_a_parked_rendezvous_sender() {
     assert got.get() == 7, "try_recv missed a parked rendezvous sender"
 }
 
-test fn rendezvous_try_send_declines_with_no_receiver() {
+test "rendezvous try send declines with no receiver" {
     assert Channel[int](0).try_send(1) == !TrySendError.Full
     Channel[int]().try_send(1).unwrap()
 }
 
-test fn rendezvous_send_hands_off_to_a_waiting_receiver() {
+test "rendezvous send hands off to a waiting receiver" {
     ch := Channel[int](0)
     total := Shared(0)
     parallel {
@@ -88,7 +88,7 @@ test fn rendezvous_send_hands_off_to_a_waiting_receiver() {
     assert total.get() == 10
 }
 
-test fn rendezvous_send_never_queues_ahead() {
+test "rendezvous send never queues ahead" {
     ch := Channel[int](0)
     max_len := Shared(0)
     parallel {
@@ -113,7 +113,7 @@ test fn rendezvous_send_never_queues_ahead() {
 
 # TICKET-042(a) — a `wait` recv arm polls exactly like `try_recv` under the hood; it must take a
 # parked rendezvous sender's value too, matching Go's `select`/`default` on the same shape.
-test fn wait_else_takes_a_parked_rendezvous_sender() {
+test "wait else takes a parked rendezvous sender" {
     rz := Channel[int](0)
     got := Shared(-1)
     parallel {
@@ -134,7 +134,7 @@ test fn wait_else_takes_a_parked_rendezvous_sender() {
 
 # TICKET-042(a) — a deposit is invisible to `len()`, matching Go's `len: 0` on an unbuffered
 # channel with a parked sender.
-test fn len_is_zero_while_a_rendezvous_sender_is_parked() {
+test "len is zero while a rendezvous sender is parked" {
     rz := Channel[int](0)
     observed_len := Shared(-1)
     parallel {
@@ -150,7 +150,7 @@ test fn len_is_zero_while_a_rendezvous_sender_is_parked() {
 
 # TICKET-042(a) — a taken deposit must not re-enter the normal send path and enqueue a second
 # copy: a second `try_recv` right after the first must see nothing.
-test fn a_parked_rendezvous_value_is_delivered_exactly_once() {
+test "a parked rendezvous value is delivered exactly once" {
     rz := Channel[int](0)
     first_some := Shared(false)
     first_val := Shared(-1)
@@ -179,7 +179,7 @@ test fn a_parked_rendezvous_value_is_delivered_exactly_once() {
 
 # TICKET-042(a) — `close()` must withdraw a parked sender's deposit before anyone takes it. Go
 # measured: the sender panics `send on closed channel` and a later receive sees nothing.
-test fn close_withdraws_a_parked_rendezvous_senders_value() {
+test "close withdraws a parked rendezvous senders value" {
     rz := Channel[int](0)
     sender_result := Shared("NO FAULT")
     after_close_none := Shared(false)
@@ -205,7 +205,7 @@ test fn close_withdraws_a_parked_rendezvous_senders_value() {
 # TICKET-042(a) — the BLOCK-IN-PLACE sender path (an eager `Executor` job, or `main` blocked in a
 # rendezvous send with no scheduler under it) must publish its value too, exactly like the M:N
 # park path. Measured before the fix: `job try_recv: None` then `job recv: 7`.
-test fn try_recv_sees_a_blocked_in_place_rendezvous_sender() {
+test "try recv sees a blocked in place rendezvous sender" {
     rz := Channel[int](0)
     got := Shared(-1)
     ex := Executor.new(1)
@@ -223,7 +223,7 @@ fn send_one(rz: Channel[int], x: int) -> int {
     return x
 }
 
-test fn rendezvous_send_in_a_callback_blocks_until_a_receiver_takes_it() {
+test "rendezvous send in a callback blocks until a receiver takes it" {
     rz := Channel[int](0)
     out := Shared("")
     got := Shared(0)
@@ -246,7 +246,7 @@ test fn rendezvous_send_in_a_callback_blocks_until_a_receiver_takes_it() {
 # nothing. The spin only shapes the usual order (the sender parks in `send(2)` first); the rule
 # holds in either order. It used to break: the woken sender retried after the close and pushed its
 # value into the closed channel, so `send(2)` returned but `2` was never received.
-test fn a_parked_bounded_sender_completes_when_the_receiver_takes_then_closes() {
+test "a parked bounded sender completes when the receiver takes then closes" {
     ch := Channel[int](1)
     status := Shared("")
     out := Channel[int]()
@@ -293,7 +293,7 @@ fn pool_worker(done: Channel[()], work: Channel[int], n: AtomicInt) {
 # TICKET-185 (H1) — the worker-pool idiom: every rendezvous value reaches a `wait` worker and none
 # is left in the channel (Go: 0 of 200 runs bad). It used to strand values: a `send` returned while
 # its value still sat in the channel.
-test fn a_wait_receiver_never_strands_a_rendezvous_value() {
+test "a wait receiver never strands a rendezvous value" {
     done := Channel[()]()
     work := Channel[int](0)
     n := AtomicInt(0)
@@ -315,7 +315,7 @@ test fn a_wait_receiver_never_strands_a_rendezvous_value() {
 # TICKET-185 — `try_send` succeeds once a receiver is parked on a rendezvous channel (Go:
 # `try_send true` / `got 5`): the receiver's slot takes the value. It gives `!Full` until then,
 # so the spin ends exactly when the receiver is parked.
-test fn try_send_hands_off_to_a_parked_receiver() {
+test "try send hands off to a parked receiver" {
     ch := Channel[int](0)
     got := Shared(0)
     tries := Shared(0)

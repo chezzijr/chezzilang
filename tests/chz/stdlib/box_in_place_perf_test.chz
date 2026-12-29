@@ -40,7 +40,7 @@ fn big_table() -> Table {
     return Table(keys, 0)
 }
 
-test fn shared_update_on_a_100k_value_does_not_copy_it() {
+test "shared update on a 100k value does not copy it" {
     s := Shared(big_table())
     t0 := time.now_ms()
     i := 0
@@ -54,7 +54,7 @@ test fn shared_update_on_a_100k_value_does_not_copy_it() {
     assert s.read(fn(t): t.keys.len()) == 100000
 }
 
-test fn shared_read_on_a_100k_value_copies_only_its_result() {
+test "shared read on a 100k value copies only its result" {
     s := Shared(big_table())
     t0 := time.now_ms()
     total := 0
@@ -68,7 +68,7 @@ test fn shared_read_on_a_100k_value_copies_only_its_result() {
     assert total == 14000
 }
 
-test fn shared_update_calling_a_top_level_fn_pays_no_snapshot_per_call() {
+test "shared update calling a top level fn pays no snapshot per call" {
     i := 0
     while i < 100000 {
         BIG.push(i)
@@ -87,7 +87,7 @@ test fn shared_update_calling_a_top_level_fn_pays_no_snapshot_per_call() {
     assert s.get() == 2000
 }
 
-test fn rwshared_write_on_a_100k_value_does_not_copy_it() {
+test "rwshared write on a 100k value does not copy it" {
     w := RwShared(big_table())
     t0 := time.now_ms()
     i := 0

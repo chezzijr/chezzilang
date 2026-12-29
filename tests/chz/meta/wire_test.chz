@@ -296,97 +296,97 @@ fn w_attr() -> std.meta.Expr {
 
 # ----- one cell per variant ------------------------------------------------------------------
 
-test fn wire_int_decodes_and_runs() {
+test "wire int decodes and runs" {
     # Bind to `int`: a decoded `Float` would be accepted by `==` (numeric comparison) but not by the
     # slot, so the cell pins the tag's type, not just its value.
     n: int = @w_int()
     assert n == -13
 }
 
-test fn wire_float_decodes_and_runs() {
+test "wire float decodes and runs" {
     assert @w_float() == -2.25
 }
 
-test fn wire_str_decodes_and_runs() {
+test "wire str decodes and runs" {
     assert @w_str() == "a|b\\c\nd\te\rf"
 }
 
-test fn wire_bool_decodes_and_runs() {
+test "wire bool decodes and runs" {
     assert not @w_bool_false()
 }
 
-test fn wire_bool_true_decodes_and_runs() {
+test "wire bool true decodes and runs" {
     assert @w_bool_true()
 }
 
-test fn wire_none_decodes_and_runs() {
+test "wire none decodes and runs" {
     x: int? = @w_none()
     assert x == None
 }
 
-test fn wire_ident_decodes_and_runs() {
+test "wire ident decodes and runs" {
     assert @w_ident() == 7
 }
 
-test fn wire_list_decodes_and_runs() {
+test "wire list decodes and runs" {
     assert @w_list() == [1, 2]
 }
 
-test fn wire_list_empty_decodes_and_runs() {
+test "wire list empty decodes and runs" {
     xs: List[int] = @w_list_empty()
     assert xs.len() == 0
 }
 
-test fn wire_list_one_decodes_and_runs() {
+test "wire list one decodes and runs" {
     assert @w_list_one() == [5]
 }
 
-test fn wire_tuple_decodes_and_runs() {
+test "wire tuple decodes and runs" {
     assert @w_tuple() == (1, 2)
 }
 
-test fn wire_tuple_one_decodes_and_runs() {
+test "wire tuple one decodes and runs" {
     assert @w_tuple_one() == (7,)
 }
 
-test fn wire_map_decodes_and_runs() {
+test "wire map decodes and runs" {
     assert @w_map() == {"a": 1}
 }
 
-test fn wire_map_empty_decodes_and_runs() {
+test "wire map empty decodes and runs" {
     m: Map[str, int] = @w_map_empty()
     assert m.len() == 0
 }
 
-test fn wire_map_two_pairs_decodes_and_runs() {
+test "wire map two pairs decodes and runs" {
     assert @w_map_two_pairs() == {"a": 1, "b": 2}
 }
 
-test fn wire_call_decodes_and_runs() {
+test "wire call decodes and runs" {
     assert @w_call() == 42
 }
 
-test fn wire_call_no_args_decodes_and_runs() {
+test "wire call no args decodes and runs" {
     assert @w_call_no_args() == 0
 }
 
-test fn wire_call_two_args_decodes_and_runs() {
+test "wire call two args decodes and runs" {
     assert @w_call_two_args() == 42
 }
 
-test fn wire_field_decodes_and_runs() {
+test "wire field decodes and runs" {
     assert @w_field() == 5
 }
 
-test fn wire_index_decodes_and_runs() {
+test "wire index decodes and runs" {
     assert @w_index() == 20
 }
 
-test fn wire_binary_decodes_and_runs() {
+test "wire binary decodes and runs" {
     assert @w_binary() == 3
 }
 
-test fn wire_binary_operators_decode_and_run() {
+test "wire binary operators decode and run" {
     assert @w_bin("+", 4, 2) == 6, "+"
     assert @w_bin("-", 4, 2) == 2, "-"
     assert @w_bin("*", 4, 2) == 8, "*"
@@ -408,15 +408,15 @@ test fn wire_binary_operators_decode_and_run() {
     assert @w_bin("in", 2, [1, 2, 3]) == true, "in"
 }
 
-test fn wire_unary_neg_decodes_and_runs() {
+test "wire unary neg decodes and runs" {
     assert @w_unary_neg() == -5
 }
 
-test fn wire_unary_not_decodes_and_runs() {
+test "wire unary not decodes and runs" {
     assert @w_unary_not() == true
 }
 
-test fn wire_unary_err_decodes_and_runs() {
+test "wire unary err decodes and runs" {
     r: int!str = @w_unary_err()
     match r {
         !e { assert e == "boom" }
@@ -424,12 +424,12 @@ test fn wire_unary_err_decodes_and_runs() {
     }
 }
 
-test fn wire_unary_wrap_decodes_and_runs() {
+test "wire unary wrap decodes and runs" {
     o: int? = @w_unary_wrap()
     assert o == ?4
 }
 
-test fn wire_try_decodes_and_runs() {
+test "wire try decodes and runs" {
     # A postfix `?` needs a fn returning the same carrier: `(?4)?` yields a plain int, re-wrapped
     # for the return slot. The nested fn keeps the call inside this test.
     fn value() -> int? {
@@ -442,34 +442,34 @@ test fn wire_try_decodes_and_runs() {
     }
 }
 
-test fn wire_match_variant_decodes_and_runs() {
+test "wire match variant decodes and runs" {
     assert @w_match_variant() == 9
 }
 
-test fn wire_match_str_decodes_and_runs() {
+test "wire match str decodes and runs" {
     assert @w_match_str() == 1
 }
 
-test fn wire_match_wild_decodes_and_runs() {
+test "wire match wild decodes and runs" {
     assert @w_match_wild() == 2
 }
 
-test fn wire_match_one_arm_decodes_and_runs() {
+test "wire match one arm decodes and runs" {
     assert @w_match_one_arm() == 1
 }
 
-test fn wire_match_two_bindings_decodes_and_runs() {
+test "wire match two bindings decodes and runs" {
     assert @w_match_two_bindings() == 6
 }
 
-test fn wire_attr_renders_its_arguments() {
+test "wire attr renders its arguments" {
     assert @w_attr() == "@rename(\"user_name\")"
 }
 
 # A returned member's wire form (T33): the new `type_params`, `where_bounds` and `body` fields must
 # reach both the wire and the report text. One field order, pinned here so a rename cannot silently
 # drop a field from `Member.encode`.
-test fn a_member_encodes_its_new_fields() {
+test "a member encodes its new fields" {
     s := std.meta.Span(4, 5)
     body := std.meta.Expr(
         s,

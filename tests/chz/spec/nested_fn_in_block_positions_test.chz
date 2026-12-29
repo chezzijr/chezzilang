@@ -5,7 +5,7 @@ fn who() -> str {
     return "outer"
 }
 
-test fn a_nested_fn_runs_in_every_block_position() {
+test "a nested fn runs in every block position" {
     got: List[str] = []
     fn who() -> str {
         return "fn body"
@@ -41,6 +41,6 @@ test fn a_nested_fn_runs_in_every_block_position() {
     assert got == ["fn body", "if", "for", "match arm", "nested fn body"]
 }
 
-test fn the_top_level_fn_is_untouched() {
+test "the top level fn is untouched" {
     assert who() == "outer"
 }

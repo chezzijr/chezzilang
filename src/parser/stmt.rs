@@ -74,12 +74,10 @@ impl Parser {
     /// through it at module level; [`Self::parse_stmt`], which parses every block, rejects every
     /// keyword on it. The checker, compiler and resolver harvest declarations from module-level
     /// statements only, so an item in a block would otherwise parse and do nothing (TICKET-178).
-    /// `fn` is not listed: a nested `fn` is a first-class local function, owned by `parse_stmt`.
+    /// `fn` and `test` are not listed: `parse_stmt` owns a nested `fn` (a first-class local function)
+    /// and a nested `test`.
     pub(super) fn item_keyword(tok: &Token) -> Option<(&'static str, ItemParser)> {
         let item: (&'static str, ItemParser) = match tok {
-            Token::Test => ("test fn", |p| {
-                Ok(StmtKind::Fn(p.parse_test_fn(true, false, false)?))
-            }),
             Token::Struct => ("struct", Parser::parse_struct),
             Token::Enum => ("enum", Parser::parse_enum),
             Token::Protocol => ("protocol", Parser::parse_protocol),
@@ -116,6 +114,7 @@ impl Parser {
             | Token::Recover
             | Token::Defer
             | Token::Assert
+            | Token::Test
             | Token::Spawn
             | Token::Parallel
             | Token::Wait
@@ -225,7 +224,7 @@ impl Parser {
             self.depth -= 1;
             return Ok(Stmt { kind, span });
         }
-        let parse = if self.at_test_block() {
+        let parse = if self.check(&Token::Test) {
             Parser::parse_test
         } else if let Some((_, parse)) = Self::item_keyword(self.peek()) {
             parse
@@ -262,7 +261,7 @@ impl Parser {
             Token::Wait => Parser::parse_wait,
             Token::Defer => Parser::parse_defer,
             Token::Spawn if matches!(next, Token::Colon | Token::BlockOpen) => Parser::parse_spawn,
-            Token::Test if next != &Token::Fn => Parser::parse_nested_test,
+            Token::Test => Parser::parse_nested_test,
             Token::Int(_)
             | Token::IntMinMagnitude
             | Token::Float(_)
@@ -283,7 +282,6 @@ impl Parser {
             | Token::Type
             | Token::Recover
             | Token::Assert
-            | Token::Test
             | Token::Spawn
             | Token::Yield
             | Token::Import
@@ -386,9 +384,6 @@ impl Parser {
 
     /// A body never holds an item: `<stmts>` does not reach `<item>` (`docs/reference/grammar.bnf`).
     pub(super) fn reject_item(&self) -> PResult<()> {
-        if self.at_test_block() {
-            return Ok(());
-        }
         match Self::item_keyword(self.peek()) {
             Some((kind, _)) => Err(self.err(format!("{kind} must be a top-level declaration"))),
             None => Ok(()),

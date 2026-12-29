@@ -408,13 +408,13 @@ fn acceptance(name: &str) -> (String, &'static [&'static str], &'static str, Wan
         "a8_test_daemon_ends_with_test" => (
             // `--show-output` hides a passing test's output, so the daemon also leaves a mark that
             // test B reads: it must have ended with test A, before its 50 ms sleep was over.
-            "import std.time\n\nleaked := Channel[int](1)\n\nfn leak() {\n    time.sleep_ms(50)\n    print(\"leaked line\")\n    leaked.send(1)\n}\n\ntest fn a_leaks() {\n    spawn leak()\n}\n\ntest fn b_sleeps() {\n    time.sleep_ms(120)\n    assert leaked.len() == 0, \"A's daemon outlived test A\"\n}\n".to_string(),
+            "import std.time\n\nleaked := Channel[int](1)\n\nfn leak() {\n    time.sleep_ms(50)\n    print(\"leaked line\")\n    leaked.send(1)\n}\n\ntest \"a_leaks\" {\n    spawn leak()\n}\n\ntest \"b_sleeps\" {\n    time.sleep_ms(120)\n    assert leaked.len() == 0, \"A's daemon outlived test A\"\n}\n".to_string(),
             TEST,
             "daemon_test.chz",
             Want { out: "", err: &[], code: 0 },
         ),
         "a8_module_daemon_serves_tests" => (
-            "reqs := Channel[int](1)\nresps := Channel[int](1)\n\nfn server() {\n    for v in reqs {\n        resps.send(v + 1)\n    }\n}\n\nspawn server()\n\nfn ask(n: int) -> int {\n    reqs.send(n)\n    v := resps.recv() else: panic(\"closed\")\n    return v\n}\n\ntest fn first() {\n    assert ask(1) == 2, \"served\"\n}\n\ntest fn second() {\n    assert ask(10) == 11, \"served\"\n}\n".to_string(),
+            "reqs := Channel[int](1)\nresps := Channel[int](1)\n\nfn server() {\n    for v in reqs {\n        resps.send(v + 1)\n    }\n}\n\nspawn server()\n\nfn ask(n: int) -> int {\n    reqs.send(n)\n    v := resps.recv() else: panic(\"closed\")\n    return v\n}\n\ntest \"first\" {\n    assert ask(1) == 2, \"served\"\n}\n\ntest \"second\" {\n    assert ask(10) == 11, \"served\"\n}\n".to_string(),
             TEST,
             "server_test.chz",
             Want { out: "", err: &[], code: 0 },
@@ -470,9 +470,8 @@ macro_rules! server_file {
     };
 }
 
-/// A file whose module-level daemon faults in its first test, before a free test and a suite
-/// method could run.
-const NOT_RUN_FILE: &str = "trigger := Channel[int](1)\nnever := Channel[int](1)\n\nfn server() {\n    _ := trigger.recv()\n    panic(\"server boom\")\n}\n\nspawn server()\n\ntest fn a_triggers() {\n    trigger.send(1)\n    _ := never.recv()\n}\n\ntest fn b_not_run() {\n    assert true, \"unreachable\"\n}\n\nstruct S {\n    n: int = 0\n    test fn c_not_run(self) {\n        assert true, \"unreachable\"\n    }\n}\n";
+/// A file whose module-level daemon faults in its first test, before the other two could run.
+const NOT_RUN_FILE: &str = "trigger := Channel[int](1)\nnever := Channel[int](1)\n\nfn server() {\n    _ := trigger.recv()\n    panic(\"server boom\")\n}\n\nspawn server()\n\ntest \"a_triggers\" {\n    trigger.send(1)\n    _ := never.recv()\n}\n\ntest \"b_not_run\" {\n    assert true, \"unreachable\"\n}\n\ntest \"c_not_run\" {\n    test \"nested\" { }\n}\n";
 
 /// One `chezzi test` file whose daemon faults: its source, the lines the report must hold and the
 /// lines it must not. Test A parks forever, so only the fault can end it.
@@ -486,7 +485,7 @@ fn test_fault_program(
     match name {
         // A test's daemon fails that test alone: the file's server still answers test B.
         "own_daemon_spares_file_daemon" => (
-            "reqs := Channel[int](1)\nresps := Channel[int](1)\nnever := Channel[int](1)\n\nfn server() {\n    for v in reqs {\n        resps.send(v + 1)\n    }\n}\n\nspawn server()\n\nfn boom() {\n    panic(\"daemon boom\")\n}\n\ntest fn a_daemon_faults() {\n    spawn boom()\n    _ := never.recv()\n}\n\ntest fn b_uses_server() {\n    reqs.send(10)\n    v := resps.recv() else: panic(\"closed\")\n    assert v == 11, \"served\"\n}\n",
+            "reqs := Channel[int](1)\nresps := Channel[int](1)\nnever := Channel[int](1)\n\nfn server() {\n    for v in reqs {\n        resps.send(v + 1)\n    }\n}\n\nspawn server()\n\nfn boom() {\n    panic(\"daemon boom\")\n}\n\ntest \"a_daemon_faults\" {\n    spawn boom()\n    _ := never.recv()\n}\n\ntest \"b_uses_server\" {\n    reqs.send(10)\n    v := resps.recv() else: panic(\"closed\")\n    assert v == 11, \"served\"\n}\n",
             &[
                 "ERROR a_daemon_faults",
                 "daemon boom",
@@ -497,7 +496,7 @@ fn test_fault_program(
         ),
         // A file-level daemon's fault ends the file: test B starts no run and gets no verdict.
         "file_daemon_ends_file" => (
-            "trigger := Channel[int](1)\nnever := Channel[int](1)\n\nfn server() {\n    _ := trigger.recv()\n    panic(\"server boom\")\n}\n\nspawn server()\n\ntest fn a_triggers() {\n    trigger.send(1)\n    _ := never.recv()\n}\n\ntest fn b_must_not_run() {\n    assert true, \"unreachable\"\n}\n",
+            "trigger := Channel[int](1)\nnever := Channel[int](1)\n\nfn server() {\n    _ := trigger.recv()\n    panic(\"server boom\")\n}\n\nspawn server()\n\ntest \"a_triggers\" {\n    trigger.send(1)\n    _ := never.recv()\n}\n\ntest \"b_must_not_run\" {\n    assert true, \"unreachable\"\n}\n",
             &["ERROR a_triggers", "server boom"],
             &[
                 "deadlock",
@@ -510,8 +509,8 @@ fn test_fault_program(
         "own_deadlock_spares_file_daemon" => (
             concat!(
                 server_file!(),
-                "test fn a_deadlocks() {\n    _ := never.recv()\n}\n\n",
-                "test fn b_uses_server() {\n    assert ask(10) == 11, \"served\"\n}\n",
+                "test \"a_deadlocks\" {\n    _ := never.recv()\n}\n\n",
+                "test \"b_uses_server\" {\n    assert ask(10) == 11, \"served\"\n}\n",
             ),
             &[
                 // The error sits at the test's own wait: the test's tasks come before the file's.
@@ -531,8 +530,8 @@ fn test_fault_program(
                 server_file!(),
                 "up := Channel[int](1)\n\n",
                 "fn stuck() {\n    up.send(1)\n    _ := never.recv()\n}\n\n",
-                "test fn a_deadlocks() {\n    spawn stuck()\n    _ := up.recv()\n    _ := never.recv()\n}\n\n",
-                "test fn b_uses_server() {\n    assert ask(10) == 11, \"served\"\n}\n",
+                "test \"a_deadlocks\" {\n    spawn stuck()\n    _ := up.recv()\n    _ := never.recv()\n}\n\n",
+                "test \"b_uses_server\" {\n    assert ask(10) == 11, \"served\"\n}\n",
             ),
             &[
                 "ERROR a_deadlocks",
@@ -549,9 +548,9 @@ fn test_fault_program(
         "two_deadlocks_then_server" => (
             concat!(
                 server_file!(),
-                "test fn a_deadlocks() {\n    _ := never.recv()\n}\n\n",
-                "test fn b_deadlocks() {\n    _ := never.recv()\n}\n\n",
-                "test fn c_uses_server() {\n    assert ask(10) == 11, \"served\"\n}\n",
+                "test \"a_deadlocks\" {\n    _ := never.recv()\n}\n\n",
+                "test \"b_deadlocks\" {\n    _ := never.recv()\n}\n\n",
+                "test \"c_uses_server\" {\n    assert ask(10) == 11, \"served\"\n}\n",
             ),
             &[
                 "ERROR a_deadlocks",
@@ -566,8 +565,8 @@ fn test_fault_program(
         "last_test_deadlocks" => (
             concat!(
                 server_file!(),
-                "test fn a_uses_server() {\n    assert ask(1) == 2, \"served\"\n}\n\n",
-                "test fn z_deadlocks() {\n    _ := never.recv()\n}\n",
+                "test \"a_uses_server\" {\n    assert ask(1) == 2, \"served\"\n}\n\n",
+                "test \"z_deadlocks\" {\n    _ := never.recv()\n}\n",
             ),
             &[
                 "PASS a_uses_server",
@@ -578,30 +577,31 @@ fn test_fault_program(
             ],
             &["alive or awake", "(executor job)"],
         ),
-        // A body daemon's fault while `after_each` runs is the verdict, and the hook's own deadlock is
-        // listed under it: the fault cancelled the body's server, so the hook's send has no receiver.
-        "after_each_failure_keeps_daemon_fault" => (
-            "import std.time\n\nstruct S {\n    req: Channel[int] = Channel[int](0)\n    test fn body(self) {\n        req := self.req\n        spawn {\n            for v in req {\n                print(\"server got {v}\")\n            }\n        }\n        spawn {\n            _ := time.timer(50).recv()\n            panic(\"late daemon boom\")\n        }\n    }\n    fn after_each(self) {\n        print(\"after_each start\")\n        _ := time.timer(200).recv()\n        self.req.send(1)\n        print(\"after_each CLEANUP DONE\")\n    }\n}\n",
+        // A body daemon's fault while a cleanup runs is the verdict, and the cleanup's own deadlock is
+        // listed under it: the fault cancelled the body's server, so the cleanup's send has no
+        // receiver.
+        "cleanup_failure_keeps_daemon_fault" => (
+            "import std.time\nimport cleanup from std.testing\n\ntest \"body\" {\n    req := Channel[int](0)\n    cleanup(fn() {\n        print(\"cleanup start\")\n        _ := time.timer(200).recv()\n        req.send(1)\n        print(\"cleanup DONE\")\n    })\n    spawn {\n        for v in req {\n            print(\"server got {v}\")\n        }\n    }\n    spawn {\n        _ := time.timer(50).recv()\n        panic(\"late daemon boom\")\n    }\n}\n",
             &[
-                "ERROR S::body (fault_test.chz:14:13) late daemon boom",
-                "  also ERROR (fault_test.chz:20:9) after_each failed: deadlock: every task is blocked",
+                "ERROR body (fault_test.chz:19:9) late daemon boom",
+                "  also ERROR (fault_test.chz:9:9) cleanup failed: deadlock: every task is blocked",
                 "0 passed, 0 failed, 1 errored",
             ],
             &[],
         ),
-        // A daemon's fault while the test ends cuts none of `after_each`'s own `Executor` jobs.
-        "after_each_jobs_run_through_daemon_fault" => (
-            "import std.time\nimport Executor from std.concurrency.executor\n\nfn slow_cleanup() -> int {\n    time.sleep_ms(300)\n    print(\"job cleanup done\")\n    return 7\n}\n\nstruct S {\n    n: int = 0\n    test fn body(self) {\n        spawn {\n            _ := time.timer(50).recv()\n            panic(\"late daemon boom\")\n        }\n    }\n    fn after_each(self) {\n        print(\"after_each start\")\n        ex := Executor.new(1)\n        t := ex.submit(fn(_): slow_cleanup())\n        r := t.get()\n        print(\"after_each got {r}\")\n        print(\"after_each CLEANUP DONE\")\n    }\n}\n",
+        // A daemon's fault while the test ends cuts none of a cleanup's own `Executor` jobs.
+        "cleanup_jobs_run_through_daemon_fault" => (
+            "import std.time\nimport cleanup from std.testing\nimport Executor from std.concurrency.executor\n\nfn slow_cleanup() -> int {\n    time.sleep_ms(300)\n    print(\"job cleanup done\")\n    return 7\n}\n\ntest \"body\" {\n    cleanup(fn() {\n        ex := Executor.new(1)\n        t := ex.submit(fn(_): slow_cleanup())\n        r := t.get()\n        print(\"cleanup got {r}\")\n        print(\"cleanup DONE\")\n    })\n    spawn {\n        _ := time.timer(50).recv()\n        panic(\"late daemon boom\")\n    }\n}\n",
             &[
-                "ERROR S::body",
+                "ERROR body",
                 "late daemon boom",
-                "after_each got 7",
-                "after_each CLEANUP DONE",
+                "cleanup got 7",
+                "cleanup DONE",
                 "job cleanup done",
             ],
             &["cancelled"],
         ),
-        // The tests a file daemon's fault stopped are counted, free tests and suite methods alike.
+        // The tests a file daemon's fault stopped are counted.
         "file_daemon_counts_not_run" => (
             NOT_RUN_FILE,
             &[
@@ -637,8 +637,8 @@ mod test_daemon_fault {
             own_deadlock_with_test_daemon,
             two_deadlocks_then_server,
             last_test_deadlocks,
-            after_each_failure_keeps_daemon_fault,
-            after_each_jobs_run_through_daemon_fault,
+            cleanup_failure_keeps_daemon_fault,
+            cleanup_jobs_run_through_daemon_fault,
             file_daemon_counts_not_run,
         ]
         x [t1, t2, tdefault]
@@ -669,7 +669,7 @@ fn json_totals_count_not_run() {
 /// it.
 #[test]
 fn json_counts_filtered_after_file_end() {
-    let src = "trigger := Channel[int](1)\nnever := Channel[int](1)\n\nfn server() {\n    _ := trigger.recv()\n    panic(\"server boom\")\n}\n\nspawn server()\n\ntest fn t_a() {\n    trigger.send(1)\n    _ := never.recv()\n}\n\ntest fn t_b() {\n    assert true, \"x\"\n}\n\ntest fn other_c() {\n    assert true, \"x\"\n}\n\nstruct S {\n    n: int = 0\n    test fn other_d(self) {\n        assert true, \"x\"\n    }\n    test fn t_e(self) {\n        assert true, \"x\"\n    }\n}\n";
+    let src = "trigger := Channel[int](1)\nnever := Channel[int](1)\n\nfn server() {\n    _ := trigger.recv()\n    panic(\"server boom\")\n}\n\nspawn server()\n\ntest \"t_a\" {\n    trigger.send(1)\n    _ := never.recv()\n}\n\ntest \"t_b\" {\n    assert true, \"x\"\n}\n\ntest \"other_c\" {\n    assert true, \"x\"\n}\n\ntest \"other_d\" {\n    test \"nested\" { }\n}\n\ntest \"t_e\" { }\n";
     let got = exec(
         &["test", "--errors=json", "-k", "t_"],
         "fault_test.chz",
@@ -735,7 +735,7 @@ fn a_finished_daemon_keeps_no_memory() {
 #[test]
 fn a_finished_daemon_is_not_charged_to_the_heap_cap() {
     let body = churn_body(200_000);
-    let src = format!("{CHURN_JOB}test fn many_daemons() {{\n{body}\n}}");
+    let src = format!("{CHURN_JOB}test \"many_daemons\" {{\n{body}\n}}");
     for threads in ["t1", "t2", "tdefault"] {
         let got = exec(
             &["test", "--max-heap=8000000"],
@@ -757,7 +757,7 @@ fn a_finished_daemon_is_not_charged_to_the_heap_cap() {
 /// captured output still holds every line, in print order.
 #[test]
 fn a_reused_slot_keeps_the_output_of_the_daemon_before_it() {
-    const SRC: &str = "fn say(i: int, done: Channel[int]) {\n    print(\"line {i}\")\n    done.send(1)\n}\n\ntest fn a_prints() {\n    done := Channel[int](1)\n    for i in 0..3 {\n        spawn say(i, done)\n        _ := done.recv()\n    }\n    assert false, \"show\"\n}\n";
+    const SRC: &str = "fn say(i: int, done: Channel[int]) {\n    print(\"line {i}\")\n    done.send(1)\n}\n\ntest \"a_prints\" {\n    done := Channel[int](1)\n    for i in 0..3 {\n        spawn say(i, done)\n        _ := done.recv()\n    }\n    assert false, \"show\"\n}\n";
     for threads in ["t1", "t2", "tdefault"] {
         let got = exec(&["test", "--show-output"], "print_test.chz", SRC, threads);
         assert!(
@@ -778,23 +778,23 @@ fn a_live_tasks_print_is_in_the_tests_output() {
     let cases = [
         (
             "direct",
-            "test fn a() {\n    spawn work(\"direct\")\n    _ := done.recv()\n    assert false, \"show\"\n}\n",
+            "test \"a\" {\n    spawn work(\"direct\")\n    _ := done.recv()\n    assert false, \"show\"\n}\n",
         ),
         (
             "nested",
-            "test fn a() {\n    spawn nested()\n    _ := done.recv()\n    assert false, \"show\"\n}\n",
+            "test \"a\" {\n    spawn nested()\n    _ := done.recv()\n    assert false, \"show\"\n}\n",
         ),
         (
             "exit",
-            "test fn a() {\n    spawn work(\"exit\")\n    _ := done.recv()\n    os.exit(3)\n}\n",
+            "test \"a\" {\n    spawn work(\"exit\")\n    _ := done.recv()\n    os.exit(3)\n}\n",
         ),
         (
             "top",
-            "spawn work(\"top\")\n_ := done.recv()\ntest fn a() {\n    assert false, \"show\"\n}\n",
+            "spawn work(\"top\")\n_ := done.recv()\ntest \"a\" {\n    assert false, \"show\"\n}\n",
         ),
         (
             "file",
-            "go := Channel[int]()\nfn serve() {\n    _ := go.recv()\n    work(\"file\")\n}\nspawn serve()\ntest fn a() {\n    go.send(1)\n    _ := done.recv()\n    assert false, \"show\"\n}\n",
+            "go := Channel[int]()\nfn serve() {\n    _ := go.recv()\n    work(\"file\")\n}\nspawn serve()\ntest \"a\" {\n    go.send(1)\n    _ := done.recv()\n    assert false, \"show\"\n}\n",
         ),
     ];
     let mut red = Vec::new();
@@ -817,7 +817,7 @@ fn a_live_daemons_output_trips_the_heap_cap() {
     let mut red = Vec::new();
     for call in ["flood()", "parallel {\n        spawn flood()\n    }"] {
         let src = format!(
-            "line := \"x\".repeat(100000)\nfn flood() {{\n    for _ in 0..200 {{\n        print(line)\n    }}\n    print(\"PAST THE CAP\")\n}}\nfn run(done: Channel[int]) {{\n    {call}\n    done.send(1)\n}}\ntest fn a() {{\n    done := Channel[int]()\n    spawn run(done)\n    _ := done.recv()\n}}\n"
+            "line := \"x\".repeat(100000)\nfn flood() {{\n    for _ in 0..200 {{\n        print(line)\n    }}\n    print(\"PAST THE CAP\")\n}}\nfn run(done: Channel[int]) {{\n    {call}\n    done.send(1)\n}}\ntest \"a\" {{\n    done := Channel[int]()\n    spawn run(done)\n    _ := done.recv()\n}}\n"
         );
         for threads in ["t1", "t2", "tdefault"] {
             let args = ["test", "--show-output", "--max-heap=8000000"];
@@ -835,18 +835,31 @@ fn a_live_daemons_output_trips_the_heap_cap() {
     assert!(red.is_empty(), "{}", red.join("\n"));
 }
 
-/// What a file daemon printed during a suite hook is on that hook's row, also when the hook fails.
+/// What a daemon of a cleanup printed is on the row of the test that registered it, also when the
+/// cleanup fails.
 #[test]
-fn a_hooks_daemon_prints_on_the_hooks_row() {
-    const SRC: &str = "done := Channel[int]()\nnever := Channel[int]()\nfn work(s: str) {\n    print(s)\n    done.send(1)\n    _ := never.recv()\n}\nstruct S {\n    fn HOOK(self) {\n        spawn work(\"from daemon\")\n        _ := done.recv()\n        assert false, \"hook\"\n    }\n    test fn a(self) {\n    }\n}\nstruct T {\n    test fn b(self) {\n        assert false, \"later\"\n    }\n}\n";
+fn a_cleanups_daemon_prints_on_its_tests_row() {
+    const HEAD: &str = "import cleanup from std.testing\ndone := Channel[int]()\nnever := Channel[int]()\nfn work(s: str) {\n    print(s)\n    done.send(1)\n    _ := never.recv()\n}\nfn fails() {\n    spawn work(\"from daemon\")\n    _ := done.recv()\n    assert false, \"cleanup\"\n}\n";
+    const LATER: &str = "test \"later\" { assert false }\n";
     let mut red = Vec::new();
-    for hook in ["before_all", "after_all"] {
+    for src in [
+        format!("{HEAD}test \"a\" {{ cleanup(fails) }}\n{LATER}"),
+        format!("{HEAD}test \"a\" {{\ntest \"nested\" {{ cleanup(fails) }}\n{LATER}}}\n"),
+    ] {
         for threads in ["t1", "t2", "tdefault"] {
-            let src = SRC.replace("HOOK", hook);
-            let got = exec(&["test", "--show-output"], "hook_test.chz", &src, threads);
-            let (line, later) = (got.out.find("from daemon"), got.out.find("T::b"));
-            if line.is_none() || later.is_none() || line > later {
-                red.push(format!("{hook} {threads}: {}{}", got.out, got.err));
+            let got = exec(
+                &["test", "--show-output"],
+                "cleanup_test.chz",
+                &src,
+                threads,
+            );
+            let (fault, line, later) = (
+                got.out.find("cleanup failed"),
+                got.out.find("from daemon"),
+                got.out.find("FAIL later"),
+            );
+            if fault.is_none() || later.is_none() || fault > line || line > later {
+                red.push(format!("{threads}: {}{}", got.out, got.err));
             }
         }
     }
@@ -854,10 +867,10 @@ fn a_hooks_daemon_prints_on_the_hooks_row() {
 }
 
 /// The `--max-heap` abort of one daemon's prints stops its siblings, and their `defer`s still print
-/// everything, also while `after_each` runs.
+/// everything, also while a cleanup runs.
 #[test]
 fn a_flooded_groups_defers_print_to_the_end() {
-    const SRC: &str = "gate := Channel[int](1)\nline := \"x\".repeat(100000)\nfn flood() {\n    for _ in 0..200 {\n        print(line)\n    }\n}\nfn cleanup() {\n    _ := gate.recv()\n    print(\"closing\")\n    print(\"closed\")\n}\nfn parked(ready: Channel[int], never: Channel[int]) {\n    defer cleanup()\n    ready.send(1)\n    _ := never.recv()\n}\nstruct S {\n    fn after_each(self) {\n        gate.send(1)\n    }\n    test fn a(self) {\n        ready := Channel[int]()\n        never := Channel[int]()\n        spawn parked(ready, never)\n        _ := ready.recv()\n        spawn flood()\n        _ := never.recv()\n    }\n}\n";
+    const SRC: &str = "import cleanup from std.testing\ngate := Channel[int](1)\nline := \"x\".repeat(100000)\nfn flood() {\n    for _ in 0..200 {\n        print(line)\n    }\n}\nfn close() {\n    _ := gate.recv()\n    print(\"closing\")\n    print(\"closed\")\n}\nfn parked(ready: Channel[int], never: Channel[int]) {\n    defer close()\n    ready.send(1)\n    _ := never.recv()\n}\ntest \"a\" {\n    cleanup(fn(): gate.send(1))\n    ready := Channel[int]()\n    never := Channel[int]()\n    spawn parked(ready, never)\n    _ := ready.recv()\n    spawn flood()\n    _ := never.recv()\n}\n";
     for threads in ["t1", "t2", "tdefault"] {
         let args = ["test", "--show-output", "--max-heap=8000000"];
         let got = exec(&args, "defer_test.chz", SRC, threads);

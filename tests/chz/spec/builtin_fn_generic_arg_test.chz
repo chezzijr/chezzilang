@@ -6,17 +6,17 @@ fn apply[T, U](x: T, f: fn(T) -> U) -> U {
     return f(x)
 }
 
-test fn map_with_a_builtin_fn() {
+test "map with a builtin fn" {
     assert ["a", "b"].map(ord) == [97, 98]
     assert [97, 98].map(chr) == ["a", "b"]
 }
 
-test fn generic_param_bound_from_a_builtin_fn() {
+test "generic param bound from a builtin fn" {
     assert apply("a", ord) == 97
     assert apply(98, chr) == "b"
 }
 
-test fn builtin_fn_through_a_binding() {
+test "builtin fn through a binding" {
     f := ord
     assert ["c"].map(f) == [99]
 }

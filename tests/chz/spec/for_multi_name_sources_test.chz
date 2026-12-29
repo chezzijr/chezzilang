@@ -62,7 +62,7 @@ fn joined_bound[S: Iterable[(str, int)]](xs: S) -> str {
     return out
 }
 
-test fn a_generator_of_pairs_destructures() {
+test "a generator of pairs destructures" {
     got: List[str] = []
     for a, b in pairs() {
         got.push("{a}{b}")
@@ -70,7 +70,7 @@ test fn a_generator_of_pairs_destructures() {
     assert got == ["1x", "2y"], "got {got}"
 }
 
-test fn a_generator_of_triples_destructures_into_three_names() {
+test "a generator of triples destructures into three names" {
     got: List[str] = []
     for a, b, c in trip() {
         got.push("{a}{b}{c}")
@@ -78,7 +78,7 @@ test fn a_generator_of_triples_destructures_into_three_names() {
     assert got == ["1x2.5", "2y5.0"], "got {got}"
 }
 
-test fn a_named_cursor_destructures_and_is_drained_in_place() {
+test "a named cursor destructures and is drained in place" {
     c := [(1, "x"), (2, "y"), (3, "z")].iter()
     skipped := c.next()
     assert skipped == ?(1, "x"), "got {skipped}"
@@ -90,7 +90,7 @@ test fn a_named_cursor_destructures_and_is_drained_in_place() {
     assert c.next() == None, "the loop must drive the shared cursor, not a copy"
 }
 
-test fn a_next_struct_destructures() {
+test "a next struct destructures" {
     got: List[str] = []
     for a, b in Pairs(2) {
         got.push("{a}{b}")
@@ -98,7 +98,7 @@ test fn a_next_struct_destructures() {
     assert got == ["1p1", "0p0"], "got {got}"
 }
 
-test fn an_infinite_next_struct_honours_continue_and_break() {
+test "an infinite next struct honours continue and break" {
     got: List[int] = []
     for n, sq in Squares(0) {
         if n == 2 {
@@ -112,7 +112,7 @@ test fn an_infinite_next_struct_honours_continue_and_break() {
     assert got == [1, 9, 16], "got {got}"
 }
 
-test fn a_pure_iterable_struct_destructures() {
+test "a pure iterable struct destructures" {
     got: List[str] = []
     for a, b in Wrap([(1, "x"), (2, "y")]) {
         got.push("{a}{b}")
@@ -120,14 +120,14 @@ test fn a_pure_iterable_struct_destructures() {
     assert got == ["1x", "2y"], "got {got}"
 }
 
-test fn an_iterable_param_destructures_every_witness() {
+test "an iterable param destructures every witness" {
     assert joined([("a", 1), ("b", 2)]) == "a1b2"
     assert joined(kv()) == "a1b2"
     assert joined_bound([("a", 1)]) == "a1"
     assert joined_bound(kv()) == "a1b2"
 }
 
-test fn a_channel_of_pairs_destructures() {
+test "a channel of pairs destructures" {
     ch := Channel[(int, str)](2)
     ch.send((1, "x"))
     ch.send((2, "y"))
@@ -141,7 +141,7 @@ test fn a_channel_of_pairs_destructures() {
 
 # Go >= 1.22 per-iteration cells (docs/reference/syntax/) hold for EVERY name. CPython late-binds here
 # and both closures see (2, 'y') -- a documented, deliberate divergence.
-test fn every_name_gets_a_fresh_cell_per_iteration() {
+test "every name gets a fresh cell per iteration" {
     fs: List[fn() -> str] = []
     for a, b in pairs() {
         fs.push(fn() -> str: "{a}{b}")
@@ -149,11 +149,11 @@ test fn every_name_gets_a_fresh_cell_per_iteration() {
     assert [f() for f in fs] == ["1x", "2y"]
 }
 
-test fn a_comprehension_over_a_generator_destructures() {
+test "a comprehension over a generator destructures" {
     assert [a * 10 + b.len() for a, b in pairs()] == [11, 21]
 }
 
-test fn a_map_still_binds_key_and_value_from_a_snapshot() {
+test "a map still binds key and value from a snapshot" {
     m := {"a": 1, "b": 2}
     got: List[str] = []
     for k, v in m {
@@ -164,7 +164,7 @@ test fn a_map_still_binds_key_and_value_from_a_snapshot() {
     assert m.len() == 3
 }
 
-test fn a_list_of_pairs_still_snapshots_its_spine() {
+test "a list of pairs still snapshots its spine" {
     xs := [(1, "x"), (2, "y")]
     got: List[str] = []
     for a, b in xs {

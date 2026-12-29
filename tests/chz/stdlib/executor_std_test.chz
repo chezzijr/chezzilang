@@ -3,7 +3,7 @@
 # `Executor` is plain Chezzi in `std/concurrency/executor.chz`, built on daemons and channels.
 # These are Acceptance 1-5 of the Part B plan, plus the refused submit. Acceptance 8 (a job that
 # `get()`s a job it submitted to a one-worker pool) ends the run with the fatal deadlock report,
-# so it cannot be a passing `test fn`; its subprocess test lives in Rust.
+# so it cannot be a passing test; its subprocess test lives in Rust.
 #
 # Run: `chezzi test tests/chz/stdlib/executor_std_test.chz`
 
@@ -40,7 +40,7 @@ fn count_until_cancelled(tok: cancel.Token, started: Channel[bool]) -> int {
     return n
 }
 
-test fn a_pool_runs_every_job_and_shutdown_joins() {
+test "a pool runs every job and shutdown joins" {
     ex := Executor.new(4)
     ts := [ex.submit(fn(_): square(i)) for i in 0..100]
     ex.shutdown()
@@ -54,7 +54,7 @@ test fn a_pool_runs_every_job_and_shutdown_joins() {
     assert total == 328350, "sum of squares 0..99, got {total}"
 }
 
-test fn a_pool_needs_at_least_one_worker() {
+test "a pool needs at least one worker" {
     r := recover: Executor.new(0)
     match r {
         ?_ { assert false, "Executor.new(0) must fault" }
@@ -62,7 +62,7 @@ test fn a_pool_needs_at_least_one_worker() {
     }
 }
 
-test fn one_jobs_fault_does_not_end_the_run() {
+test "one jobs fault does not end the run" {
     ex := Executor.new(2)
     bad := ex.submit(fn(_): boom())
     good := ex.submit(fn(_): 21)
@@ -77,7 +77,7 @@ test fn one_jobs_fault_does_not_end_the_run() {
     }
 }
 
-test fn cancelling_a_queued_task_settles_it_as_task_cancelled() {
+test "cancelling a queued task settles it as task cancelled" {
     ex := Executor.new(1)
     a := ex.submit(fn(_): nap())
     b := ex.submit(fn(_): 2)
@@ -93,7 +93,7 @@ test fn cancelling_a_queued_task_settles_it_as_task_cancelled() {
     }
 }
 
-test fn cancelling_a_running_task_trips_its_token() {
+test "cancelling a running task trips its token" {
     ex := Executor.new(1)
     started := Channel[bool](1)
     t := ex.submit(fn(tok): count_until_cancelled(tok, started))
@@ -106,7 +106,7 @@ test fn cancelling_a_running_task_trips_its_token() {
     }
 }
 
-test fn submit_after_shutdown_returns_a_refused_task() {
+test "submit after shutdown returns a refused task" {
     ex := Executor.new(1)
     ex.shutdown()
     t := ex.submit(fn(_): 1)
@@ -118,7 +118,7 @@ test fn submit_after_shutdown_returns_a_refused_task() {
 
 # A job reads the run's globals as of its own submit: the write main makes between the two submits
 # is visible to the second job, as a spawned task would see it (M3.4).
-test fn a_job_sees_globals_as_of_its_own_submit() {
+test "a job sees globals as of its own submit" {
     globals_probe = [1]
     out := Channel[str](2)
     ex := Executor.new(1)

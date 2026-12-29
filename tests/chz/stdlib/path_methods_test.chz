@@ -2,7 +2,7 @@
 
 import std.path
 
-test fn join_takes_a_str_or_a_path() {
+test "join takes a str or a path" {
     p := path.Path.new("a")
     assert p.join("b.txt") == path.join(["a", "b.txt"])
     assert p.join(path.Path.new("b")).join("c").str() == "a/b/c"
@@ -11,12 +11,12 @@ test fn join_takes_a_str_or_a_path() {
     assert p.join("") == path.join(["a", ""])
 }
 
-test fn join_keeps_bytes_that_are_not_utf8() {
+test "join keeps bytes that are not utf8" {
     raw := b"\xff.txt"
     assert path.Path.new("a").join(path.Path.new(raw)).bytes() == b"a/\xff.txt"
 }
 
-test fn each_method_is_its_function() {
+test "each method is its function" {
     for s in ["/a/b.tar.gz", "a/b", "b.txt", ".hidden", "/", "", "a/../b//c/"] {
         p := path.Path.new(s)
         assert p.basename() == path.basename(s), s

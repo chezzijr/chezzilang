@@ -677,7 +677,7 @@ enum Caller {
     Toplevel,
     /// in a `spawn` task
     Spawn,
-    /// in a `test fn`'s `parallel` body, run by `chezzi test`
+    /// in a test's `parallel` body, run by `chezzi test`
     TestFn,
 }
 
@@ -724,7 +724,7 @@ fn program(kind: &Kind, caller: Caller, live: bool) -> String {
             sib(8)
         ),
         Caller::TestFn => format!(
-            "test fn t() {{\n    parallel {{\n{}{}    }}\n}}\n",
+            "test \"t\" {{\n    parallel {{\n{}{}    }}\n}}\n",
             sib(8),
             indent(kind.act, 8)
         ),
@@ -1023,7 +1023,7 @@ fn gen() -> Iterator[int] {
 
 g := gen()
 
-test fn a_deadlocks() {
+test "a_deadlocks" {
     assert g.next() == ?1
     parallel {
         spawn {
@@ -1033,7 +1033,7 @@ test fn a_deadlocks() {
     assert true
 }
 
-test fn b_uses_gen() {
+test "b_uses_gen" {
     r := g.next()
     print(r)
     assert r == None

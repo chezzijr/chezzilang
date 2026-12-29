@@ -1,6 +1,6 @@
 # DEC-301 Task 6 — the integer loop slice a compiled proto must match byte for byte: mutable
 # locals (`SetLocal`/`IncLocal`), a loop back-edge (the compiled safepoint), `Div`/`Mod`, the four
-# ordered compares and `Eq` on ints. The interpreter runs `assert`, so every `test fn`
+# ordered compares and `Eq` on ints. The interpreter runs `assert`, so every test
 # calls a plain helper whose whole body is the compiled code under test.
 
 fn sum_to(n: int) -> int {
@@ -13,7 +13,7 @@ fn sum_to(n: int) -> int {
     return total
 }
 
-test fn a_while_loop_accumulates_mutated_locals() {
+test "a while loop accumulates mutated locals" {
     assert sum_to(1000) == 499500
     assert sum_to(0) == 0
 }
@@ -28,7 +28,7 @@ fn sum_of_squares(n: int) -> int {
     return total
 }
 
-test fn a_loop_body_that_reads_two_locals() {
+test "a loop body that reads two locals" {
     assert sum_of_squares(10) == 385
 }
 
@@ -40,7 +40,7 @@ fn rem(a: int, b: int) -> int {
     return a % b
 }
 
-test fn division_and_modulo_of_locals() {
+test "division and modulo of locals" {
     assert div_floor(7, 2) == 3
     assert rem(7, 2) == 1
     assert div_floor(-7, 2) == -3
@@ -65,7 +65,7 @@ fn at_least(a: int, b: int) -> bool {
     return a >= b
 }
 
-test fn the_ordered_compares_of_locals() {
+test "the ordered compares of locals" {
     assert below(3, 5)
     assert at_most(3, 5)
     assert not above(3, 5)
@@ -92,7 +92,7 @@ fn seven_mod_three_equals_two() -> bool {
     return a == b
 }
 
-test fn eq_on_locals() {
+test "eq on locals" {
     assert eq_seven_mod_three_equals_one()
     assert not seven_mod_three_equals_two()
 }
@@ -117,6 +117,6 @@ fn count_odd_digit_sums(limit: int) -> int {
     return count
 }
 
-test fn a_loop_with_div_mod_and_compares() {
+test "a loop with div mod and compares" {
     assert count_odd_digit_sums(100) == 50
 }

@@ -53,7 +53,7 @@ fn collect_lines(r: io.File) -> List[str] {
     return out
 }
 
-test fn read_line_fault_is_recoverable_and_non_destructive() {
+test "read line fault is recoverable and non destructive" {
     p := make("nondestr", b"line1\nA\xffB\nline3\n")
     defer fs.remove_file(p)
     match io.open(p) {
@@ -73,7 +73,7 @@ test fn read_line_fault_is_recoverable_and_non_destructive() {
     }
 }
 
-test fn read_line_fault_is_sticky_not_skipping() {
+test "read line fault is sticky not skipping" {
     p := make("sticky", b"line1\nA\xffB\nline3\n")
     defer fs.remove_file(p)
     match io.open(p) {
@@ -99,7 +99,7 @@ test fn read_line_fault_is_sticky_not_skipping() {
     }
 }
 
-test fn read_bytes_drain_lets_read_line_resume() {
+test "read bytes drain lets read line resume" {
     # Self-healing: once the invalid prefix is drained, the remaining carry decodes and is a line.
     p := make("resume", b"A\xffB\nline2\n")
     defer fs.remove_file(p)
@@ -118,7 +118,7 @@ test fn read_bytes_drain_lets_read_line_resume() {
     }
 }
 
-test fn lines_inherits_the_carry() {
+test "lines inherits the carry" {
     # The N-way arm that is NOT native: `lines()` is a pure-Chezzi generator over read_line, so it
     # must inherit the carry (a carry only `read_bytes` drained, while lines() skipped, is the bug).
     p := make("lines", b"line1\nA\xffB\nline3\n")
@@ -136,7 +136,7 @@ test fn lines_inherits_the_carry() {
     }
 }
 
-test fn close_discards_the_carry() {
+test "close discards the carry" {
     p := make("close", b"A\xffB\nline2\n")
     defer fs.remove_file(p)
     match io.open(p) {
@@ -156,7 +156,7 @@ test fn close_discards_the_carry() {
     }
 }
 
-test fn a_failed_seek_keeps_the_carry() {
+test "a failed seek keeps the carry" {
     # A seek that is REJECTED (bad whence) or fails (a closed fd) does not move the position, so it
     # must not destroy the undecoded carry either: only a successful seek invalidates it.
     p := make("failedseek", b"A\xffB\nline2\n")
@@ -179,7 +179,7 @@ test fn a_failed_seek_keeps_the_carry() {
     }
 }
 
-test fn a_successful_seek_discards_the_carry() {
+test "a successful seek discards the carry" {
     p := make("seeksuccess", b"A\xffB\nline2\n")
     defer fs.remove_file(p)
     match io.open(p) {
@@ -204,7 +204,7 @@ test fn a_successful_seek_discards_the_carry() {
     }
 }
 
-test fn tell_subtracts_the_pending_carry() {
+test "tell subtracts the pending carry" {
     p := make("tellcarry", b"line0\nA\xffB\nline3\n")
     defer fs.remove_file(p)
     match io.open(p) {
@@ -231,7 +231,7 @@ test fn tell_subtracts_the_pending_carry() {
     }
 }
 
-test fn eof_does_not_resurrect_a_carry() {
+test "eof does not resurrect a carry" {
     p := make("eof", b"a\nb\n")
     defer fs.remove_file(p)
     match io.open(p) {

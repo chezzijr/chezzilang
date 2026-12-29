@@ -32,7 +32,7 @@ fn total_area(shapes: List[Shape]) -> int {
     return acc
 }
 
-test fn protocol_dispatch_over_two_layouts() {
+test "protocol dispatch over two layouts" {
     shapes: List[Shape] = [Sq(3), Rect(2, 4)]
     assert total_area(shapes) == 17
 }
@@ -43,7 +43,7 @@ fn native_push_and_len() -> int {
     return xs.len()
 }
 
-test fn a_native_method_runs_inside_the_helper() {
+test "a native method runs inside the helper" {
     assert native_push_and_len() == 4
 }
 
@@ -60,6 +60,6 @@ fn print_twice(p: P) -> int {
     return p.show() + p.show()
 }
 
-test fn a_printing_method_prints_once_per_call() {
+test "a printing method prints once per call" {
     assert print_twice(P(3)) == 6
 }

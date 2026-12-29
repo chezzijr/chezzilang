@@ -39,7 +39,7 @@ fn dial_a_name() -> ! {
     assert peer.read(2)? == "hi"
 }
 
-test fn connect_tries_every_address_of_a_name() {
+test "connect tries every address of a name" {
     expect_ok(dial_a_name())
 }
 
@@ -55,7 +55,7 @@ fn dial_a_refusing_name() -> ! {
     assert got.starts_with("connect failed: ") or got.starts_with("ADDR: "), got
 }
 
-test fn a_name_whose_addresses_all_refuse_gives_the_first_error() {
+test "a name whose addresses all refuse gives the first error" {
     expect_ok(dial_a_refusing_name())
 }
 
@@ -68,7 +68,7 @@ fn cut_by_n() -> ! {
     assert c.read(1)? == ""
 }
 
-test fn a_character_cut_by_n_comes_whole() {
+test "a character cut by n comes whole" {
     expect_ok(cut_by_n())
 }
 
@@ -87,7 +87,7 @@ fn counts_characters() -> ! {
     assert c.read(1)? == ""
 }
 
-test fn read_counts_characters_and_read_bytes_counts_bytes() {
+test "read counts characters and read bytes counts bytes" {
     expect_ok(counts_characters())
 }
 
@@ -101,7 +101,7 @@ fn few_after_an_error() -> ! {
     assert c.read(9)? == "cdef"
 }
 
-test fn read_gives_no_more_than_n_of_the_kept_bytes() {
+test "read gives no more than n of the kept bytes" {
     expect_ok(few_after_an_error())
 }
 
@@ -119,7 +119,7 @@ fn cut_by_a_limit() -> ! {
     assert c.read(8)? == "€!"
 }
 
-test fn a_character_cut_by_a_limit_is_kept() {
+test "a character cut by a limit is kept" {
     expect_ok(cut_by_a_limit())
 }
 
@@ -133,7 +133,7 @@ fn cut_by_the_end() -> ! {
     assert c.read(8)? == ""
 }
 
-test fn a_character_cut_by_the_end_is_an_error() {
+test "a character cut by the end is an error" {
     expect_ok(cut_by_the_end())
 }
 
@@ -151,7 +151,7 @@ fn invalid_bytes() -> ! {
     assert c.read(8)? == "b"
 }
 
-test fn read_bytes_gives_the_invalid_bytes_out() {
+test "read bytes gives the invalid bytes out" {
     expect_ok(invalid_bytes())
 }
 
@@ -183,7 +183,7 @@ fn slow_drain() -> str! {
     return ?out
 }
 
-test fn the_limit_of_a_write_covers_the_whole_call() {
+test "the limit of a write covers the whole call" {
     msg := txt(slow_drain())
     assert msg == "ok timeout", msg
 }
@@ -205,7 +205,7 @@ fn close_ends_a_read(op: str) -> str! {
     return ?out.recv()?
 }
 
-test fn close_ends_a_read_that_waits() {
+test "close ends a read that waits" {
     for op in ["read", "read_bytes"] {
         msg := txt(close_ends_a_read(op))
         assert msg == "ok {op} on a closed socket", msg
@@ -234,6 +234,6 @@ fn read_and_write_at_once() -> ! {
     assert sent == "ok {size}", sent
 }
 
-test fn one_task_reads_while_another_writes() {
+test "one task reads while another writes" {
     expect_ok(read_and_write_at_once())
 }

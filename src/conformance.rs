@@ -379,7 +379,6 @@ fn parser_rules_match_fns() {
         ("yieldStmt", "parse_yield"),
         ("deferStmt", "parse_defer"),
         ("assertStmt", "parse_assert"),
-        ("testFnDecl", "parse_test_fn"),
         ("testDecl", "parse_test"),
         ("nestedTest", "parse_nested_test"),
         ("testName", "parse_test_name"),

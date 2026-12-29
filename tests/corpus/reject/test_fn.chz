@@ -1,0 +1,3 @@
+# rule: testDecl
+# expect: write `test "name" { }`
+test fn t() {}

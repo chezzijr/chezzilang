@@ -4,23 +4,23 @@ import std.path
 import std.datetime
 import Atomic, StructuralEq from std.concurrency
 
-test fn float_sum_is_compensated_like_cpython() {
+test "float sum is compensated like cpython" {
     assert [0.1, 0.2, 0.3].sum() == 0.6, "{[0.1, 0.2, 0.3].sum()}"
 }
 
-test fn inf_and_nan_upper_case_under_upper_format_specs() {
+test "inf and nan upper case under upper format specs" {
     inf := 1.0 / 0.0
     got := "{inf:E} {-inf:E} {inf:G}"
     assert got == "INF -INF INF", got
 }
 
-test fn signed_zero_orders_as_equal_and_sort_is_stable() {
+test "signed zero orders as equal and sort is stable" {
     ys := [(1, 0.0), (2, -0.0)]
     ys.sort_by_key(fn(t: (int, float)) -> float: t.1)
     assert ys[0].0 == 1, "{ys}"
 }
 
-test fn parse_int_base_accepts_underscore_after_prefix() {
+test "parse int base accepts underscore after prefix" {
     r := math.parse_int_base("0x_ff", 0)
     match r {
         ?v { assert v == 255 }
@@ -28,7 +28,7 @@ test fn parse_int_base_accepts_underscore_after_prefix() {
     }
 }
 
-test fn with_ext_on_empty_name_is_an_error() {
+test "with ext on empty name is an error" {
     r := recover: path.with_ext("", "txt")
     match r {
         ?v { assert false, "with_ext on empty name returned {v}" }
@@ -36,7 +36,7 @@ test fn with_ext_on_empty_name_is_an_error() {
     }
 }
 
-test fn from_epoch_near_i64_min_does_not_overflow() {
+test "from epoch near i64 min does not overflow" {
     r := recover: datetime.from_epoch(-9223372036854775807)
     match r {
         ?_ { assert true }
@@ -58,7 +58,7 @@ fn try_cas[T: StructuralEq](a: Atomic[T], v: T) -> bool {
     return a.cas(a.load(), v)
 }
 
-test fn float_sum_neumaier_vectors() {
+test "float sum neumaier vectors" {
     assert [1e16, 1.0, 1.0].sum() == 1.0000000000000002e16
     assert [1.0, 1e100, 1.0, -1e100].sum() == 2.0
     assert math.is_inf([1e308, 1e308, -1e308].sum())
@@ -66,7 +66,7 @@ test fn float_sum_neumaier_vectors() {
     assert empty.sum() == 0.0
 }
 
-test fn upper_format_specs_upper_case_non_finite() {
+test "upper format specs upper case non finite" {
     nan := 0.0 / 0.0
     inf := 1.0 / 0.0
     got := "{nan:G} {nan:E} {inf:F} {1.5:F} {1.5:E}"
@@ -75,7 +75,7 @@ test fn upper_format_specs_upper_case_non_finite() {
     assert lower == "inf NaN inf%", lower
 }
 
-test fn signed_zero_min_max_sort() {
+test "signed zero min max sort" {
     m := [0.0, -0.0].min()
     match m {
         ?v { assert "{v}" == "0.0", "{v}" }
@@ -102,7 +102,7 @@ fn errs(s: str, base: int) -> bool {
     }
 }
 
-test fn parse_int_base_underscore_after_prefix_table() {
+test "parse int base underscore after prefix table" {
     assert pib("0b_1", 0) == ?1
     assert pib("0x_ff", 16) == ?255
     assert pib("-0x_ff", 0) == ?(-255)
@@ -112,7 +112,7 @@ test fn parse_int_base_underscore_after_prefix_table() {
     assert errs("0x_-5", 0)
 }
 
-test fn hex_literal_accepts_underscore_after_prefix() {
+test "hex literal accepts underscore after prefix" {
     assert 0x_ff == 255
     assert 0b_1 == 1
     assert 0o_7 == 7
@@ -122,7 +122,7 @@ fn we(p: str) -> str {
     return path.with_ext(p, "txt").str()
 }
 
-test fn with_ext_empty_name_faults_like_pathlib() {
+test "with ext empty name faults like pathlib" {
     for p in ["", "/", "//", ".", "./", "/."] {
         r := recover: we(p)
         match r {
@@ -132,7 +132,7 @@ test fn with_ext_empty_name_faults_like_pathlib() {
     }
 }
 
-test fn with_ext_trims_trailing_slashes_like_pathlib() {
+test "with ext trims trailing slashes like pathlib" {
     assert we("a/") == "a.txt"
     assert we("a//") == "a.txt"
     assert we("a/.") == "a.txt"
@@ -143,7 +143,7 @@ test fn with_ext_trims_trailing_slashes_like_pathlib() {
     assert we("a/b.md") == "a/b.txt"
 }
 
-test fn datetime_epoch_roundtrips_at_the_i64_edge() {
+test "datetime epoch roundtrips at the i64 edge" {
     lo := -9223372036854775807 - 1
     assert datetime.from_epoch(lo).to_epoch() == lo
     assert datetime.from_epoch(lo + 1).to_epoch() == lo + 1
@@ -151,7 +151,7 @@ test fn datetime_epoch_roundtrips_at_the_i64_edge() {
     assert datetime.from_epoch(hi).to_epoch() == hi
 }
 
-test fn days_from_civil_rejects_invalid_dates() {
+test "days from civil rejects invalid dates" {
     r := recover: datetime.days_from_civil(2023, 13, 1)
     match r {
         ?v { assert false, "month 13 returned {v}" }
@@ -171,7 +171,7 @@ test fn days_from_civil_rejects_invalid_dates() {
 }
 
 # A fn payload compares as `==` does, by identity (wave 24 F4): the stored fn swaps.
-test fn atomic_cas_on_a_fn_payload_follows_eq() {
+test "atomic cas on a fn payload follows eq" {
     a := Atomic[fn() -> int](one)
     assert try_cas(a, one) == (one == one)
     b := Atomic[int](3)
@@ -179,7 +179,7 @@ test fn atomic_cas_on_a_fn_payload_follows_eq() {
     assert b.load() == 4
 }
 
-test fn datetime_fmod_is_floored_like_python() {
+test "datetime fmod is floored like python" {
     assert datetime.fmod(-1, 7) == 6
     assert datetime.fmod(-7, 2) == 1
     assert datetime.fmod(7, -2) == -1
@@ -189,12 +189,12 @@ test fn datetime_fmod_is_floored_like_python() {
     assert datetime.fmod(-9223372036854775807 - 1, 86400) == 30592
 }
 
-test fn atomic_cas_on_a_std_native_fn_payload_follows_eq() {
+test "atomic cas on a std native fn payload follows eq" {
     a := Atomic(math.sqrt)
     assert try_cas(a, math.sqrt) == (math.sqrt == math.sqrt)
 }
 
-test fn atomic_cas_on_a_builtin_fn_payload_follows_eq() {
+test "atomic cas on a builtin fn payload follows eq" {
     # One rule for every fn value: `cas` compares as `==` does, and a builtin compares by name.
     o := Atomic(ord)
     assert try_cas(o, ord) == (ord == ord)

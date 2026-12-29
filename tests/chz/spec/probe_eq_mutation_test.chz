@@ -29,7 +29,7 @@ armed := [0]
 m: Map[K, int] = {}
 s: Set[K] = Set()
 
-test fn a_map_probe_finds_its_key_after_an_eq_removes_another() {
+test "a map probe finds its key after an eq removes another" {
     m[K(0)] = 0
     m[K(1)] = 1
     m[K(99)] = 99
@@ -44,7 +44,7 @@ test fn a_map_probe_finds_its_key_after_an_eq_removes_another() {
     }
 }
 
-test fn a_set_probe_finds_its_element_after_an_eq_removes_another() {
+test "a set probe finds its element after an eq removes another" {
     for a in [0, 1, 99, 2] {
         _ := s.insert(K(a))
     }

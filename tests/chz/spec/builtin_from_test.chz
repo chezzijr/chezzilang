@@ -29,7 +29,7 @@ fn lift[T: From[bool]](b: bool) -> T {
     return T.from(b)
 }
 
-# `?` inside a fn that returns `!`; a test fn reads the result with `??`.
+# `?` inside a fn that returns `!`; a test reads the result with `??`.
 fn int_plus_one(s: str) -> int! {
     return ?(int.try_from(s)? + 1)
 }
@@ -44,14 +44,14 @@ fn parsed_sum() -> int! {
     return ?(n + r.n + r.d)
 }
 
-test fn a_bool_converts_to_a_number() {
+test "a bool converts to a number" {
     assert int.from(true) == 1
     assert int.from(false) == 0
     assert float.from(true) == 1.0
     assert float.from(false) == 0.0
 }
 
-test fn a_str_parses_with_try_from() {
+test "a str parses with try from" {
     assert (int_plus_one("5") ?? -1) == 6
     assert (float_twice("1.5") ?? -1.0) == 3.0
     assert (int.try_from("5") ?? -1) == 5
@@ -66,7 +66,7 @@ test fn a_str_parses_with_try_from() {
     }
 }
 
-test fn a_scalar_is_a_try_from_witness() {
+test "a scalar is a try from witness" {
     assert (parse[int]("7") ?? -1) == 7
     assert (parse[float]("2.5") ?? -1.0) == 2.5
     assert (parsed_sum() ?? -1) == 11
@@ -80,7 +80,7 @@ test fn a_scalar_is_a_try_from_witness() {
     }
 }
 
-test fn a_scalar_is_a_from_witness() {
+test "a scalar is a from witness" {
     assert lift[int](true) == 1
     assert lift[float](true) == 1.0
     i: int = lift(false)

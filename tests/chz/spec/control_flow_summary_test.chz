@@ -35,23 +35,23 @@ fn skip_write(xs: List[int], c: Channel[int]) {
     xs.push(1)
 }
 
-test fn a_return_inside_parallel_returns_from_the_fn() {
+test "a return inside parallel returns from the fn" {
     assert par_ret() == 1
 }
 
-test fn a_wait_whose_every_arm_returns_cannot_fall_off() {
+test "a wait whose every arm returns cannot fall off" {
     c := Channel[int](1)
     c.send(7)
     assert first(c) == ?7
 }
 
-test fn a_break_in_a_wait_arm_leaves_while_true() {
+test "a break in a wait arm leaves while true" {
     c := Channel[int](1)
     c.send(1)
     assert drain(c) == 5
 }
 
-test fn a_return_in_a_wait_arm_is_an_early_exit_for_task_writes() {
+test "a return in a wait arm is an early exit for task writes" {
     xs := [0]
     c := Channel[int](1)
     c.send(1)

@@ -48,14 +48,14 @@ fn derive_docs(sig: std.meta.Member, item: Item) -> std.meta.Expr {
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(out))
 }
 
-test fn a_struct_exposes_its_own_and_its_fields_docs() {
+test "a struct exposes its own and its fields docs" {
     assert User.docs() == "Summarize the documented declaration.|A documented user record.|A documented user record.|id:The user id.|name:The display name."
 }
 
-test fn an_enum_exposes_its_own_and_its_variants_docs() {
+test "an enum exposes its own and its variants docs" {
     assert Choice.docs() == "Summarize the documented declaration.|A documented choice.|A documented choice.|First:The first choice.|Second:The second choice."
 }
 
-test fn an_undocumented_declaration_reports_empty_docs() {
+test "an undocumented declaration reports empty docs" {
     assert Plain.docs() == "Summarize the documented declaration.||"
 }

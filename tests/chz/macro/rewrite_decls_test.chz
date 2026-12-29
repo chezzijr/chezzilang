@@ -254,25 +254,25 @@ fn after_the_types(n: int) -> int {
 
 # ----- tests -----------------------------------------------------------------------------------
 
-test fn two_uses_have_two_caches() {
+test "two uses have two caches" {
     runs = 0
     assert [double(1), triple(1), double(1), triple(1)] == [2, 3, 2, 3]
     assert runs == 2
 }
 
-test fn a_recursive_fn_runs_once_for_each_argument() {
+test "a recursive fn runs once for each argument" {
     runs = 0
     assert fib(50) == 12586269025
     assert runs == 51
 }
 
-test fn a_fn_with_no_parameters() {
+test "a fn with no parameters" {
     runs = 0
     assert [answer(), answer()] == [42, 42]
     assert runs == 1
 }
 
-test fn the_nearest_macro_runs_first() {
+test "the nearest macro runs first" {
     runs = 0
     log = []
     assert [outer_log(1, "a"), outer_log(1, "a"), outer_log(2, "a")] == ["a1", "a1", "a2"]
@@ -282,7 +282,7 @@ test fn the_nearest_macro_runs_first() {
     assert log.len() == 1
 }
 
-test fn stacked_macros_keep_what_each_added() {
+test "stacked macros keep what each added" {
     runs = 0
     log = []
     splits = []
@@ -292,19 +292,19 @@ test fn stacked_macros_keep_what_each_added() {
     assert runs == 2
 }
 
-test fn a_body_in_a_helper_function() {
+test "a body in a helper function" {
     assert pick(1, 2) == 2
     assert pick("a", "b") == "b"
 }
 
-test fn helpers_with_plain_names() {
+test "helpers with plain names" {
     assert five() == 105
     assert plus_hundred(1) == 101
     assert hundreds == [1]
     assert six() == 6
 }
 
-test fn a_method_gets_methods_and_bindings() {
+test "a method gets methods and bindings" {
     c := Counter(10)
     assert c.first() == 1
     assert c.up_to(3) == 3
@@ -327,7 +327,7 @@ test fn a_method_gets_methods_and_bindings() {
     assert runs == 1
 }
 
-test fn a_fn_and_a_macro_of_another_module() {
+test "a fn and a macro of another module" {
     assert [tenfold(2), tenfold(2)] == [20, 20]
     assert far_runs.len() == 1
 }

@@ -17,18 +17,18 @@ fn concat_in_generic[Z]() -> int {
     return xs.len()
 }
 
-test fn a_generic_call_on_the_right_of_a_concat_is_pinned() {
+test "a generic call on the right of a concat is pinned" {
     assert concat_in_generic[int]() == 0
 }
 
-test fn an_any_slot_concat_renders_like_its_str_literal_twin() {
+test "an any slot concat renders like its str literal twin" {
     a: List[Any] = [1] + ["a"]
     b: List[Any] = [1, "a"]
     assert "{a}" == "[1, 'a']"
     assert "{a}" == "{b}"
 }
 
-test fn an_any_slot_concat_renders_like_its_float_literal_twin() {
+test "an any slot concat renders like its float literal twin" {
     c: List[Any] = [1] + [2, 2.5]
     d: List[Any] = [1, 2, 2.5]
     assert "{c}" == "[1, 2, 2.5]"

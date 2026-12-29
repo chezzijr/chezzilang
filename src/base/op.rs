@@ -795,13 +795,12 @@ pub struct Proto {
     /// True if this proto is a generator body (its source fn uses `yield`). Calling it does not run
     /// the body — the VM allocates a suspendable `Obj::Generator` instead. Experimental, VM-only.
     pub is_generator: bool,
-    /// True if this proto is a `test fn` body (free test or suite method). `chezzi test` discovers
-    /// runnable tests by this tag (set by the compiler from `FnDecl::is_test`); ordinary `run` never
-    /// inspects it.
+    /// True if this proto is the body of a top-level `test "name" { }` (set by the compiler from
+    /// `FnDecl::is_test`).
     pub is_test: bool,
     /// W13-21 — the span of this proto's declaration NAME (`FnDecl::name_span`), or `Span::RUNTIME`
     /// for a proto with no user declaration: a module top level, a closure, a `spawn`/`defer`
-    /// block, a suite thunk. Read by `Vm::entry_decl_span` so a manifest entrypoint's synthetic
+    /// block. Read by `Vm::entry_decl_span` so a manifest entrypoint's synthetic
     /// call site can report a true coordinate instead of a bare `line 1, col 1`.
     pub decl_span: Span,
     /// M19 lever #3 — for a closure proto, the names of its captured environment in slot order
@@ -846,10 +845,6 @@ pub struct StructDef {
     /// pure-int `tid` compare instead of re-verifying the field-name string. See [`super::mod`]'s
     /// `field_ic` / `IcCell`.
     pub tid: u32,
-    /// Names of this struct's `test fn` methods (declaration order). Non-empty ⇒ this struct is a
-    /// test suite (`chezzi test`); empty for ordinary structs. Set by the compiler from
-    /// `FnDecl::is_test`.
-    pub test_methods: Vec<String>,
 }
 
 /// An enum variant's runtime shape: which enum it belongs to and how many payload values it holds.
@@ -1004,12 +999,9 @@ pub struct Program {
     /// resolved symbol address is *not* stored here (it is per-process, resolved at `MakeCffi` via
     /// `dlopen`+`dlsym`); only the library path, name, and marshalling signature are.
     pub cffi_defs: Vec<CffiDef>,
-    /// `chezzi test` discovery — free (top-level) `test fn`s in the entry module, as `(name, proto)`
+    /// `chezzi test` discovery — the top-level tests of the entry module, as `(name, proto)`
     /// in declaration order. Empty for an ordinary `run`. Populated only for the entry module.
     pub tests: Vec<(String, ProtoId)>,
-    /// `chezzi test` discovery — every test suite (a struct with ≥1 `test fn` method) in the entry
-    /// module, with its zero-arg constructor thunk + test methods + present lifecycle hooks.
-    pub suites: Vec<SuiteInfo>,
     /// The tests nested directly in the body of a test, by the proto of that body, in source order.
     pub nested_tests: HashMap<ProtoId, Vec<NestedTest>>,
 }
@@ -1044,25 +1036,6 @@ impl Program {
 pub fn join_test_names(outer: &str, name: &str) -> String {
     format!("{outer} > {name}")
 }
-
-/// Discovery metadata for one test suite (a struct containing `test fn` methods). The runner builds
-/// the instance once via `new_thunk`, then drives each test method with the present lifecycle hooks.
-#[derive(Debug, Clone)]
-pub struct SuiteInfo {
-    /// The suite struct's name (for the report).
-    pub name: String,
-    /// A synthetic zero-arg constructor proto that returns `Suite()` (default field exprs applied),
-    /// so the runner builds the instance without Rust knowing the field values.
-    pub new_thunk: ProtoId,
-    /// Test methods, as `(method_name, proto)` in declaration order.
-    pub tests: Vec<(String, ProtoId)>,
-    /// Present lifecycle hooks, by canonical name → its proto (subset of `LIFECYCLE_HOOKS`).
-    pub hooks: HashMap<String, ProtoId>,
-}
-
-/// The four recognized suite lifecycle hook names (detected by exact name on a suite struct). A
-/// name-matched method is signature-validated by the checker (`fn name(self)` returning nothing).
-pub const LIFECYCLE_HOOKS: [&str; 4] = ["before_all", "after_all", "before_each", "after_each"];
 
 /// A compile-time description of one `extern` C function: enough to `dlopen`+`dlsym` and build the
 /// runtime [`crate::native::cffi::Cffi`] at module init. The symbol address is resolved at runtime

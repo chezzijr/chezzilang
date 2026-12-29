@@ -681,7 +681,7 @@ fn checka(U: Dch, a: List[Rat], s: str) {  # Go: a []*rat, str string
     }
 }
 
-test fn main_() {
+test "main " {
     Init()
     # Go: if len(os.Args) > 1 { ... } prints each series with Printn; this port runs only the
     # test branch, which is what Go's test harness runs.

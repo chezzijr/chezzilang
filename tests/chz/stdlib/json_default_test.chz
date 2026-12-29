@@ -9,7 +9,7 @@ struct Cfg {
     retries: int = 3
 }
 
-test fn missing_key_takes_field_default() {
+test "missing key takes field default" {
     match json.decode[Cfg](r'{"name":"x"}') {
         ?c {
             assert c.name == "x"
@@ -78,7 +78,7 @@ fn dec(s: str) -> G {
 }
 
 # key ABSENT -> the field's default: the value `G()` builds.
-test fn absent_keys_take_their_defaults() {
+test "absent keys take their defaults" {
     g := dec(r'{}')
     assert g.i_lit == 3 and g.i_call == 6 and g.i_glob == 5, "{g}"
     assert g.s_lit == "d" and g.s_call == "s5", "{g}"
@@ -92,7 +92,7 @@ test fn absent_keys_take_their_defaults() {
 }
 
 # key PRESENT -> the JSON value; the default is not used.
-test fn present_keys_override_their_defaults() {
+test "present keys override their defaults" {
     src := r'{"i_lit":30,"i_call":60,"i_glob":50,"s_lit":"D","s_call":"S","f_lit":0.5,"f_glob":0.25,"b_lit":false,"l_lit":[9],"l_empty":[8],"l_call":[7],"m_lit":{"b":2},"m_empty":{"c":3},"o_none":1,"o_some":2,"n_struct":{"v":70,"w":"y"},"n_list":[{"w":"z"}]}'
     g := dec(src)
     assert g.i_lit == 30 and g.i_call == 60 and g.i_glob == 50, "{g}"
@@ -105,7 +105,7 @@ test fn present_keys_override_their_defaults() {
 }
 
 # key NULL -> a `T?` value field is None, default or not; any other field is a type error, default or not.
-test fn null_keys_are_none_for_option_and_an_error_otherwise() {
+test "null keys are none for option and an error otherwise" {
     g := dec(r'{"o_none":null,"o_some":null}')
     assert g.o_none == None and g.o_some == None, "{g}"
     cells := [("i_lit", "int"), ("i_call", "int"), ("i_glob", "int"), ("s_lit", "str"), ("s_call", "str"), ("f_lit", "float"), ("f_glob", "float"), ("b_lit", "bool"), ("l_lit", "array"), ("l_empty", "array"), ("l_call", "array"), ("m_lit", "object"), ("m_empty", "object"), ("n_struct", "object for In"), ("n_list", "array")]
@@ -127,7 +127,7 @@ struct Ob {
 }
 
 # A `T?` value field with NO default keeps its rule: absent -> None.
-test fn an_option_field_without_a_default_is_none_when_absent() {
+test "an option field without a default is none when absent" {
     match json.decode[Ob](r'{}') {
         ?o { assert o.p == None, "{o}" }
         !e { assert false, e.error() }
@@ -135,7 +135,7 @@ test fn an_option_field_without_a_default_is_none_when_absent() {
 }
 
 # A missing key with NO default is still an error, at the top level and inside a nested struct.
-test fn missing_key_without_default_is_still_an_error() {
+test "missing key without default is still an error" {
     match json.decode[Cfg](r'{}') {
         ?c { assert false, "{c}" }
         !e { assert e.error() == "decode: missing key 'name' at $", e.error() }
@@ -147,7 +147,7 @@ test fn missing_key_without_default_is_still_an_error() {
 }
 
 # Each decode evaluates the default afresh, as each `G()` does: two decodes never share a container.
-test fn each_decode_builds_a_fresh_default() {
+test "each decode builds a fresh default" {
     a := dec(r'{}')
     b := dec(r'{}')
     a.l_empty.push(1)
@@ -160,7 +160,7 @@ struct Lazy {
 }
 
 # A default runs only when its key is absent, and a fault inside it is a fault, as in `Lazy()`.
-test fn a_default_runs_only_when_its_key_is_absent() {
+test "a default runs only when its key is absent" {
     match json.decode[Lazy](r'{"z":1}') {
         ?l { assert l.z == 1, "{l}" }
         !e { assert false, e.error() }
@@ -173,7 +173,7 @@ test fn a_default_runs_only_when_its_key_is_absent() {
 }
 
 # A struct declared in another module reads THAT module's globals, never the decoding module's `LK`.
-test fn a_default_resolves_in_the_declaring_module() {
+test "a default resolves in the declaring module" {
     match json.decode[lib.LibCfg](r'{}') {
         ?c {
             assert c.k == 11 and c.j == 12 and c.lit == "lib", "{c}"
@@ -184,7 +184,7 @@ test fn a_default_resolves_in_the_declaring_module() {
 }
 
 # A list of structs fills each element's defaults.
-test fn list_elements_take_their_defaults() {
+test "list elements take their defaults" {
     match json.decode[List[In]](r'[{"w":"a"},{"v":2,"w":"b"}]') {
         ?xs { assert xs[0].v == 7 and xs[1].v == 2, "{xs}" }
         !e { assert false, e.error() }
@@ -199,7 +199,7 @@ fn decode_in_task(out: Channel[int]) {
 }
 
 # A decode inside a spawned task fills defaults in the task's own copy of the module.
-test fn a_decode_inside_a_spawned_task_takes_its_defaults() {
+test "a decode inside a spawned task takes its defaults" {
     out := Channel[int](1)
     parallel {
         spawn decode_in_task(out)

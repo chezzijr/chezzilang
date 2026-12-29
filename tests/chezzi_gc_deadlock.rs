@@ -157,7 +157,7 @@ fn max_heap_byte_walk_does_not_deadlock_on_a_cyclic_core_graph() {
          fn bump(b: bool) -> bool {\n    \
              return not b\n}\n\
          \n\
-         test fn cyclic_cores_under_max_heap() {\n    \
+         test \"cyclic_cores_under_max_heap\" {\n    \
              root := mk()\n    \
              cur := root\n    \
              i := 0\n    \

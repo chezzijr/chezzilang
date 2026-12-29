@@ -10,7 +10,7 @@ fn msg_of[T](r: T!Error, where_: str) -> str {
     return ""
 }
 
-test fn bare_assert_shows_operands() {
+test "bare assert shows operands" {
     xs := [1, 2, 3]
     r := recover {
         assert xs.len() == 4

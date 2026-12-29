@@ -287,11 +287,11 @@ fn a_shared_modules_warning_prints_once_per_test_run() {
     );
     t.write(
         "a_test.chz",
-        "import lib\n\ntest fn a() {\n    assert true\n}\n",
+        "import lib\n\ntest \"a\" {\n    assert true\n}\n",
     );
     t.write(
         "b_test.chz",
-        "import lib\n\ntest fn b() {\n    assert true\n}\n",
+        "import lib\n\ntest \"b\" {\n    assert true\n}\n",
     );
 
     let (stdout, stderr, ok) = run(&t.0, &["test", "."]);
@@ -536,7 +536,7 @@ fn test_command_finds_the_root_from_every_path_spelling() {
     );
     t.write(
         "src/x_test.chz",
-        "import add from src.x\n\ntest fn adds() {\n    assert add(1, 2) == 3\n}\n",
+        "import add from src.x\n\ntest \"adds\" {\n    assert add(1, 2) == 3\n}\n",
     );
     std::fs::create_dir(t.join("src/sub")).unwrap();
     let absolute = t.join("src/x_test.chz").to_string_lossy().into_owned();

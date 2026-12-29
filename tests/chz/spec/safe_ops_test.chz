@@ -28,7 +28,7 @@ fn kept[T](r: T!) -> T? {
     }
 }
 
-test fn get_agrees_with_index() {
+test "get agrees with index" {
     for xs in [List[int](), [10], [10, 20, 30]] {
         for i in indexes(xs.len()) {
             assert xs.get(i) == kept(recover: xs[i]), "List {xs} {i}"
@@ -48,7 +48,7 @@ test fn get_agrees_with_index() {
     }
 }
 
-test fn get_values() {
+test "get values" {
     assert [1, 2].get(5) == None
     assert [1, 2].get(1) == ?2
     assert [1, 2].get(-1) == ?2
@@ -70,7 +70,7 @@ fn put_byte(ba: bytearray, i: int, v: int) -> int {
     return 0
 }
 
-test fn set_agrees_with_index_assignment() {
+test "set agrees with index assignment" {
     for start in [List[int](), [10], [10, 20, 30]] {
         for i in indexes(start.len()) {
             safe := start.copy()
@@ -91,7 +91,7 @@ test fn set_agrees_with_index_assignment() {
     }
 }
 
-test fn try_remove_agrees_with_remove() {
+test "try remove agrees with remove" {
     for start in [List[int](), [10], [10, 20, 30]] {
         for i in indexes(start.len()) {
             safe := start.copy()
@@ -102,7 +102,7 @@ test fn try_remove_agrees_with_remove() {
     }
 }
 
-test fn checked_ops_agree_with_operators() {
+test "checked ops agree with operators" {
     edges := [min_int(), min_int() + 1, -64, -1, 0, 1, 2, 63, 64, max_int()]
     for a in edges {
         assert a.checked_neg() == kept(recover: -a), "-{a}"
@@ -118,7 +118,7 @@ test fn checked_ops_agree_with_operators() {
     }
 }
 
-test fn checked_values() {
+test "checked values" {
     assert 9223372036854775807.checked_add(1) == None
     assert 1.checked_div(0) == None
     assert 1.checked_shl(64) == None
@@ -127,7 +127,7 @@ test fn checked_values() {
     assert min_int().checked_neg() == None
 }
 
-test fn to_chr_agrees_with_chr() {
+test "to chr agrees with chr" {
     for n in [min_int(), -1, 0, 97, 233, 0xd7ff, 0xd800, 0xdfff, 0xe000, 0x10ffff, 0x110000, 4294967296, 4294967393, max_int()] {
         assert n.to_chr() == kept(recover: chr(n)), "{n}"
     }
@@ -135,7 +135,7 @@ test fn to_chr_agrees_with_chr() {
     assert (-1).to_chr() == None
 }
 
-test fn to_ord_agrees_with_ord() {
+test "to ord agrees with ord" {
     for s in ["", "a", "é", "漢", "ab", "éa"] {
         assert s.to_ord() == kept(recover: ord(s)), "{s}"
     }
@@ -144,7 +144,7 @@ test fn to_ord_agrees_with_ord() {
 }
 
 # The new methods in a hot loop, where the caller is compiled by the JIT.
-test fn hot_loop() {
+test "hot loop" {
     xs := [0, 0, 0]
     hits := 0
     misses := 0
@@ -162,7 +162,7 @@ test fn hot_loop() {
 }
 
 # `get` gives the element itself, not a copy.
-test fn get_shares_the_element() {
+test "get shares the element" {
     xs := [[1], [2]]
     first := xs.get(0) else { panic("missing") }
     first.push(9)

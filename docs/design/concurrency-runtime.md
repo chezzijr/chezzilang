@@ -99,7 +99,7 @@ through `core::cut_all`; `Vm::cut_held_guards` for a task's own `held_guards`), 
 frees the box with the `CUT` bit of its lock word set (`UpdateGuard::mark_cut`). No task takes a
 `CUT` box again for the rest of the run, a waiter, a fresh acquire and a later `chezzi test` fn alike
 (Go blocks every `Lock` of a `Mutex` nobody unlocks, TICKET-298). That matters only in `chezzi test`,
-where the run goes on after a test's deadlock: a test fn that touches a box a deadlocked test left
+where the run goes on after a test's deadlock: a test that touches a box a deadlocked test left
 cut errors at its own `update`.
 
 A fiber under a host frame (the Reentered context: an FFI callback, a map/set probe hook) waits in
@@ -164,7 +164,7 @@ a callback of a deferred native method (`defer xs.map(f)`), parks its task. Ever
 `DrainCont::Unwind`), so its wait parks and its deadlock is reported. The `--timeout` deadline
 still cuts every wait inside such a `defer` (TICKET-286): a `defer` that waits past it does not
 finish, and no deadlock is reported. The grid is `tests/callback_park_grid.rs`: every callback kind
-× `main`, a helper, top level, `spawn` and a `test fn`, with no sender (`deadlock`, the same text
+× `main`, a helper, top level, `spawn` and a `test`, with no sender (`deadlock`, the same text
 at T=1, 2, 4) and with a live sender (the golden output, `demotes=0`, no false deadlock).
 
 ## Wait implementation

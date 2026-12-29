@@ -34,7 +34,7 @@ fn lines_of(r: io.Reader) -> List[str] {
     return [l for l in r.lines()]
 }
 
-test fn a_buffer_gives_back_its_bytes_in_order() {
+test "a buffer gives back its bytes in order" {
     b := io.Buffer()
     assert b.write("h\u{e9}").unwrap() == 3
     assert b.write_bytes(b"\xff!").unwrap() == 2
@@ -52,14 +52,14 @@ test fn a_buffer_gives_back_its_bytes_in_order() {
     assert b.read_all().unwrap() == b"more", "a drained buffer takes writes again"
 }
 
-test fn two_buffers_share_nothing() {
+test "two buffers share nothing" {
     a := buf(b"a")
     b := buf(b"b")
     assert a.bytes() == b"a" and b.bytes() == b"b"
     assert io.Buffer().len() == 0
 }
 
-test fn a_buffer_in_long_use() {
+test "a buffer in long use" {
     b := io.Buffer()
     sent := 0
     got := bytearray()
@@ -73,7 +73,7 @@ test fn a_buffer_in_long_use() {
     assert got == want and sent == 9000
 }
 
-test fn lines_over_a_buffer() {
+test "lines over a buffer" {
     assert lines_of(buf(b"a\nb\n")) == ["a", "b"]
     assert lines_of(buf(b"a\r\nb\r\n")) == ["a", "b"]
     assert lines_of(buf(b"a\r\r\n\rb")) == ["a\r", "\rb"], "one \\r goes, as io.read_line does"
@@ -83,7 +83,7 @@ test fn lines_over_a_buffer() {
     assert lines_of(buf(b"")) == []
 }
 
-test fn a_line_longer_than_one_read() {
+test "a line longer than one read" {
     long := "x".repeat(20000)
     data := (long + "\nb\n" + long).encode()
     assert lines_of(buf(data)) == [long, "b", long]
@@ -93,14 +93,14 @@ test fn a_line_longer_than_one_read() {
     assert r.read_bytes(2).unwrap() == b"b\n"
 }
 
-test fn a_character_split_between_two_reads() {
+test "a character split between two reads" {
     text := "\u{e9}\u{20ac}\u{1f600}\n\u{1f600}"
     for step in 1..=9 {
         assert lines_of(Drip(text.encode(), step)) == ["\u{e9}\u{20ac}\u{1f600}", "\u{1f600}"], "step {step}"
     }
 }
 
-test fn raw_bytes_after_a_line_lose_nothing() {
+test "raw bytes after a line lose nothing" {
     for step in [1, 4, 100] {
         r := io.BufReader(Drip(b"head: 4\r\n\x00\xff\n\x01tail\nz", step))
         assert r.read_line().unwrap() == ?"head: 4"
@@ -116,7 +116,7 @@ test fn raw_bytes_after_a_line_lose_nothing() {
     }
 }
 
-test fn a_refused_line_is_kept_until_it_is_read() {
+test "a refused line is kept until it is read" {
     for step in [1, 3, 100] {
         r := io.BufReader(Drip(b"ok\nA\xffB\nend\n", step))
         assert r.read_line().unwrap() == ?"ok"
@@ -142,7 +142,7 @@ struct Flaky(io.Reader) {
     }
 }
 
-test fn a_read_error_in_a_line_loses_nothing() {
+test "a read error in a line loses nothing" {
     r := io.BufReader(Flaky([?b"one\ntw", !"timeout", ?b"o\n"]))
     assert r.read_line().unwrap() == ?"one"
     e := r.read_line()
@@ -153,7 +153,7 @@ test fn a_read_error_in_a_line_loses_nothing() {
     assert r2.read_all().unwrap() == b"two\n"
 }
 
-test fn a_buffered_writer_passes_blocks_on() {
+test "a buffered writer passes blocks on" {
     log := Log()
     w := io.buffered(log, 4)
     assert w.write("ab").unwrap() == 2
@@ -170,7 +170,7 @@ test fn a_buffered_writer_passes_blocks_on() {
     assert w.write("").unwrap() == 0
 }
 
-test fn the_default_size_holds_a_short_write() {
+test "the default size holds a short write" {
     log := Log()
     w := io.buffered(log)
     assert w.write("x".repeat(8191)).unwrap() == 8191
@@ -180,7 +180,7 @@ test fn the_default_size_holds_a_short_write() {
 }
 
 # Go `bufio.Writer`: the first error stays, and nothing is written after it.
-test fn a_failed_inner_write_is_reported_and_stays() {
+test "a failed inner write is reported and stays" {
     log := Log(fails_at=2)
     w := io.buffered(log, 4)
     assert w.write("abcd").unwrap() == 4
@@ -208,7 +208,7 @@ struct Short(io.Writer) {
 }
 
 # Go `io.ErrShortWrite`: lost bytes are an error, never a silent gap.
-test fn a_short_inner_write_is_an_error() {
+test "a short inner write is an error" {
     s := Short()
     w := io.buffered(s, 2)
     a := w.write("abc")
@@ -217,7 +217,7 @@ test fn a_short_inner_write_is_an_error() {
     assert s.n == 1
 }
 
-test fn a_buffer_is_a_target_and_a_source() {
+test "a buffer is a target and a source" {
     b := io.Buffer()
     assert buf(b"one\ntwo").copy_to(b).unwrap() == 7
     w := io.buffered(b, 100)
@@ -239,7 +239,7 @@ struct PanicsOnce(io.Writer) {
 }
 
 # Go `bufio.Writer`: a target that panics took nothing, so the next flush sends the block again.
-test fn a_panic_of_the_target_does_not_lose_the_block() {
+test "a panic of the target does not lose the block" {
     dst := PanicsOnce()
     w := io.buffered(dst, 4)
     r := recover { _ := w.write("first") }
@@ -252,7 +252,7 @@ test fn a_panic_of_the_target_does_not_lose_the_block() {
     assert dst.got == b"firstok"
 }
 
-test fn a_huge_count_reads_what_is_left() {
+test "a huge count reads what is left" {
     big := 9223372036854775807
     b := io.Buffer()
     b.write("hello").unwrap()
@@ -281,7 +281,7 @@ struct Echo(io.Writer) {
     }
 }
 
-test fn a_write_during_a_flush_is_kept() {
+test "a write during a flush is kept" {
     dst := Echo()
     w := io.buffered(dst)
     dst.w = ?w

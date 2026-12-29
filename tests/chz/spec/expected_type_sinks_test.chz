@@ -18,7 +18,7 @@ struct Tr(Sh) {
     fn area(self) -> int: self.b
 }
 
-test fn if_expr_annotation_picks_protocol_slot() {
+test "if expr annotation picks protocol slot" {
     x: Sh = if true: Sq(2) else: Tr(9)
     assert x.area() == 4
     y: Sh = if false: Sq(2) else: Tr(9)
@@ -30,7 +30,7 @@ test fn if_expr_annotation_picks_protocol_slot() {
     assert z.area() == 9
 }
 
-test fn closure_own_float_return_holds_a_float() {
+test "closure own float return holds a float" {
     g := fn() -> float: 3.0
     assert g() == 3.0
     assert g() / 2 == 1.5
@@ -38,7 +38,7 @@ test fn closure_own_float_return_holds_a_float() {
 
 type F = float
 
-test fn closure_float_return_through_alias_holds_a_float() {
+test "closure float return through alias holds a float" {
     h := fn() -> F: 3.0
     assert h() / 2 == 1.5
 }
@@ -57,7 +57,7 @@ fn viabound[T: P](t: T) -> float {
     return t.m(1.0)
 }
 
-test fn protocol_receiver_takes_a_float_arg() {
+test "protocol receiver takes a float arg" {
     p: P = S()
     assert p.m(1.0) / 2 == 0.5
     assert viabound(S()) / 2 == 0.5
@@ -73,7 +73,7 @@ struct SQ(Q) {
     }
 }
 
-test fn protocol_receiver_takes_a_float_list_element() {
+test "protocol receiver takes a float list element" {
     q: Q = SQ()
     assert q.n([1.0, 2.0]) / 2 == 0.5
 }
@@ -90,7 +90,7 @@ struct GS[T](P2[T]) {
     }
 }
 
-test fn protocol_receiver_takes_a_float_arg_through_generic_witness() {
+test "protocol receiver takes a float arg through generic witness" {
     p2: P2[float] = GS(1.0)
     assert p2.m2(1.0) / 2 == 0.5
 }

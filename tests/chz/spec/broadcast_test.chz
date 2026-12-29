@@ -1,8 +1,8 @@
 # TICKET-288 — `std.concurrency.broadcast`: a pub/sub channel with the tokio `broadcast` contract.
 # One test per contract line of the ticket; line 6 (worker counts) is this file run at
 # `CHEZZI_THREADS` 1, 2 and the default. Every assertion holds at every worker count. Two tests drop
-# values across tasks: `a_slow_subscriber_task_counts_every_value_it_missed` asserts the lag
-# invariant, and `a_reader_that_drains_during_a_send_never_loses_the_newest_value` asserts the
+# values across tasks: `a slow subscriber task counts every value it missed` asserts the lag
+# invariant, and `a reader that drains during a send never loses the newest value` asserts the
 # newest value arrives. Neither asserts which values were dropped.
 #
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
@@ -23,7 +23,7 @@ fn take_all(rx: Receiver[int]) -> List[str] {
 }
 
 # 1. A receiver sees every value sent after its subscribe, in send order.
-test fn a_receiver_sees_the_values_sent_after_its_subscribe_in_order() {
+test "a receiver sees the values sent after its subscribe in order" {
     b := Broadcast[int].new(8)
     b.send(0)
     early := b.subscribe()
@@ -38,7 +38,7 @@ test fn a_receiver_sees_the_values_sent_after_its_subscribe_in_order() {
 
 # 2. `send` never blocks on a full mailbox, and every receiver gets the one value, by handle
 # (M3.3; Go `handle/main.go`: `broadcast_shares 2 2`).
-test fn send_never_blocks_and_every_receiver_gets_the_one_value() {
+test "send never blocks and every receiver gets the one value" {
     b := Broadcast[List[int]].new(2)
     a := b.subscribe()
     c := b.subscribe()
@@ -64,7 +64,7 @@ test fn send_never_blocks_and_every_receiver_gets_the_one_value() {
 }
 
 # 3. A receiver that falls behind gets `!Lagged(missed)`, then the oldest value still held.
-test fn a_lagging_receiver_reports_the_missed_count_then_continues() {
+test "a lagging receiver reports the missed count then continues" {
     b := Broadcast[int].new(2)
     rx := b.subscribe()
     for i in 1..6 {
@@ -85,7 +85,7 @@ test fn a_lagging_receiver_reports_the_missed_count_then_continues() {
     assert take_all(rx) == ["lag 1", "7", "8"]
 }
 
-test fn try_recv_reports_the_lag_and_then_the_held_value() {
+test "try recv reports the lag and then the held value" {
     b := Broadcast[int].new(1)
     rx := b.subscribe()
     b.send(1)
@@ -107,7 +107,7 @@ test fn try_recv_reports_the_lag_and_then_the_held_value() {
 }
 
 # 4. `close` ends every `for` after the values already sent; a later send faults.
-test fn close_ends_every_loop_after_the_values_sent() {
+test "close ends every loop after the values sent" {
     b := Broadcast[int].new(4)
     r1 := b.subscribe()
     r2 := b.subscribe()
@@ -138,7 +138,7 @@ fn count_items(xs: Iterable[int!Lagged]) -> int {
 }
 
 # `for` and the `Iterable` bound agree: a receiver is an `Iterable[T!Lagged]`.
-test fn a_receiver_satisfies_the_iterable_bound_that_for_uses() {
+test "a receiver satisfies the iterable bound that for uses" {
     b := Broadcast[int].new(4)
     rx := b.subscribe()
     b.send(1)
@@ -147,7 +147,7 @@ test fn a_receiver_satisfies_the_iterable_bound_that_for_uses() {
     assert count_items(rx) == 2
 }
 
-test fn a_capacity_below_one_faults() {
+test "a capacity below one faults" {
     res := recover {
         Broadcast[int].new(0)
     }
@@ -169,7 +169,7 @@ fn publish(b: Broadcast[int], n: int) {
 }
 
 # 5. Both handles cross `spawn`: a subscriber task and a publisher task share one broadcast.
-test fn a_broadcast_and_its_receivers_cross_spawn() {
+test "a broadcast and its receivers cross spawn" {
     b := Broadcast[int].new(32)
     r1 := b.subscribe()
     r2 := b.subscribe()
@@ -203,7 +203,7 @@ fn sum_into(rx: Receiver[int], total: Channel[int]) {
 }
 
 # 5. A closure handler submitted to an `Executor` runs the subscriber loop in its own task.
-test fn a_receiver_crosses_an_executor_job() {
+test "a receiver crosses an executor job" {
     b := Broadcast[int].new(8)
     rx := b.subscribe()
     total := Channel[int](1)
@@ -244,7 +244,7 @@ fn slow_reader(rx: Receiver[int], got: Channel[List[int]], missed: Channel[int])
 # 3 across tasks. A publisher task sends 2000 values into mailboxes of 4 while a slow subscriber task
 # reads: the values it gets rise strictly, and the missed counts plus the values it got add up to
 # every value sent.
-test fn a_slow_subscriber_task_counts_every_value_it_missed() {
+test "a slow subscriber task counts every value it missed" {
     n := 2000
     b := Broadcast[int].new(4)
     rx := b.subscribe()
@@ -288,7 +288,7 @@ fn publish_two_then_close(b: Broadcast[int]) {
 
 # Decision 4. Two publisher tasks send disjoint values; two subscriber tasks with room for every
 # value get the same list in the same order.
-test fn two_publisher_tasks_reach_every_subscriber_in_one_order() {
+test "two publisher tasks reach every subscriber in one order" {
     b := Broadcast[int].new(400)
     r1 := b.subscribe()
     r2 := b.subscribe()
@@ -330,7 +330,7 @@ fn one_lag_trial() -> List[str] {
 # 3 across tasks. Mailbox of 1, a reader task drains it while the publisher task sends 0, 1 and closes.
 # The reader may drain between the hub's failed `try_send` and its `try_recv`; the newest value must
 # still arrive. Valid runs: `0, 1`, or `lag 1, 1`. A run that ends without `1` lost a value silently.
-test fn a_reader_that_drains_during_a_send_never_loses_the_newest_value() {
+test "a reader that drains during a send never loses the newest value" {
     for t in 0..3000 {
         got := one_lag_trial()
         ok := got == ["0", "1"] or got == ["lag 1", "1"]
@@ -358,7 +358,7 @@ fn shared_publish(b: Broadcast[int], n: int) {
 
 # TICKET-292 rule 1. Two reader tasks share one `Receiver` with room for every value, so the hub
 # drops nothing: each value reaches exactly one reader and no `Lagged` is reported.
-test fn two_tasks_reading_one_receiver_share_each_value_once() {
+test "two tasks reading one receiver share each value once" {
     n := 5000
     b := Broadcast[int].new(n)
     rx := b.subscribe()
@@ -466,7 +466,7 @@ fn small_cap_shared_trial(readers: int) -> str {
 
 # TICKET-292 rules 2 and 3. Readers that share one small mailbox never get a value twice, and a
 # `Lagged` report counts only the values the hub dropped.
-test fn readers_sharing_a_small_mailbox_count_every_value_once() {
+test "readers sharing a small mailbox count every value once" {
     two := small_cap_shared_trial(2)
     assert two == "ok", "2 readers: {two}"
     four := small_cap_shared_trial(4)
@@ -491,7 +491,7 @@ fn blocked_reader(rx: Receiver[int], started: Channel[int]) -> int {
 # the step; `try_recv` returns `None` at once instead of queueing behind it, and the parked reader
 # still gets the next value. (TICKET-289 sealed a std struct's `_` fields, so the test no longer
 # takes the `_lock` token itself; it cannot hold the step while a value is ready.)
-test fn try_recv_returns_none_while_another_reader_is_receiving() {
+test "try recv returns none while another reader is receiving" {
     b := Broadcast[int].new(4)
     rx := b.subscribe()
     got := Channel[int](1)
@@ -558,7 +558,7 @@ fn faulting_nursery_then_rest(b: Broadcast[int], rx: Receiver[int], half: int, n
 
 # TICKET-292 rule 6. A reader cancelled while it waits inside the receive step returns the token:
 # the reader in the other nursery still gets every value the first reader did not take.
-test fn a_reader_cancelled_inside_a_receive_does_not_block_the_other_reader() {
+test "a reader cancelled inside a receive does not block the other reader" {
     n := 1000
     half := 500
     b := Broadcast[int].new(n)
@@ -596,7 +596,7 @@ test fn a_reader_cancelled_inside_a_receive_does_not_block_the_other_reader() {
 
 # `recv` on a closed and drained receiver gives `!BroadcastError.Closed`, every time, with no fault
 # (tokio `broadcast::error::RecvError::Closed`).
-test fn recv_on_a_closed_and_drained_receiver_gives_closed() {
+test "recv on a closed and drained receiver gives closed" {
     b := Broadcast[int].new(2)
     rx := b.subscribe()
     b.close()
@@ -658,7 +658,7 @@ fn try_recv_path_reader(rx: Receiver[int], n: int, taken: AtomicInt, out: Channe
 
 # TICKET-292 rule 4. One reader per receive path (`for`, `recv`, `try_recv`) on one receiver with
 # room for every value: each value reaches exactly one reader and no `Lagged` is reported.
-test fn every_receive_path_shares_one_receiver_without_a_duplicate() {
+test "every receive path shares one receiver without a duplicate" {
     n := 3000
     b := Broadcast[int].new(n)
     rx := b.subscribe()

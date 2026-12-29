@@ -156,7 +156,7 @@ fn sift(primes0: Channel[int], composites: Channel[int], out: Channel[int]) {  #
     }
 }
 
-test fn main_() {
+test "main " {
     # Go: primes := Sieve(), whose body is lifted here.
     # The output values.
     out := Channel[int](10)

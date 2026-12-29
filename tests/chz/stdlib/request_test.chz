@@ -42,7 +42,7 @@ fn _echo(q: http.Request) -> http.Response {
     return r
 }
 
-test fn every_verb_takes_headers_and_a_timeout() {
+test "every verb takes headers and a timeout" {
     _serving(_echo, fn(url: str) {
         h := {"X-A": "1"}
         t := 5000
@@ -69,7 +69,7 @@ test fn every_verb_takes_headers_and_a_timeout() {
     })
 }
 
-test fn a_timeout_ends_each_call() {
+test "a timeout ends each call" {
     l := net.listen("127.0.0.1:0").unwrap()
     defer l.close()
     url := "http://{l.addr().unwrap()}/"
@@ -84,7 +84,7 @@ test fn a_timeout_ends_each_call() {
     assert time.monotonic() - start < 10.0
 }
 
-test fn a_client_sends_its_headers_and_a_call_replaces_them() {
+test "a client sends its headers and a call replaces them" {
     _serving(_echo, fn(url: str) {
         c := request.Client(headers={"X-Key": "old", "X-B": "b"})
         assert c.get(url).unwrap().headers.get("seen") == ?"GET / x-key=old,x-b=b"
@@ -101,7 +101,7 @@ fn _redirects(q: http.Request) -> http.Response {
     return r
 }
 
-test fn follow_redirects_false_gives_the_redirect() {
+test "follow redirects false gives the redirect" {
     _serving(_redirects, fn(url: str) {
         c := request.Client(headers={"X-A": "1"}, follow_redirects=false)
         r := c.get(url).unwrap()
@@ -111,7 +111,7 @@ test fn follow_redirects_false_gives_the_redirect() {
 }
 
 # The rule for a header of a call is the rule for one of the client: `localhost` is another domain.
-test fn a_credential_of_a_client_does_not_go_to_another_domain() {
+test "a credential of a client does not go to another domain" {
     _serving(fn(q: http.Request) -> http.Response {
         return http.text(200, (q.headers.get("authorization") ?? "none") + (q.headers.get("x-a") ?? ""))
     }, fn(target: str) {
@@ -127,7 +127,7 @@ test fn a_credential_of_a_client_does_not_go_to_another_domain() {
     })
 }
 
-test fn text_and_json_read_the_body_or_give_an_error() {
+test "text and json read the body or give an error" {
     _serving(_echo, fn(url: str) {
         assert request.post(url, "{{\"a\": [1]}}").unwrap().json().unwrap() == json.parse("{{\"a\":[1]}}").unwrap()
         assert _why(request.post(url, "{{bad").unwrap().json()) != "no error"
@@ -137,7 +137,7 @@ test fn text_and_json_read_the_body_or_give_an_error() {
 }
 
 # A line break in a name or a value gives an error, and nothing reaches the server.
-test fn a_header_with_a_line_break_is_an_error_before_anything_is_sent() {
+test "a header with a line break is an error before anything is sent" {
     seen := Channel[str](16)
     _serving(fn(q: http.Request) -> http.Response {
         seen.send(q.path)
@@ -155,7 +155,7 @@ test fn a_header_with_a_line_break_is_an_error_before_anything_is_sent() {
 }
 
 # The framing is the body's own: a wrong length made the client wait without end.
-test fn a_framing_header_of_the_caller_is_left_out() {
+test "a framing header of the caller is left out" {
     _serving(_echo, fn(url: str) {
         for h in [{"Content-Length": "10"}, {"content-length": "1"}, {"Transfer-Encoding": "chunked"}] {
             assert request.post(url, "abc", h, 5000).unwrap().text().unwrap() == "abc"
@@ -163,7 +163,7 @@ test fn a_framing_header_of_the_caller_is_left_out() {
     })
 }
 
-test fn get_bytes_gives_the_exact_body() {
+test "get bytes gives the exact body" {
     _raw(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n\xff\xfe\x00PNG\x89", fn(url: str) {
         assert request.get_bytes(url).unwrap() == b"\xff\xfe\x00PNG\x89"
     })
@@ -176,13 +176,13 @@ fn _why[T](r: T!) -> str {
     }
 }
 
-test fn get_bytes_of_an_error_status_names_the_standard_reason() {
+test "get bytes of an error status names the standard reason" {
     _raw(b"HTTP/1.1 404 Nope\r\nContent-Length: 22\r\n\r\n<html>not found</html>", fn(url: str) {
         assert _why(request.get_bytes(url)) == "HTTP 404 Not Found"
     })
 }
 
-test fn a_body_that_stops_early_is_an_error() {
+test "a body that stops early is an error" {
     answer := b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nshort"
     _raw(answer, fn(url: str) { assert _why(request.get(url)).starts_with("failed to read response body") })
     _raw(answer, fn(url: str) { assert _why(request.get_bytes(url)) != "no error" })

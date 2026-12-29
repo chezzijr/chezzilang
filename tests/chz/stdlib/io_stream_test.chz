@@ -73,7 +73,7 @@ fn file_of(name: str, data: bytes) -> io.File! {
     return ?f
 }
 
-test fn a_file_copies_into_a_user_writer() {
+test "a file copies into a user writer" {
     s := Sink()
     assert file_of("fu", b"a\xffb").unwrap().copy_to(s).unwrap() == 3
     assert s.got == b"a\xffb"
@@ -82,7 +82,7 @@ test fn a_file_copies_into_a_user_writer() {
     assert t.got == b"a\xffb"
 }
 
-test fn a_user_reader_copies_into_a_file() {
+test "a user reader copies into a file" {
     for direct in [true, false] {
         p := scratch("uf{direct}")
         defer fs.remove_file(p)
@@ -95,14 +95,14 @@ test fn a_user_reader_copies_into_a_file() {
     }
 }
 
-test fn a_copy_larger_than_one_read() {
+test "a copy larger than one read" {
     data := bytes.from_iter([i % 251 for i in 0..200000])
     s := Sink()
     assert file_of("big", data).unwrap().copy_to(s).unwrap() == 200000
     assert s.got == data
 }
 
-test fn lines_and_whole_reads_on_a_file() {
+test "lines and whole reads on a file" {
     assert [l for l in file_of("l1", TEXT).unwrap().lines()] == LINES
     assert lines_of(file_of("l2", TEXT).unwrap()) == LINES
     assert file_of("l3", TEXT).unwrap().read_all().unwrap() == TEXT
@@ -111,7 +111,7 @@ test fn lines_and_whole_reads_on_a_file() {
     assert r.read_all().unwrap() == TEXT
 }
 
-test fn lines_and_whole_reads_on_a_user_struct() {
+test "lines and whole reads on a user struct" {
     for step in [1, 2, 3, 100] {
         assert [l for l in Drip(TEXT, step).lines()] == LINES, "step {step}"
         assert lines_of(Drip(TEXT, step)) == LINES, "step {step}"
@@ -120,12 +120,12 @@ test fn lines_and_whole_reads_on_a_user_struct() {
     }
 }
 
-test fn read_text_refuses_bytes_that_are_no_text() {
+test "read text refuses bytes that are no text" {
     r := Drip(b"a\xff", 1).read_text()
     assert "{r}".contains("UTF-8"), "{r}"
 }
 
-test fn limit_stops_and_takes_no_byte_more() {
+test "limit stops and takes no byte more" {
     f := file_of("lim", b"0123456789").unwrap()
     assert f.limit(4).read_all().unwrap() == b"0123"
     assert f.limit(0).read_all().unwrap() == b""
@@ -140,7 +140,7 @@ test fn limit_stops_and_takes_no_byte_more() {
     assert s.got == b"abcde"
 }
 
-test fn empty_input() {
+test "empty input" {
     s := Sink()
     assert Drip(b"", 1).copy_to(s).unwrap() == 0
     assert file_of("empty", b"").unwrap().copy_to(s).unwrap() == 0
@@ -150,7 +150,7 @@ test fn empty_input() {
     assert lines_of(file_of("empty2", b"").unwrap()) == []
 }
 
-test fn the_first_error_ends_a_copy() {
+test "the first error ends a copy" {
     s := Sink(room=5)
     r := Drip(b"abcdefgh", 2).copy_to(s)
     assert "{r}" == "!sink full", "{r}"
@@ -167,7 +167,7 @@ test fn the_first_error_ends_a_copy() {
     assert w.n == 1
 }
 
-test fn a_read_error_in_lines_is_a_recoverable_fault() {
+test "a read error in lines is a recoverable fault" {
     r: List[str]! = recover: lines_of(Broken(1))
     assert "{r}".contains("source broke"), "{r}"
     r2: List[str]! = recover: lines_of(Drip(b"ok\n\xff\n", 2))

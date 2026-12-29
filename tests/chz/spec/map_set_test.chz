@@ -5,11 +5,11 @@
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 #
 # Compound-assign / missing-hash fault-path and gc-stress rooting stay in Rust (`recover` ports a
-# missing-key READ fault's message, below — see `missing_key_names_the_key`).
+# missing-key READ fault's message, below — see `missing key names the key`).
 
 # ---- literal, display, insertion order, dup-key-last-wins ----
 
-test fn literal_and_display() {
+test "literal and display" {
     assert "{ {"a": 1, "b": 2} }" == "{{'a': 1, 'b': 2}}", "insertion-ordered display ({{ }} = literal braces)"
     assert "{ {} }" == "{{}}"
     assert {"a": 1, "a": 9} == {"a": 9}, "duplicate key -> last wins"
@@ -17,7 +17,7 @@ test fn literal_and_display() {
 
 # ---- index read / insert / update / compound-assign ----
 
-test fn index_ops() {
+test "index ops" {
     m := {"a": 1, "b": 2}
     assert m["b"] == 2
     m["c"] = 3
@@ -29,7 +29,7 @@ test fn index_ops() {
 
 # ---- a missing-key read names the key it missed (Python `KeyError: 'zz'` shape) ----
 
-test fn missing_key_names_the_key() {
+test "missing key names the key" {
     sm := {"a": 1}
     r1 := recover: sm["zz"]
     match r1 {
@@ -47,7 +47,7 @@ test fn missing_key_names_the_key() {
 
 # ---- methods: len / has / get / keys / values ----
 
-test fn methods() {
+test "methods" {
     m := {"a": 1, "b": 2}
     assert m.len() == 2
     assert m.contains("a") == true
@@ -66,7 +66,7 @@ test fn methods() {
 
 # ---- remove ----
 
-test fn remove() {
+test "remove" {
     m := {"a": 1, "b": 2}
     match m.remove("a") {
         ?v { assert v == 1 }
@@ -82,7 +82,7 @@ test fn remove() {
 
 # ---- key iteration order + int/bool keys ----
 
-test fn keys_iteration() {
+test "keys iteration" {
     m := {"a": 1, "b": 2, "c": 3}
     out: List[str] = []
     for k in m.keys() {
@@ -91,14 +91,14 @@ test fn keys_iteration() {
     assert out == ["a", "b", "c"], "insertion order"
 }
 
-test fn int_and_bool_keys() {
+test "int and bool keys" {
     assert {1: "x", 2: "y"}[2] == "y"
     assert {true: 1, false: 0}[false] == 0
 }
 
 # ---- equality is order-independent, value-sensitive ----
 
-test fn equality() {
+test "equality" {
     assert ({1: 10, 2: 20} == {2: 20, 1: 10}) == true, "order-independent"
     assert ({1: 10} == {1: 99}) == false, "value-sensitive"
     assert ({1: 10} == {1: 10, 2: 20}) == false, "size-sensitive"
@@ -106,7 +106,7 @@ test fn equality() {
 
 # ---- comprehensions ----
 
-test fn comprehensions() {
+test "comprehensions" {
     assert {x: x * x for x in [1, 2, 3]} == {1: 1, 2: 4, 3: 9}
     m := {"a": 1, "b": 2}
     assert {k: v * 10 for k, v in m} == {"a": 10, "b": 20}
@@ -128,7 +128,7 @@ struct P(Eq, Hashable) {
     }
 }
 
-test fn struct_key_map() {
+test "struct key map" {
     m: Map[P, str] = {}
     m[P(1, 2)] = "a"
     m[P(3, 4)] = "b"
@@ -148,7 +148,7 @@ test fn struct_key_map() {
     assert m.len() == 1
 }
 
-test fn struct_set_algebra() {
+test "struct set algebra" {
     a: Set[P] = Set.from_iter([P(1), P(2), P(2), P(3)])   # P(2) deduped by hash
     b: Set[P] = Set.from_iter([P(2), P(3), P(4)])
     assert a.len() == 3
@@ -183,7 +183,7 @@ fn assert_depth_fault[T](r: T!Error, where_: str) {
     }
 }
 
-test fn cyclic_key_faults_everywhere() {
+test "cyclic key faults everywhere" {
     # two DISTINCT self-cyclic keys with the same hash (x=1) -> a candidate collision that
     # forces a structural `==` that never terminates -> the depth cap fires (recoverable).
     a1 := Cyc(1)
@@ -240,7 +240,7 @@ fn assign_map(m: Map[Cyc, int], k: Cyc) {
 
 # ---- positive controls: non-cyclic keys stay byte-identical (no new fault) ----
 
-test fn noncyclic_controls() {
+test "noncyclic controls" {
     # plain scalars
     assert Set.from_iter([1, 2, 3]).contains(2) == true
     assert Set.from_iter([1, 2, 3]).contains(9) == false

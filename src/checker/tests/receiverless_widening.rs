@@ -66,7 +66,7 @@ fn a_qualified_native_constructor_is_not_a_spawn_or_defer_target_rejected() {
 
 /// …and the control the same arm must NOT touch: an ordinary native module FUNCTION is a plain call,
 /// so it stays a legal `defer` target. (That it still RUNS — the other half of check/run agreement —
-/// is `tests/chz/stdlib/math_test.chz::deferred_native_module_fn_runs`.)
+/// is `tests/chz/stdlib/math_test.chz::deferred native module fn runs`.)
 #[test]
 fn a_native_module_function_is_a_defer_target_ok() {
     entry_ok(

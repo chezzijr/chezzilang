@@ -11,7 +11,7 @@ import spawn_module_target_lib
 import spawn_module_target_lib as blib
 
 # A USER module's function, spawned under a `parallel` nursery.
-test fn spawn_user_module_fn() {
+test "spawn user module fn" {
     box := Shared(0)
     parallel {
         spawn spawn_module_target_lib.bump(box, 5)
@@ -20,7 +20,7 @@ test fn spawn_user_module_fn() {
 }
 
 # The same call through an ALIASED import.
-test fn spawn_aliased_module_fn() {
+test "spawn aliased module fn" {
     box := Shared(0)
     parallel {
         spawn blib.bump(box, 7)
@@ -33,7 +33,7 @@ fn bare_spawner(box: Shared[int], done: Channel[int]) {
     spawn spawn_module_target_lib.bump_then_signal(box, 9, done)
 }
 
-test fn spawn_module_fn_without_nursery() {
+test "spawn module fn without nursery" {
     box := Shared(0)
     done := Channel[int]()
     bare_spawner(box, done)
@@ -43,7 +43,7 @@ test fn spawn_module_fn_without_nursery() {
 
 # A NATIVE module's function. `io.write_file` is observable after the nursery joins; the `defer`
 # cleanup is itself a module-qualified defer — the spelling that always worked.
-test fn spawn_native_module_fn() {
+test "spawn native module fn" {
     p := os.temp_dir().str() + "/chz_m24_5_spawn_mod_{os.getpid()}.txt"
     defer fs.remove_file(p)
     parallel {

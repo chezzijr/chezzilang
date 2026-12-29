@@ -39,7 +39,7 @@
 <module>        ::= "EOF" | <topLevelStmts> "EOF"
 <topLevelStmts> ::= <topLevelStmt> | <topLevelStmt> <topLevelStmts>
 <topLevelStmt>  ::= <item> | <stmt> | <attributes> <fnDecl> | <attributes> <structDecl> | <attributes> <enumDecl>
-<item>          ::= <testFnDecl> | <testDecl> | <structDecl> | <enumDecl> | <protocolDecl> | <typeAliasDecl> | <importStmt> | <externDecl> | <nativeDecl> | <nativeStructDecl> | <nativeEnumDecl> | <nativeTypeDecl>
+<item>          ::= <testDecl> | <structDecl> | <enumDecl> | <protocolDecl> | <typeAliasDecl> | <importStmt> | <externDecl> | <nativeDecl> | <nativeStructDecl> | <nativeEnumDecl> | <nativeTypeDecl>
 <stmts>         ::= <stmt> | <stmt> <stmts>
 
 <stmt>         ::= <simpleStmt> | <compoundStmt>
@@ -212,17 +212,12 @@
 <whereEntry>  ::= "IDENT" "COLON" <whereBounds>
 <whereBounds> ::= <whereBound> | <whereBound> "PLUS" <whereBounds>
 <whereBound>  ::= <bound> | "LPAREN" "RPAREN"
-# A `test` modifier before `fn` marks a test (`chezzi test` discovers it). A free `test fn` is an
-# independent test (no params, returns nothing); a `test fn name(self)` in a struct is a suite test.
-# The no-params/only-self + returns-nothing shape is enforced by the checker, not the grammar.
-<testFnDecl> ::= "TEST" <fnDecl>
 # A test is a `test`, its name and a block. The name is a one-line string, not empty; a top-level
 # one is plain, and only a nested one may hold `{x}`. The checker says where a nested test may
 # stand: directly in the body of another test, not in a `spawn` or `defer` block.
 <testDecl>   ::= "TEST" <testName> <braces> "NEWLINE"
 <nestedTest> ::= "TEST" <testName> <braces> "NEWLINE"
 <testName>   ::= "STR"
-<testMethodDecl> ::= "TEST" <methodDecl>
 
 # A parameter may carry a default value (`x: int = expr`). Free `fn` declarations and struct methods
 # accept it; closures and protocol signatures reject it. The default may be any expression that does
@@ -269,10 +264,9 @@
 # The body is zero or more members. An empty struct has a ctor `S()` that takes no args.
 <structBody>    ::= "BLOCKOPEN" <structMembers> "BLOCKCLOSE" "NEWLINE" | "BLOCKOPEN" "BLOCKCLOSE" "NEWLINE"
 <structMembers> ::= <structMember> | <structMember> <structMembers>
-<structMember>  ::= <field> | <methodDecl> | <testMethodDecl>
+<structMember>  ::= <field> | <methodDecl>
                   | <attributes> <field>
                   | <attributes> <methodDecl>
-                  | <attributes> <testMethodDecl>
 # A field may carry a default (`port: int = 8080`), used to fill omitted args in a constructor call.
 # It is any expression, not only a constant literal, and it obeys the same defining-module rules as a
 # parameter default (see <params> above). The "no required field after a default" rule is
@@ -397,7 +391,7 @@
 # construction all stay Rust-wired (the decl is a drift-guarded shape MIRROR). PRELUDE/STD-ONLY (the
 # checker rejects it in a user module) and TOP-LEVEL-only. The body is its variants (`<variant>` — an
 # IDENT with an optional `(typeList)` payload), optionally followed by body-less `native fn` or
-# bodied `fn` methods (variants must precede methods, mirroring `<enumDecl>`); a `test fn` is a parse error.
+# bodied `fn` methods (variants must precede methods, mirroring `<enumDecl>`).
 # A method MUST declare a leading bare `self` as its first parameter — a self-less one is a parse error. The only native enums are `std/prelude.chz`'s `Option[T]`
 # (`Some(T)`/`None`) and `Result[T, E]` (`Ok(T)`/`Err(E)`). A type param may carry a bound via
 # `<typeParams>`.
@@ -419,8 +413,7 @@
 <nativeTypeDecl> ::= "NATIVE" "TYPE" "IDENT" "NEWLINE"
                    | "NATIVE" "TYPE" "IDENT" "ASSIGN" <type> "NEWLINE"
 
-# An enum body is its variants, optionally followed by methods (`fn` only — unlike a struct, an enum
-# may NOT carry `test fn`: enum test suites aren't wired, so the parser rejects them).
+# An enum body is its variants, optionally followed by methods.
 # Methods must come AFTER all variants (the parser rejects a variant after a method).
 <enumDecl> ::= "ENUM" "IDENT" "BLOCKOPEN" <enumMembers> "BLOCKCLOSE" "NEWLINE"
             | "ENUM" "IDENT" <typeParams> "BLOCKOPEN" <enumMembers> "BLOCKCLOSE" "NEWLINE"

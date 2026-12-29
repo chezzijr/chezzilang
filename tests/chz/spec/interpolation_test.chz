@@ -11,7 +11,7 @@
 
 # ---- scanner: quotes and nesting ----
 
-test fn brace_inside_quoted_index() {
+test "brace inside quoted index" {
     # The key is `a}b`. EVERY Chezzi string interpolates (there is no `f` prefix), so the nested
     # literal spells a literal brace `}}` too. The point here is the fragment SCANNER: it stays
     # inside `'…'` instead of cutting the fragment at the first quoted `}`.
@@ -19,18 +19,18 @@ test fn brace_inside_quoted_index() {
     assert "val = {d['a}}b']}" == "val = 7"
 }
 
-test fn brace_inside_quoted_index_with_spec() {
+test "brace inside quoted index with spec" {
     d := {"a}}b": 7}
     assert "{d['a}}b']:>3}" == "  7"
 }
 
-test fn nested_string_literal_in_fragment() {
+test "nested string literal in fragment" {
     n := 5
     # Chezzi interpolates every string, so the nested literal interpolates too (no `f` prefix here).
     assert "outer {'inner {n}'}" == "outer inner 5"
 }
 
-test fn three_nesting_levels_still_render() {
+test "three nesting levels still render" {
     # `desugar` re-enters its own expression walk on each parsed fragment, which is what makes
     # `parser::MAX_AST_DEPTH` a GLOBAL bound (W7-50: before that, each level bought a fresh budget
     # and three deep levels SIGABRTed `chezzi run`). Shallow here on purpose — the depth REFUSAL is
@@ -44,15 +44,15 @@ test fn three_nesting_levels_still_render() {
     assert "{ "{ 1+1 }".len() }" == "1"
 }
 
-test fn set_literal_in_fragment() {
+test "set literal in fragment" {
     assert "{ {1, 2}.len() }" == "2"
 }
 
-test fn map_literal_in_fragment() {
+test "map literal in fragment" {
     assert "{ {'a': 1}['a'] }" == "1"
 }
 
-test fn spec_fill_char_may_be_a_quote_or_bracket() {
+test "spec fill char may be a quote or bracket" {
     # Past the top-level `:` the fragment is literal SPEC text, so the scanner's quote/bracket
     # tracking must stop there — `'`, `(` and `)` are legal fill chars (CPython prints the same).
     x := 7
@@ -63,7 +63,7 @@ test fn spec_fill_char_may_be_a_quote_or_bracket() {
     assert "{x:\">5}" == "\"\"\"\"7"
 }
 
-test fn colon_in_quoted_key_is_not_a_spec() {
+test "colon in quoted key is not a spec" {
     m := {"a:b": 4}
     assert "{m['a:b']}" == "4"
     assert "{m['a:b']:>3}" == "  4"
@@ -104,36 +104,36 @@ struct Counter {
     }
 }
 
-test fn fragment_free_fn_default() {
+test "fragment free fn default" {
     assert "{with_default(1)}" == "3"
     assert "{with_default(1, 10)}" == "11"
 }
 
-test fn fragment_named_args() {
+test "fragment named args" {
     assert "{sub(y=1, x=10)}" == "9"
     assert "{sub(x=10, y=1)}" == "9"
     assert "{with_default(b=10, a=1)}" == "11"
 }
 
-test fn fragment_struct_ctor_default() {
+test "fragment struct ctor default" {
     assert "{Point(x=1).y}" == "5"
 }
 
-test fn fragment_method_default() {
+test "fragment method default" {
     c := Counter(v=1)
     assert "{c.bump(2)}" == "6"
 }
 
-test fn fragment_variadic() {
+test "fragment variadic" {
     assert "{sum_all(1, 2, 3)}" == "6"
     assert "{sum_all()}" == "0"
 }
 
-test fn fragment_nested_call_defaults() {
+test "fragment nested call defaults" {
     assert "{with_default(with_default(1))}" == "5"
 }
 
-test fn fragment_local_shadows_fn_name() {
+test "fragment local shadows fn name" {
     # A local binding shadows the module fn, so the call is a plain closure call — normalization
     # must NOT splice `with_default`'s default into it. Same rule inside a string as outside.
     with_default := fn(a: int) -> int: a * 100
@@ -148,19 +148,19 @@ test fn fragment_local_shadows_fn_name() {
 # assertions over exactly the shapes that position has to reason about: an escape that is many
 # source chars for one content char, a hole spanning a real newline, and `{{`/`}}`.
 
-test fn an_astral_escape_before_a_fragment_renders() {
+test "an astral escape before a fragment renders" {
     n := 7
     assert "\u{1F600}{n}" == "😀7"
     assert "a\u{1F600}b{n}c" == "a😀b7c"
 }
 
-test fn a_fragment_spanning_a_real_newline_renders() {
+test "a fragment spanning a real newline renders" {
     x := 2
     assert """{[1,
 x]}""" == "[1, 2]"
 }
 
-test fn doubled_braces_adjacent_to_a_fragment_render() {
+test "doubled braces adjacent to a fragment render" {
     # (The expected sides double their braces too — there is no `f` prefix in Chezzi, so EVERY
     # string literal interpolates.)
     n := 7
@@ -170,14 +170,14 @@ test fn doubled_braces_adjacent_to_a_fragment_render() {
     assert "{{{n}" == "{{7"
 }
 
-test fn a_bare_int_literal_hole_does_not_eat_a_regex_quantifier() {
+test "a bare int literal hole does not eat a regex quantifier" {
     # W8-1: interpolation is always on, so `{4}` in a would-be regex pattern is read as a hole
     # and silently rendered as digits instead of surviving as a literal `{4}` quantifier.
     p := "\\d{4}-\\d{2}"
     assert p == r"\d{4}-\d{2}"
 }
 
-test fn a_digit_hole_is_literal_but_a_named_hole_is_not() {
+test "a digit hole is literal but a named hole is not" {
     # A digit hole between two letters survives verbatim too.
     assert "a{4}b" == "a{4}b"
     n := 4

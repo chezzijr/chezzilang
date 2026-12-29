@@ -204,7 +204,7 @@ fn a_cancelled_task_ends_a_read_that_waits() {
 fn the_time_limit_of_a_test_ends_a_read_that_waits() {
     let (url, server) = stuck();
     let src = format!(
-        "import std.request\ntest fn waits() {{\n    r := request.stream(\"GET\", \"{url}\").unwrap()\n    _ := r.body.read_all()\n}}\n"
+        "import std.request\ntest \"waits\" {{\n    r := request.stream(\"GET\", \"{url}\").unwrap()\n    _ := r.body.read_all()\n}}\n"
     );
     let out = chezzi("limit", &["test", "--timeout=1000"], &src);
     let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
@@ -268,7 +268,7 @@ fn a_fault_of_a_sibling_ends_a_held_call() {
 fn the_time_limit_of_a_test_ends_a_held_call() {
     let (url, server) = silent();
     let src =
-        format!("import std.request\ntest fn waits() {{\n    _ := request.get(\"{url}\")\n}}\n");
+        format!("import std.request\ntest \"waits\" {{\n    _ := request.get(\"{url}\")\n}}\n");
     let out = chezzi("held_limit", &["test", "--timeout=300"], &src);
     let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
     assert!(text.contains("TIMED-OUT waits"), "{text}");

@@ -465,7 +465,7 @@ impl Vm {
     }
 
     /// THE fault of a failed `assert`, with its comparison's text if that rendered: its operands
-    /// and `msg` leave the stack. The one site that flags an assert failure: the `test fn` runner
+    /// and `msg` leave the stack. The one site that flags an assert failure: the test runner
     /// buckets it as FAIL, every other fault (`is_assert: false`) as ERROR.
     pub(super) fn assert_fault(&mut self, cmp_text: Option<String>, span: Span) -> RuntimeError {
         let (has_msg, cmp) = self.assert_op();

@@ -68,7 +68,7 @@ _w74pair := _w74mk()
 _w74cyc := _w74pair.it
 _w74size := _w74pair.size
 
-# W7-4 REVIEW — fixtures for `spawn_passes_a_deep_arg_and_a_cyclic_capture_by_handle` (below): a
+# W7-4 REVIEW — fixtures for `spawn passes a deep arg and a cyclic capture by handle` (below): a
 # struct chain deeper than the 10000 structural cap, and a generator parked on a reference cycle
 # through the module-global list it reads.
 struct _W74Deep {
@@ -97,7 +97,7 @@ fn _w74gen() -> Iterator[int] {
 # M3.2: a channel moves the closures themselves, so the received pair writes the sender's one
 # binding (Go `closures.go`, M3.2 report: `one_binding 2 2`). One binding per crossing is also
 # observable where a box call's result runs over fresh state (`sole` captures).
-test fn channel_send_keeps_one_binding() {
+test "channel send keeps one binding" {
     c := make()
     c.inc()
     assert c.get() == 1
@@ -116,7 +116,7 @@ test fn channel_send_keeps_one_binding() {
 
 # The pair reached through a STRUCT FIELD after crossing (same cell, two field-held closures).
 # Go (`closures.go`): `struct_field 1`.
-test fn struct_field_keeps_one_binding() {
+test "struct field keeps one binding" {
     ch := Channel[Ctr](1)
     ch.send(make())
     d := ch.recv() else: panic("ch closed")
@@ -131,7 +131,7 @@ test fn struct_field_keeps_one_binding() {
 
 # A cursor carrying both closures, through a channel: the closures themselves (Go `closures.go`:
 # `cursor 1`).
-test fn cursor_keeps_one_binding() {
+test "cursor keeps one binding" {
     ch := Channel[Iterator[fn() -> int]](1)
     ch.send(pair_cursor())
     fs: List[fn() -> int] = []
@@ -152,7 +152,7 @@ test fn cursor_keeps_one_binding() {
 
 # M3.3: a `Shared` box holds the closures themselves, so `get` hands out the one binding (Go
 # `closures.go`, M3.3 report: `box_route_same_task 3`).
-test fn shared_keeps_one_binding() {
+test "shared keeps one binding" {
     box := concurrency.Shared(make())
     d := box.get()
     d.inc()
@@ -162,7 +162,7 @@ test fn shared_keeps_one_binding() {
 
 # The cross-task counterpart: M3.2 moves the closures into the other task by handle, so the
 # receiving task's write lands on the sender's binding (Go `closures.go`: `other_task no-fault 1`).
-test fn channel_send_to_a_different_task_shares_the_binding() {
+test "channel send to a different task shares the binding" {
     c := make()
     ch := Channel[Ctr](1)
     done := Channel[str](1)
@@ -186,7 +186,7 @@ test fn channel_send_to_a_different_task_shares_the_binding() {
 
 # `spawn f(g, h)` — two closures arriving as two SEPARATE spawn args: the task's write through one
 # lands on the parent's one binding (M3.4).
-test fn spawn_named_args_keep_one_binding() {
+test "spawn named args keep one binding" {
     c := make()
     r := Channel[str](1)
     fn work(i: fn(), g: fn() -> int, out: Channel[str]) {
@@ -207,7 +207,7 @@ test fn spawn_named_args_keep_one_binding() {
 }
 
 # `spawn` block with TWO separate captured locals over one cell — one binding, from inside the block.
-test fn spawn_block_two_captures_keeps_one_binding() {
+test "spawn block two captures keeps one binding" {
     c := make()
     gi := c.inc
     gg := c.get
@@ -230,7 +230,7 @@ test fn spawn_block_two_captures_keeps_one_binding() {
 
 # M3.1: two module globals over one factory-local cell are the run's closures, so a task's write
 # through one lands and the other reads it, in the task and in the parent. Go: +1 both ways.
-test fn module_global_snapshot_keeps_one_binding() {
+test "module global snapshot keeps one binding" {
     before := _w74g()
     r := Channel[str](1)
     seen := Channel[int](1)
@@ -255,7 +255,7 @@ test fn module_global_snapshot_keeps_one_binding() {
 
 # W7-4 — a module global beside a cycle-parked generator (see `_w74mk` above): the task calls the
 # sibling closure over the same local, which reads the run's one copy (M3.1).
-test fn discarded_snapshot_walk_rolls_back_its_cell_ids() {
+test "discarded snapshot walk rolls back its cell ids" {
     r := Channel[int](1)
     parallel {
         spawn {
@@ -268,7 +268,7 @@ test fn discarded_snapshot_walk_rolls_back_its_cell_ids() {
 # FENCE — TICKET-100 inverted the DATA DAG rule: an acyclic alias reached twice is now ONE object on
 # the far side, same as a cell (docs/reference/concurrency/). Goes red if a store ever stops back-referencing
 # an off-stack alias.
-test fn data_dag_alias_is_one_object() {
+test "data dag alias is one object" {
     xs := [1]
     pair := [xs, xs]
     ch := Channel[List[List[int]]](1)
@@ -281,7 +281,7 @@ test fn data_dag_alias_is_one_object() {
 
 # FENCE — two tasks in turn over one captured binding: the first task's write lands on the parent's
 # cell, and the second task and the parent read it (M3.4, Go `separate_tasks 1 1`).
-test fn separate_tasks_share_the_parents_binding() {
+test "separate tasks share the parents binding" {
     c := make()
     r := Channel[str](1)
     r2 := Channel[int](1)
@@ -310,7 +310,7 @@ test fn separate_tasks_share_the_parents_binding() {
 # W7-4c — a task-local binding of a module global's closure and the global itself are one
 # binding: the task's `_w74i()` writes and its `gg()` reads the same cell (M3.1: the run's). Go:
 # the read sees the write.
-test fn module_global_plus_local_capture_shares_its_binding() {
+test "module global plus local capture shares its binding" {
     before := _w74g()
     r := Channel[str](2)
     parallel {
@@ -336,7 +336,7 @@ test fn module_global_plus_local_capture_shares_its_binding() {
 # hit a host PANIC; each view must still return its closure. M3.3: every view returns the closures
 # themselves, by handle, so a write through `inc` lands on the one `n`, view after view (Go: a
 # closure read out of a guarded slice is the closure itself).
-test fn rwshared_views_over_sibling_closures() {
+test "rwshared views over sibling closures" {
     n := 0
     fn inc() -> int {
         n = n + 1
@@ -380,7 +380,7 @@ test fn rwshared_views_over_sibling_closures() {
 
 # FENCE — TICKET-100: one object across two SEPARATE spawn args: the task's write lands on the
 # parent's list (M3.4, Go `data_dag_alias_across_args [1 2]`).
-test fn data_dag_alias_across_spawn_args_lands() {
+test "data dag alias across spawn args lands" {
     xs := [1]
     r := Channel[str](1)
     fn work(a: List[int], b: List[int], out: Channel[str]) {
@@ -407,7 +407,7 @@ test fn data_dag_alias_across_spawn_args_lands() {
 # so the queued writer wins the window: reproduced at every thread count). M3.3: a view reads the
 # live container by handle, so it never needs a second read. The reader's `at(1)` copy is its own
 # binding either way; what is asserted is that the program completes at all.
-test fn rwshared_view_survives_a_concurrent_writer() {
+test "rwshared view survives a concurrent writer" {
     n := 0
     fn inc() -> int {
         n = n + 1
@@ -448,7 +448,7 @@ test fn rwshared_view_survives_a_concurrent_writer() {
 # W7-4 REVIEW (charge 3) — M3.4: a spawn walks none of its values, so an arg deeper than the
 # structural cap and a callee capture that is a generator in a reference cycle both pass by handle
 # and the task runs (Go hands a goroutine any pointer).
-test fn spawn_passes_a_deep_arg_and_a_cyclic_capture_by_handle() {
+test "spawn passes a deep arg and a cyclic capture by handle" {
     it := _w74gen()
     _w74hold.push(it)
     for x in it {

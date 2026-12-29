@@ -49,12 +49,12 @@ GOLDEN := [
     "fault: string pad capacity overflow",
 ]
 
-test fn alloc_faults_in_the_entry_task() {
+test "alloc faults in the entry task" {
     got := [outcome(op) for op in ops()]
     assert got == GOLDEN, "{got}"
 }
 
-test fn alloc_faults_in_a_spawned_task() {
+test "alloc faults in a spawned task" {
     out := Channel[List[str]](1)
     parallel {
         spawn {

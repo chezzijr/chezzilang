@@ -1,13 +1,13 @@
 # tests/chz/stdlib/fault_contracts_test.chz — pins the second-round rows of the std fault contract
 # "Which failures fault, and why they are not `T!E`s".
 #
-# Each `test fn` below is the exact program that MEASURED the message quoted in the docs table (B2,
+# Each test below is the exact program that MEASURED the message quoted in the docs table (B2,
 # 2026-08-18) — every assert is byte-for-byte what the binary printed, not a message read off source.
 # Where a message embeds a value (`got 7`, `len 3`), the whole string is asserted, so a later change
 # that silently drops the operand from the message fails this suite, not just the docs.
 #
 # Three rows from that table CANNOT be pinned here and are skipped with a comment below instead of a
-# `test fn`:
+# test:
 #   * `ffi.load_*`/`ffi.free` on a bad pointer — a SIGSEGV, not a recoverable Chezzi fault. There is
 #     nothing for `recover` to catch, and a test that triggered it would kill the runner.
 #   * `crypto.token_hex`/`crypto.secure_bytes`/`uuid.v4` entropy-unavailable — there is no way to force
@@ -28,7 +28,7 @@ import std.datetime as dt
 import std.os
 import Atomic, AtomicInt from std.concurrency
 
-test fn range_faults() {
+test "range faults" {
     r1 := recover: List.from_iter((0..5).by(0))
     match r1 {
         ?_ { assert false, "step 0 must fault" }
@@ -48,7 +48,7 @@ test fn range_faults() {
     }
 }
 
-test fn math_number_theory_overflow() {
+test "math number theory overflow" {
     r1 := recover: math.lcm(9223372036854775807, 9223372036854775806)
     match r1 {
         ?_ { assert false, "lcm must overflow i64" }
@@ -66,7 +66,7 @@ test fn math_number_theory_overflow() {
     }
 }
 
-test fn math_trunc_faults() {
+test "math trunc faults" {
     r1 := recover: math.trunc(math.NAN)
     match r1 {
         ?_ { assert false, "trunc(NaN) must fault" }
@@ -85,7 +85,7 @@ test fn math_trunc_faults() {
     }
 }
 
-test fn math_divmod_zero_faults() {
+test "math divmod zero faults" {
     r := recover: math.divmod(10, 0)
     match r {
         ?_ { assert false, "divmod by zero must fault" }
@@ -93,7 +93,7 @@ test fn math_divmod_zero_faults() {
     }
 }
 
-test fn list_sum_overflow_faults() {
+test "list sum overflow faults" {
     r := recover: [9223372036854775807, 1].sum()
     match r {
         ?_ { assert false, "sum overflow must fault" }
@@ -101,7 +101,7 @@ test fn list_sum_overflow_faults() {
     }
 }
 
-test fn string_repeat_overflow_faults() {
+test "string repeat overflow faults" {
     # receiver method form
     r1 := recover: "ab".repeat(9223372036854775807)
     match r1 {
@@ -115,7 +115,7 @@ test fn string_repeat_overflow_faults() {
     }
 }
 
-test fn string_pad_left_faults() {
+test "string pad left faults" {
     r1 := recover: "a".pad_left(4, "")
     match r1 {
         ?_ { assert false, "empty fill must fault" }
@@ -147,7 +147,7 @@ test fn string_pad_left_faults() {
 
 # `pad_right` is the mirror (CPython `str.ljust`): same guards, fill after the text. Each expected value
 # below is CPython 3.14's `ljust` output (a multi-char fill has no CPython twin; it mirrors `pad_left`).
-test fn string_pad_right_mirrors_pad_left() {
+test "string pad right mirrors pad left" {
     w := 6
     assert "ab".pad_right(w, " ") == "ab    "
     assert "ab".pad_right(6, " ") == "ab    "
@@ -167,7 +167,7 @@ test fn string_pad_right_mirrors_pad_left() {
     }
 }
 
-test fn string_split_rsplit_empty_sep_faults() {
+test "string split rsplit empty sep faults" {
     r1 := recover: "abc".split("")
     match r1 {
         ?_ { assert false, "empty sep must fault" }
@@ -180,7 +180,7 @@ test fn string_split_rsplit_empty_sep_faults() {
     }
 }
 
-test fn crypto_token_hex_out_of_range_faults() {
+test "crypto token hex out of range faults" {
     r1 := recover: crypto.token_hex(-1)
     match r1 {
         ?_ { assert false, "negative n must fault" }
@@ -193,7 +193,7 @@ test fn crypto_token_hex_out_of_range_faults() {
     }
 }
 
-test fn datetime_days_in_month_faults() {
+test "datetime days in month faults" {
     r1 := recover: dt.days_in_month(2024, 0)
     match r1 {
         ?_ { assert false, "month 0 must fault" }
@@ -206,7 +206,7 @@ test fn datetime_days_in_month_faults() {
     }
 }
 
-test fn datetime_weekday_name_faults() {
+test "datetime weekday name faults" {
     r1 := recover: dt.weekday_name(-1)
     match r1 {
         ?_ { assert false, "wd -1 must fault" }
@@ -219,7 +219,7 @@ test fn datetime_weekday_name_faults() {
     }
 }
 
-test fn datetime_fdiv_fmod_zero_faults() {
+test "datetime fdiv fmod zero faults" {
     r1 := recover: dt.fdiv(10, 0)
     match r1 {
         ?_ { assert false, "fdiv by zero must fault" }
@@ -232,7 +232,7 @@ test fn datetime_fdiv_fmod_zero_faults() {
     }
 }
 
-test fn datetime_to_uint_overflow_faults() {
+test "datetime to uint overflow faults" {
     r := recover: dt.to_uint("999999999999999999999999999999")
     match r {
         ?_ { assert false, "long digit string must overflow i64" }
@@ -240,7 +240,7 @@ test fn datetime_to_uint_overflow_faults() {
     }
 }
 
-test fn atomic_add_sub_overflow_faults() {
+test "atomic add sub overflow faults" {
     a := Atomic(9223372036854775807)
     r1 := recover: a.add(1)
     match r1 {
@@ -261,7 +261,7 @@ test fn atomic_add_sub_overflow_faults() {
     }
 }
 
-test fn channel_send_closed_faults_recv_closed_errors() {
+test "channel send closed faults recv closed errors" {
     ch := Channel[int]()
     ch.close()
     r1 := recover: ch.send(1)
@@ -278,7 +278,7 @@ test fn channel_send_closed_faults_recv_closed_errors() {
     }
 }
 
-test fn json_stringify_faults() {
+test "json stringify faults" {
     r1 := recover: json.stringify(json.Json.Num(math.NAN))
     match r1 {
         ?_ { assert false, "NaN must fault" }
@@ -302,7 +302,7 @@ test fn json_stringify_faults() {
     }
 }
 
-test fn flag_registered_twice_faults() {
+test "flag registered twice faults" {
     fs := flag.new()
     _ := fs.int("count", 1, "first")
     # Go: "flag redefined". The second handle would cut the first one off from `parse`.
@@ -316,7 +316,7 @@ test fn flag_registered_twice_faults() {
 # `os.setenv` is the "swallow" direction, not a fault — it never validates its key/value (it writes an
 # in-process Map, not the real OS environment), so a key Python/Go would reject is silently accepted.
 # Pinning the SILENCE, not a message.
-test fn os_setenv_never_faults_on_a_bad_key() {
+test "os setenv never faults on a bad key" {
     r := recover: os.setenv("BAD=KEY", "v")
     match r {
         ?_ { assert true }

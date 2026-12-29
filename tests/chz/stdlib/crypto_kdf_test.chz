@@ -77,7 +77,7 @@ fn parameter_faults() {
     assert err_text(crypto.aead_seal(b"01234567890123456789012345678901", b"12345678", b"", b"")) == "aead_seal: nonce must be 12 bytes, got 8"
 }
 
-test fn ct_eq_matches_equal_lengths_and_rejects_others() {
+test "ct eq matches equal lengths and rejects others" {
     assert crypto.ct_eq(b"abc", b"abc")
     assert not crypto.ct_eq(b"abc", b"abd")
     assert not crypto.ct_eq(b"\x00\x00", b"\x00\x01")
@@ -85,18 +85,18 @@ test fn ct_eq_matches_equal_lengths_and_rejects_others() {
     assert crypto.ct_eq(b"", b"")
 }
 
-test fn pbkdf2_sha256_matches_rfc7914() {
+test "pbkdf2 sha256 matches rfc7914" {
     expect_ok(pbkdf2_vectors())
 }
 
-test fn argon2id_matches_the_reference_kat_and_verifies() {
+test "argon2id matches the reference kat and verifies" {
     expect_ok(argon2id_vectors())
 }
 
-test fn aead_matches_rfc8439_and_rejects_tamper() {
+test "aead matches rfc8439 and rejects tamper" {
     expect_ok(aead_rfc8439_vector())
 }
 
-test fn invalid_parameters_fault_recoverably() {
+test "invalid parameters fault recoverably" {
     parameter_faults()
 }

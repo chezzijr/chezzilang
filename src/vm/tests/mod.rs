@@ -94,7 +94,6 @@ pub(crate) fn empty_program() -> Program {
         task_entry: 0,
         cffi_defs: vec![],
         tests: vec![],
-        suites: vec![],
         nested_tests: Default::default(),
     }
 }

@@ -25,7 +25,7 @@ fn first_run(pat: str, s: str) -> str!Error {
     }
 }
 
-test fn a_local_match_is_its_own_type_beside_regex_match() {
+test "a local match is its own type beside regex match" {
     m := Match(5)
     assert m.x == 5
     match first_run("a+", "baaa") {
@@ -34,7 +34,7 @@ test fn a_local_match_is_its_own_type_beside_regex_match() {
     }
 }
 
-test fn an_aliased_box_constructs_and_annotates() {
+test "an aliased box constructs and annotates" {
     b: Box[int] = Box(1)
     b.update(fn(v): v + 1)
     assert b.get() == 2
@@ -42,7 +42,7 @@ test fn an_aliased_box_constructs_and_annotates() {
     assert n.load() == 3
 }
 
-test fn timer_is_an_ordinary_function() {
+test "timer is an ordinary function" {
     f := time.timer
     assert f(1).recv() == ?()
     assert after(1).recv() == ?()
@@ -64,7 +64,7 @@ extern "libc" {
     fn realpath(p: str, out: ffi.ptr) -> ffi.owned_str
 }
 
-test fn an_ffi_type_marshals_under_every_spelling() {
+test "an ffi type marshals under every spelling" {
     assert strdup("hi") == "hi"
     assert abs(-3) == 3
     assert strndup("hello", 2) == "he"

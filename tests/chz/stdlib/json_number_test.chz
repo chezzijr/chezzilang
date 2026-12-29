@@ -9,7 +9,7 @@ struct Pt {
     y: str
 }
 
-test fn parse_keeps_integers_exact() {
+test "parse keeps integers exact" {
     match json.parse("9223372036854775000") {
         ?j { assert json.stringify(j) == "9223372036854775000" }
         !e { assert false, "expected Ok: " + e.error() }
@@ -36,7 +36,7 @@ test fn parse_keeps_integers_exact() {
     }
 }
 
-test fn parse_error_names_the_exact_spot() {
+test "parse error names the exact spot" {
     match json.parse(r'{"a": 1,
  "b": }') {
         ?_ { assert false, "expected a parse Err" }
@@ -53,7 +53,7 @@ test fn parse_error_names_the_exact_spot() {
     }
 }
 
-test fn multi_char_token_errors_name_the_token_start() {
+test "multi char token errors name the token start" {
     # TICKET-057: a multi-character token's an error must name where the token STARTED, matching
     # CPython's json.loads, not where the scanner stopped. `"hello (unterminated) starts at
     # char 0; CPython: "Unterminated string starting at: line 1 column 1 (char 0)".
@@ -69,7 +69,7 @@ test fn multi_char_token_errors_name_the_token_start() {
     }
 }
 
-test fn number_shape_errors_name_the_token_start() {
+test "number shape errors name the token start" {
     # TICKET-057: a malformed fraction/exponent names the `.`/`e` it started at, not where the
     # scanner stopped. Positions are CPython 3.14.7's own, measured 2026-09-04.
     match json.parse("[1.]") {
@@ -96,7 +96,7 @@ test fn number_shape_errors_name_the_token_start() {
     }
 }
 
-test fn single_char_token_error_positions_do_not_move() {
+test "single char token error positions do not move" {
     # TICKET-057: these single-character error positions are unaffected by the fix and must stay
     # byte-identical, measured on the pre-fix release binary 2026-09-04.
     match json.parse("") {
@@ -129,7 +129,7 @@ test fn single_char_token_error_positions_do_not_move() {
     }
 }
 
-test fn encode_covers_the_value_shapes() {
+test "encode covers the value shapes" {
     assert json.encode(42) == "42"
     assert json.encode(9223372036854775000) == "9223372036854775000"
     assert json.encode(1.5) == "1.5"
@@ -140,7 +140,7 @@ test fn encode_covers_the_value_shapes() {
     assert json.encode(Pt(1, "b")) == "{{\"x\":1,\"y\":\"b\"}}"
 }
 
-test fn encode_faults_on_a_non_encodable_value() {
+test "encode faults on a non encodable value" {
     res: int! = ?1
     r1 := recover: json.encode(res)
     match r1 {

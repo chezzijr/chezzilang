@@ -38,7 +38,7 @@ struct AliasedOne(LibSchema) {
     id: int
 }
 
-test fn a_local_schema_does_not_steal_the_imported_trigger() {
+test "a local schema does not steal the imported trigger" {
     assert LocalOne(1).dump() == "from local"
     assert DottedOne(2).dump() == "from lib"
     assert AliasedOne(3).dump() == "from lib"

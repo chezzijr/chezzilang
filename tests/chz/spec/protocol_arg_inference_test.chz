@@ -52,19 +52,19 @@ fn second_of[A, B, T: Pair[A, B]](x: T) -> B {
     return x.second()
 }
 
-test fn recovers_the_bound_arg_from_the_witnessing_method() {
+test "recovers the bound arg from the witnessing method" {
     # The result is the CONCRETE type, not an Unknown that merely stops the complaint — the
     # arithmetic and the str method are what a laundered Unknown would sail through.
     assert produce_as(IntProducer()) + 1 == 8
     assert produce_as(StrProducer()).upper() == "HI"
 }
 
-test fn recovers_every_param_independently() {
+test "recovers every param independently" {
     assert first_of(P()) + 1 == 2
     assert second_of(P()).len() == 3
 }
 
-test fn recovery_also_works_on_the_generic_method_path() {
+test "recovery also works on the generic method path" {
     # This path has no annotation-seeding at all, so before the recovery only turbofish worked
     # here — a result annotation could not pin `R`.
     w := Wrapper()
@@ -72,7 +72,7 @@ test fn recovery_also_works_on_the_generic_method_path() {
     assert w.produce_as(StrProducer()).len() == 2
 }
 
-test fn explicit_type_arguments_still_win() {
+test "explicit type arguments still win" {
     assert produce_as[int, IntProducer](IntProducer()) == 7
     assert Wrapper().produce_as[str, StrProducer](StrProducer()) == "hi"
 }
@@ -89,7 +89,7 @@ struct Taker {
     }
 }
 
-test fn a_result_annotation_pins_the_param_on_the_method_path() {
+test "a result annotation pins the param on the method path" {
     # The method path had no annotation seeding at all before: this reported a false conformance
     # error PLUS "cannot assign R to variable of type int". Only a turbofish worked.
     v: int = Taker().take(IntProducer())
@@ -98,7 +98,7 @@ test fn a_result_annotation_pins_the_param_on_the_method_path() {
     assert s == "hi"
 }
 
-test fn method_and_free_fn_agree() {
+test "method and free fn agree" {
     assert produce_as(IntProducer()) == Taker().take(IntProducer())
     assert produce_as(StrProducer()) == Taker().take(StrProducer())
 }
@@ -107,7 +107,7 @@ fn empty_of[T]() -> List[T] {
     return []
 }
 
-test fn a_generic_empty_producer_is_typed_by_its_binding() {
+test "a generic empty producer is typed by its binding" {
     # The annotation supplies the type on the binding line (a local `xs := empty_of()` would stay
     # open until scope end; a global still needs the annotation).
     xs: List[int] = empty_of()
@@ -120,7 +120,7 @@ test fn a_generic_empty_producer_is_typed_by_its_binding() {
     assert ys == ["a"]
 }
 
-test fn the_generic_producer_matches_the_literal() {
+test "the generic producer matches the literal" {
     a: List[int] = empty_of()
     a.push(7)
     b: List[int] = []
@@ -132,7 +132,7 @@ fn take_strs(xs: List[str]) -> int {
     return xs.len()
 }
 
-test fn passing_into_a_concrete_parameter_pins_the_element() {
+test "passing into a concrete parameter pins the element" {
     # Passing an unrefined empty collection into a concrete slot is a USE, so it pins the element
     # exactly as a first `push` would — a later, agreeing push is fine and the list stays homogeneous.
     # NOTE: agreeing uses alone do NOT test the pin (they pass whether or not it happens); the
@@ -173,7 +173,7 @@ struct StrPopper(Popper[str?]) {
     }
 }
 
-test fn a_user_witness_recovers_the_arg() {
+test "a user witness recovers the arg" {
     # NOMINAL: a built-in never satisfies a USER protocol, so the witness is a user type that
     # LISTS the protocol. The recovery reads its `pop` return and pins `R`.
     v := take(IntPopper())
@@ -188,7 +188,7 @@ fn use_q[S, T: Q[S]](x: T) -> S {
     return x.produce()
 }
 
-test fn an_embedded_protocol_supplies_the_recovered_arg() {
+test "an embedded protocol supplies the recovered arg" {
     # `Q[S]` requires nothing itself — `produce` comes from the EMBED. The recovery used to walk
     # only a protocol's OWN methods, so `S` was never pinned. The embed's param is deliberately
     # named `S` where the embedded protocol names it `R`, so this passes only if the signature is
@@ -203,7 +203,7 @@ fn empty_list[E]() -> List[E] {
     return []
 }
 
-test fn an_annotation_pins_a_generic_call_in_element_position() {
+test "an annotation pins a generic call in element position" {
     # The declared ELEMENT type is driven onto each item, so `empty_list()` is pinned by the slot it
     # fills instead of returning an `Unknown`-cored list that laundered the whole literal.
     a: List[List[int]] = [empty_list()]

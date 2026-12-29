@@ -22,7 +22,7 @@ fn escape(started: Channel[int]) {
     }
 }
 
-test fn cancelled_child_defer_panic_is_a_fault() {
+test "cancelled child defer panic is a fault" {
     started := Channel[int](1)
     r := recover: escape(started)
     assert "{r}" == "!cleanup failed"
@@ -39,7 +39,7 @@ fn inner(ran: Shared[int], started: Channel[int]) {
     ran.set(1)
 }
 
-test fn cancelled_owner_does_not_run_code_after_nursery_join() {
+test "cancelled owner does not run code after nursery join" {
     ran := Shared(0)
     started := Channel[int](1)
     r := recover {
@@ -57,7 +57,7 @@ test fn cancelled_owner_does_not_run_code_after_nursery_join() {
 
 
 # Executor twin of the first test: `ex.cancel()` cuts the parked job; its defer fault lands in its Task.
-test fn cancel_keeps_a_cancelled_jobs_defer_fault_in_its_task() {
+test "cancel keeps a cancelled jobs defer fault in its task" {
     started := Channel[int](1)
     ex := Executor.new(1)
     t := ex.submit(fn(_): cleanup_fails(started))
@@ -75,7 +75,7 @@ fn owner(started: Channel[int], hold: Channel[int]) {
     }
 }
 
-test fn cancel_keeps_a_nested_childs_defer_fault_in_its_task() {
+test "cancel keeps a nested childs defer fault in its task" {
     started := Channel[int](1)
     hold := Channel[int]()
     ex := Executor.new(1)
@@ -99,7 +99,7 @@ fn break_out(started: Channel[int]) {
     }
 }
 
-test fn a_break_out_of_a_nursery_surfaces_a_cancelled_childs_defer_fault() {
+test "a break out of a nursery surfaces a cancelled childs defer fault" {
     started := Channel[int](1)
     r := recover: break_out(started)
     assert "{r}" == "!cleanup failed"
@@ -120,7 +120,7 @@ fn try_out(started: Channel[int]) -> int!str {
     return ?0
 }
 
-test fn a_try_out_of_a_nursery_surfaces_a_cancelled_childs_defer_fault() {
+test "a try out of a nursery surfaces a cancelled childs defer fault" {
     started := Channel[int](1)
     r := recover: try_out(started)
     assert "{r}" == "!cleanup failed"
@@ -148,7 +148,7 @@ fn escape_ok(ran: Shared[int], started: Channel[int], hold: Channel[int]) {
     }
 }
 
-test fn a_nursery_join_inside_a_defer_is_not_a_cancel_point() {
+test "a nursery join inside a defer is not a cancel point" {
     ran := Shared(0)
     started := Channel[int](1)
     hold := Channel[int]()
@@ -160,7 +160,7 @@ test fn a_nursery_join_inside_a_defer_is_not_a_cancel_point() {
 
 # Ranking pin: a cancelled sibling's defer fault is a consequence of the root cause, so it ranks
 # BELOW every ordinary fault (asyncio TaskGroup lists ['boom', 'cleanup failed']).
-test fn a_sibling_fault_outranks_a_cancelled_siblings_defer_fault() {
+test "a sibling fault outranks a cancelled siblings defer fault" {
     started := Channel[int](1)
     r := recover {
         parallel {

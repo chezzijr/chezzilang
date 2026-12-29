@@ -36,7 +36,7 @@ fn flushed() -> int {
     return count.get()
 }
 
-test fn return_from_nursery_runs_child_defers_before_enclosing_defers() {
+test "return from nursery runs child defers before enclosing defers" {
     assert flushed() == 1
 }
 
@@ -174,42 +174,42 @@ fn nested_fault(log: Shared[str]) -> int {
 }
 
 
-test fn return_escape_runs_body_then_child_then_owner_defers() {
+test "return escape runs body then child then owner defers" {
     log := Shared("")
     assert ret_order(log) == 1
     assert log.get() == "BCO"
 }
 
 
-test fn try_escape_runs_child_defer_before_owner_defer() {
+test "try escape runs child defer before owner defer" {
     log := Shared("")
     assert "{try_order(log)}" == "!bail"
     assert log.get() == "CO"
 }
 
 
-test fn break_escape_runs_child_defer_before_loop_defer() {
+test "break escape runs child defer before loop defer" {
     log := Shared("")
     break_order(log)
     assert log.get() == "CLEO"
 }
 
 
-test fn continue_escape_runs_child_defer_before_loop_defer() {
+test "continue escape runs child defer before loop defer" {
     log := Shared("")
     continue_order(log)
     assert log.get() == "CLEO"
 }
 
 
-test fn escape_through_an_outer_parallel_runs_body_child_owner() {
+test "escape through an outer parallel runs body child owner" {
     log := Shared("")
     assert nested_order(log) == 1
     assert log.get() == "BCO"
 }
 
 
-test fn body_defer_fault_through_an_outer_parallel_is_reported() {
+test "body defer fault through an outer parallel is reported" {
     log := Shared("")
     r := recover: nested_fault(log)
     match r {
@@ -239,7 +239,7 @@ fn fault_order(log: Shared[str]) {
 
 # TICKET-299 (wave 24 F2): a fault leaves a `parallel` level as an escape does, wherever the
 # `recover` sits: the level's defers, then its cancelled children's, then the enclosing ones.
-test fn a_fault_caught_by_the_caller_runs_body_then_child_then_owner_defers() {
+test "a fault caught by the caller runs body then child then owner defers" {
     log := Shared("")
     r := recover {
         fault_order(log)
@@ -249,7 +249,7 @@ test fn a_fault_caught_by_the_caller_runs_body_then_child_then_owner_defers() {
 }
 
 
-test fn a_fault_caught_in_the_same_frame_runs_body_then_child_then_recover_defers() {
+test "a fault caught in the same frame runs body then child then recover defers" {
     log := Shared("")
     ready := Channel[int](1)
     hold := Channel[int]()

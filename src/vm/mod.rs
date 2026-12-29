@@ -63,7 +63,7 @@ use crate::{lexer, parser};
 
 /// A runtime error, with the source span it occurred at.
 ///
-/// `is_assert` distinguishes an `assert` failure (the ONE intended failure signal of a `test fn`)
+/// `is_assert` distinguishes an `assert` failure (the ONE intended failure signal of a test)
 /// from any other runtime fault (OOB, div-by-zero, missing key, native fault, …). It is set `true`
 /// only by the `Op::Assert` arm; every other constructor leaves it `false` (the `Default`). The
 /// `chezzi test` runner reads it to bucket a fault as FAIL vs ERROR. It is deliberately NOT part of

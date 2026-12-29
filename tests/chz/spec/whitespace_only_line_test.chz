@@ -2,7 +2,7 @@
 # skips a blank line, and a line of spaces or tabs then a comment; CPython runs such a file. A tab in real indentation stays an error. The lines
 # below that look empty hold a tab, spaces then a tab, and a tab then spaces.
 
-test fn a_whitespace_only_line_in_a_block_is_blank() {
+test "a whitespace only line in a block is blank" {
     x := 1
 	
     y := 2
@@ -13,11 +13,11 @@ test fn a_whitespace_only_line_in_a_block_is_blank() {
 }
 	
 
-test fn the_next_test_still_runs() {
+test "the next test still runs" {
     assert true
 }
 
-test fn an_indented_comment_line_with_a_tab_is_blank() {
+test "an indented comment line with a tab is blank" {
     x := 1
 	# a tab, then a comment
   	# spaces, a tab, then a comment

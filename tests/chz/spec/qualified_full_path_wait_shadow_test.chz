@@ -21,7 +21,7 @@ fn read_limit(ch: Channel[Conf]) -> int!RecvError {
     return ?got
 }
 
-test fn wait_recv_bind_hides_the_full_path() {
+test "wait recv bind hides the full path" {
     ch: Channel[Conf] = Channel(1)
     ch.send(Conf(Inner(9)))
     got := read_limit(ch)

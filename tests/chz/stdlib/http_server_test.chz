@@ -99,7 +99,7 @@ fn _hello(q: http.Request) -> http.Response {
     return r
 }
 
-test fn get_splits_the_query_and_sends_the_handler_header() {
+test "get splits the query and sends the handler header" {
     l := _listen()
     addr := _addr(l)
     done := Channel[bool](1)
@@ -127,7 +127,7 @@ fn _echo(q: http.Request) -> http.Response {
     return http.bytes(200, q.body)
 }
 
-test fn post_echoes_the_body_split_across_writes() {
+test "post echoes the body split across writes" {
     l := _listen()
     addr := _addr(l)
     done := Channel[bool](1)
@@ -155,7 +155,7 @@ fn _never(q: http.Request) -> http.Response {
     return http.text(200, "the handler must not run")
 }
 
-test fn a_malformed_request_is_400_before_the_handler() {
+test "a malformed request is 400 before the handler" {
     l := _listen()
     addr := _addr(l)
     done := Channel[bool](1)
@@ -210,7 +210,7 @@ test fn a_malformed_request_is_400_before_the_handler() {
     _ := done.recv()
 }
 
-test fn a_big_head_gets_its_400_before_the_budget_ends() {
+test "a big head gets its 400 before the budget ends" {
     l := _listen()
     addr := _addr(l)
     parallel {
@@ -227,7 +227,7 @@ test fn a_big_head_gets_its_400_before_the_budget_ends() {
 }
 
 # The server reads 4096 bytes at a time, so the blank line lies across two reads.
-test fn the_end_of_a_head_is_found_across_two_reads() {
+test "the end of a head is found across two reads" {
     l := _listen()
     addr := _addr(l)
     parallel {
@@ -249,7 +249,7 @@ fn _explode(q: http.Request) -> http.Response {
     return http.text(200, "unreachable {xs[3]}")
 }
 
-test fn a_handler_fault_is_a_500_with_the_message() {
+test "a handler fault is a 500 with the message" {
     l := _listen()
     addr := _addr(l)
     done := Channel[bool](1)
@@ -279,7 +279,7 @@ fn _typed(q: http.Request) -> http.Response {
     return http.bytes(200, b"\x00\xff\x10")
 }
 
-test fn json_and_bytes_set_a_body_and_a_content_type() {
+test "json and bytes set a body and a content type" {
     l := _listen()
     addr := _addr(l)
     done := Channel[bool](1)
@@ -314,7 +314,7 @@ fn _ok(q: http.Request) -> http.Response {
 
 # A peer that connects and sends a partial head is cut by `read_timeout_ms` with a 408, and the serve
 # loop keeps accepting: the next, complete request still gets its 200.
-test fn a_silent_connection_times_out_and_the_loop_survives() {
+test "a silent connection times out and the loop survives" {
     l := _listen()
     addr := _addr(l)
     done := Channel[bool](1)
@@ -340,7 +340,7 @@ test fn a_silent_connection_times_out_and_the_loop_survives() {
 
 # A server that refuses a request with bytes of the client unread ends the connection cleanly: the
 # client reads the whole answer and the end, not a reset. One write sends all, so no timing is in it.
-test fn a_refused_client_with_unread_bytes_reads_a_clean_end() {
+test "a refused client with unread bytes reads a clean end" {
     l := _listen()
     addr := _addr(l)
     done := Channel[bool](1)
@@ -360,7 +360,7 @@ test fn a_refused_client_with_unread_bytes_reads_a_clean_end() {
 
 # `read_timeout_ms` is a budget for receiving the WHOLE request: a peer that sends a byte just under
 # the budget each time is cut when the budget expires, not extended by every byte.
-test fn a_dribbling_client_is_cut_by_the_connection_budget() {
+test "a dribbling client is cut by the connection budget" {
     l := _listen()
     addr := _addr(l)
     done := Channel[bool](1)
@@ -391,7 +391,7 @@ fn _inject(q: http.Request) -> http.Response {
 
 # A handler may echo untrusted text into a header. A CR/LF in the value must never start a new
 # header line (response splitting); it becomes spaces.
-test fn a_crlf_in_a_handler_header_cannot_split_the_response() {
+test "a crlf in a handler header cannot split the response" {
     l := _listen()
     addr := _addr(l)
     done := Channel[bool](1)
@@ -413,7 +413,7 @@ test fn a_crlf_in_a_handler_header_cannot_split_the_response() {
     _ := done.recv()
 }
 
-test fn listen_on_a_bound_port_is_an_err() {
+test "listen on a bound port is an err" {
     l := _listen()
     defer l.close()
     addr := _addr(l)

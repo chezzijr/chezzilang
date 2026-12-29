@@ -90,17 +90,14 @@ signature, `Error.origin` is one, and the std set is `Sized.is_empty` and `Eq.ne
 
 ## 3b. Test system follow-ups
 
-Shipped: FAIL vs ERROR, `--max-heap`, `--timeout`, `-k`/`--filter`, `--show-output`, `-q`/`-v`,
+Shipped: nested and parallel tests, `skip` and `cleanup` (2026-12-29), FAIL vs ERROR, `--max-heap`, `--timeout`, `-k`/`--filter`, `--show-output`, `-q`/`-v`,
 `--errors=json`, `--color`, `--fail-fast`. The user surface is in `chezzi test --help` and the
 reference docs.
 
 **Open:**
 
-1. **Table-driven subtests** (Go `t.Run`, Rust `rstest`, pytest `parametrize`). Today a
-   `for case in cases` loop in a `test fn` stops at the first bad case with no per-case verdict.
-   Design open: a `subtest "name":` block, or a `cases`-driven helper.
-2. **skip / xfail** (Go `t.Skip`, pytest `skip`/`xfail`). Needs a skip signal that the runner counts
-   separately (`S skipped`).
+1. **Tests that must fail** (pytest `xfail`), tags, and a random order of the tests in a file.
+2. **Editor support**: a list of the tests in a file and a "run this test" action.
 3. **A watchdog thread for `--timeout`.** The deadline is checked only at loop back-edges and the M:N
    reds checkpoint. A test blocked in a native call (a blocking syscall, `Channel.recv` with no
    traffic) or in loop-free infinite recursion is not caught.

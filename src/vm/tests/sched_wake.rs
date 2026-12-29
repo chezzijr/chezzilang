@@ -2454,7 +2454,7 @@ fn waiter() {
 }
 
 ";
-    const ROOT: &str = "test fn waits() {
+    const ROOT: &str = "test \"waits\" {
     ex := Executor.new(4)
     parallel {
         spawn waiter()

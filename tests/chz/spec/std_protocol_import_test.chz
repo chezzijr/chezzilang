@@ -29,29 +29,29 @@ fn distinct[T: Hashable](xs: List[T]) -> int {
     return Set.from_iter(xs).len()
 }
 
-test fn a_hashable_bound_licenses_eq_and_set() {
+test "a hashable bound licenses eq and set" {
     assert key_same("a", "a")
     assert not key_same(1, 2)
     assert distinct([1, 1, 2]) == 2
 }
 
-test fn an_add_bound_runs_on_int_and_str() {
+test "an add bound runs on int and str" {
     assert twice(2) == 4
     assert twice("ab") == "abab"
 }
 
-test fn a_generator_declared_with_iterator_runs() {
+test "a generator declared with iterator runs" {
     assert [x for x in count(3)] == [0, 1, 2]
 }
 
-test fn operators_need_no_import() {
+test "operators need no import" {
     xs := [1, 2, 3]
     assert xs[1] == 2
     assert 2 in xs
     assert 1 < 2
 }
 
-test fn an_eq_bound_runs() {
+test "an eq bound runs" {
     assert same(1, 1)
     assert not same("a", "b")
 }

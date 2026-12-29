@@ -149,7 +149,7 @@ fn program(who: &str, kind: &str, recover: bool) -> String {
         _ => unreachable!("{who}"),
     };
     format!(
-        "{DECLS}{WAITS}{grow}{watch}test fn t() {{\n    c: Channel[int] = Channel(1)\n    z: Channel[int] = Channel(0)\n    b := Shared(0)\n{body}}}\ntest fn after() {{\n    assert 1 == 1\n}}\n"
+        "{DECLS}{WAITS}{grow}{watch}test \"t\" {{\n    c: Channel[int] = Channel(1)\n    z: Channel[int] = Channel(0)\n    b := Shared(0)\n{body}}}\ntest \"after\" {{\n    assert 1 == 1\n}}\n"
     )
 }
 
@@ -227,7 +227,7 @@ fn no_executor_wait_returns_after_a_job_trips_the_cap() {
         ("get-recover", "_r := recover: t.get()"),
     ] {
         let src = format!(
-            "{DECLS}test fn t() {{\n    ex := Executor.new(1)\n    t := ex.submit(fn(_): fill())\n    {wait}\n    print(\"REACHED {{t.done()}}\")\n    assert false, \"REACHED\"\n}}\ntest fn after() {{\n    assert 1 == 1\n}}\n"
+            "{DECLS}test \"t\" {{\n    ex := Executor.new(1)\n    t := ex.submit(fn(_): fill())\n    {wait}\n    print(\"REACHED {{t.done()}}\")\n    assert false, \"REACHED\"\n}}\ntest \"after\" {{\n    assert 1 == 1\n}}\n"
         );
         for t in THREADS {
             for _ in 0..5 {
@@ -316,7 +316,7 @@ fn grow() {
     _ := fill()
 }
 "#;
-    let after = "test fn after() {\n    assert 1 == 1\n}\n";
+    let after = "test \"after\" {\n    assert 1 == 1\n}\n";
     let mut cells = Vec::new();
     for t in THREADS {
         for (who, body) in [
@@ -329,32 +329,32 @@ fn grow() {
         ] {
             cells.push((
                 format!("own-{who}"),
-                format!("{DECLS}{own}test fn t() {{\n{body}}}\n{after}"),
+                format!("{DECLS}{own}test \"t\" {{\n{body}}}\n{after}"),
                 vec!["last", "kid a", "kid b", "joined", "first"],
                 t,
             ));
             cells.push((
                 format!("pool-{who}"),
-                format!("{DECLS}{pool}test fn t() {{\n{body}}}\n{after}"),
+                format!("{DECLS}{pool}test \"t\" {{\n{body}}}\n{after}"),
                 vec!["live down", "job late", "late down"],
                 t,
             ));
             cells.push((
                 format!("endless-calls-{who}"),
-                format!("{DECLS}{endless_calls}test fn t() {{\n{body}}}\n{after}"),
+                format!("{DECLS}{endless_calls}test \"t\" {{\n{body}}}\n{after}"),
                 vec!["first"],
                 t,
             ));
             cells.push((
                 format!("endless-{who}"),
-                format!("{DECLS}{endless}test fn t() {{\n{body}}}\n{after}"),
+                format!("{DECLS}{endless}test \"t\" {{\n{body}}}\n{after}"),
                 vec!["first"],
                 t,
             ));
         }
         cells.push((
             "other".to_string(),
-            format!("{DECLS}{other}test fn t() {{\n    c: Channel[int] = Channel(1)\n    tripped: Channel[int] = Channel(1)\n    parallel {{\n        spawn clean(c, tripped)\n        spawn grow(c, tripped)\n    }}\n}}\n{after}"),
+            format!("{DECLS}{other}test \"t\" {{\n    c: Channel[int] = Channel(1)\n    tripped: Channel[int] = Channel(1)\n    parallel {{\n        spawn clean(c, tripped)\n        spawn grow(c, tripped)\n    }}\n}}\n{after}"),
             vec!["cleaned"],
             t,
         ));
@@ -392,7 +392,7 @@ fn late() {
             r#"fn idle() {
     _ := Channel[int]().recv()
 }
-test fn t() {
+test "t" {
     spawn idle()
     defer late()
     parallel {
@@ -414,7 +414,7 @@ fn grow(c: Channel[int]) {
     _ := c.recv()
     _ := fill()
 }
-test fn t() {
+test "t" {
     c := Channel[int](1)
     parallel {
         spawn sibling(c)
@@ -431,7 +431,7 @@ test fn t() {
     defer late()
     _ := fill()
 }
-test fn t() {
+test "t" {
     ex := Executor.new(2)
     _a := ex.submit(fn(_): grow())
     _b := ex.submit(fn(_): grow())
@@ -457,7 +457,7 @@ fn grow(c: Channel[int]) {
     _ := c.recv()
     _ := fill()
 }
-test fn t() {
+test "t" {
     c := Channel[int](1)
     parallel {
         spawn count(c)
@@ -486,7 +486,7 @@ fn grow(c: Channel[int], d: Channel[int]) {
     _ := c.recv()
     _ := fill()
 }
-test fn t() {
+test "t" {
     c := Channel[int](1)
     d := Channel[int](1)
     parallel {
@@ -503,7 +503,7 @@ test fn t() {
     for (name, body, want, n) in programs {
         for t in THREADS {
             for _ in 0..3 {
-                let src = format!("{DECLS}{late}{body}test fn after() {{\n    assert 1 == 1\n}}\n");
+                let src = format!("{DECLS}{late}{body}test \"after\" {{\n    assert 1 == 1\n}}\n");
                 cells.push((name, src, want, n, t));
             }
         }

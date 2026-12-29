@@ -7,7 +7,7 @@ import Index, IndexSet from std.ops
 
 gl_read := [1, 2]
 
-test fn a_task_reading_a_captured_list_is_silent() {
+test "a task reading a captured list is silent" {
     r := Channel[str](1)
     parallel {
         spawn {
@@ -17,7 +17,7 @@ test fn a_task_reading_a_captured_list_is_silent() {
     assert r.recv() == ?"[1, 2]"
 }
 
-test fn a_task_reading_a_module_global_is_silent() {
+test "a task reading a module global is silent" {
     r := Channel[int](1)
     parallel {
         spawn {
@@ -27,7 +27,7 @@ test fn a_task_reading_a_module_global_is_silent() {
     assert r.recv() == ?2
 }
 
-test fn a_task_pushing_to_its_own_new_list_is_silent() {
+test "a task pushing to its own new list is silent" {
     r := Channel[str](1)
     parallel {
         spawn {
@@ -39,7 +39,7 @@ test fn a_task_pushing_to_its_own_new_list_is_silent() {
     assert r.recv() == ?"[1, 2]"
 }
 
-test fn copy_then_push_in_a_task_is_silent() {
+test "copy then push in a task is silent" {
     xs := [1]
     r := Channel[str](1)
     parallel {
@@ -52,7 +52,7 @@ test fn copy_then_push_in_a_task_is_silent() {
     assert r.recv() == ?"[1, 2]"
 }
 
-test fn a_shared_set_from_a_task_is_silent() {
+test "a shared set from a task is silent" {
     s := concurrency.Shared(1)
     r := Channel[str](1)
     parallel {
@@ -65,7 +65,7 @@ test fn a_shared_set_from_a_task_is_silent() {
     assert s.get() == 9
 }
 
-test fn a_shared_update_from_a_task_is_silent() {
+test "a shared update from a task is silent" {
     s := concurrency.Shared(1)
     r := Channel[str](1)
     parallel {
@@ -78,7 +78,7 @@ test fn a_shared_update_from_a_task_is_silent() {
     assert s.get() == 2
 }
 
-test fn an_rw_shared_write_from_a_task_is_silent() {
+test "an rw shared write from a task is silent" {
     s := concurrency.RwShared(1)
     r := Channel[str](1)
     parallel {
@@ -91,7 +91,7 @@ test fn an_rw_shared_write_from_a_task_is_silent() {
     assert s.get() == 2
 }
 
-test fn an_atomic_store_from_a_task_is_silent() {
+test "an atomic store from a task is silent" {
     a := concurrency.Atomic(1)
     r := Channel[str](1)
     parallel {
@@ -104,7 +104,7 @@ test fn an_atomic_store_from_a_task_is_silent() {
     assert a.load() == 9
 }
 
-test fn an_atomic_int_add_from_a_task_is_silent() {
+test "an atomic int add from a task is silent" {
     a := concurrency.AtomicInt(0)
     r := Channel[str](1)
     parallel {
@@ -117,7 +117,7 @@ test fn an_atomic_int_add_from_a_task_is_silent() {
     assert a.load() == 1
 }
 
-test fn a_channel_send_from_a_task_is_silent() {
+test "a channel send from a task is silent" {
     c := Channel[int](1)
     r := Channel[str](1)
     parallel {
@@ -130,7 +130,7 @@ test fn a_channel_send_from_a_task_is_silent() {
     assert c.recv() == ?5
 }
 
-test fn closing_a_listener_from_a_task_is_silent() {
+test "closing a listener from a task is silent" {
     ln := net.listen("127.0.0.1:0")
     match ln {
         ?l {
@@ -154,7 +154,7 @@ test fn closing_a_listener_from_a_task_is_silent() {
 
 gl_before_after := [1, 2]
 
-test fn a_root_task_writes_its_globals_before_and_after_a_nursery_is_silent() {
+test "a root task writes its globals before and after a nursery is silent" {
     gl_before_after.push(3)
     assert gl_before_after == [1, 2, 3]
     done := Channel[bool](1)
@@ -173,7 +173,7 @@ fn produce(c: Channel[List[int]]) {
     c.send(xs)
 }
 
-test fn a_channel_received_list_pushed_by_the_receiver_is_silent() {
+test "a channel received list pushed by the receiver is silent" {
     c := Channel[List[int]](1)
     parallel {
         spawn produce(c)
@@ -183,14 +183,14 @@ test fn a_channel_received_list_pushed_by_the_receiver_is_silent() {
     assert xs == [1, 2]
 }
 
-test fn shared_get_temporary_pushed_by_the_receiver_is_silent() {
+test "shared get temporary pushed by the receiver is silent" {
     s := concurrency.Shared([1])
     v := s.get()
     v.push(1)
     assert v == [1, 1]
 }
 
-test fn an_outer_task_pushing_after_an_inner_nursery_read_is_silent() {
+test "an outer task pushing after an inner nursery read is silent" {
     r := Channel[str](1)
     parallel {
         spawn {
@@ -219,7 +219,7 @@ struct Tally(Index[int, int], IndexSet[int, int]) {
     }
 }
 
-test fn a_copied_struct_set_index_writing_through_a_shared_field_is_silent() {
+test "a copied struct set index writing through a shared field is silent" {
     t := Tally(concurrency.Shared(0))
     r := Channel[str](1)
     parallel {
@@ -241,7 +241,7 @@ test fn a_copied_struct_set_index_writing_through_a_shared_field_is_silent() {
 # f()'s push nor the direct write to the tuple's own xs faults, and both land on the one list (Go
 # `tuple.go`, M3.2 report: `xs_first 3`). The mirror order (f, xs) is in
 # crossing_task_write_lands_test.chz's a_closure_visited_first_in_one_channel_send_shares_the_capture.
-test fn a_list_visited_first_in_one_channel_send_shares_the_capture() {
+test "a list visited first in one channel send shares the capture" {
     xs := [1]
     f := fn(): xs.push(2)
     ch := Channel[(List[int], fn())](1)

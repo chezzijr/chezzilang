@@ -55,7 +55,7 @@ struct W {
 assert W(1) != W(2)
 assert "{W(1)}" == "W(n=1)"
 
-test fn free_eq_and_str_are_hooks_without_listing() {
+test "free eq and str are hooks without listing" {
     assert P(1) == P(2)
     assert E.A == E.B
     assert Box(1) == Box(2)

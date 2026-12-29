@@ -64,8 +64,8 @@ The full text of every convention, moved out of `AGENTS.md` (which every agent t
   the end of one 42k-line file were the source of most merge conflicts). No fitting file: add one.
 - **Testing is HYBRID — write the test in Chezzi if you can, fall back to Rust only when you can't.**
   A test that asserts a program's **observable behavior** (a value, a collection, a fault message)
-  belongs in the native suite **`tests/chz/`** as `test fn` + `assert` (`spec/` = language behavior,
-  `stdlib/` = std modules, `suites/` = struct suites with lifecycle hooks, `go/` = faithful ports of
+  belongs in the native suite **`tests/chz/`** as `test "name" { }` + `assert` (`spec/` = language behavior,
+  `stdlib/` = std modules, `suites/` = nested tests and test grids, `go/` = faithful ports of
   Go's `test/chan`, license in its `NOTICE`). It runs via `chezzi test`
   and is gated by the `cargo test` gate `chz_suite_passes` (`tests/chz_suite.rs`: one test per
   subdirectory, each runs `chezzi test` as its own process, because the worker count and the runner budget

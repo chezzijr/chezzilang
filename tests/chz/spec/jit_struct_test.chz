@@ -1,5 +1,5 @@
 # Wave 1a — struct construction, field reads and field writes a compiled proto must match byte for
-# byte. The interpreter runs `assert`, so every `test fn` calls a plain helper whose whole
+# byte. The interpreter runs `assert`, so every test calls a plain helper whose whole
 # body is the compiled code under test (the parity gate runs this file on both engines).
 
 struct Point {
@@ -22,7 +22,7 @@ fn rotate(n: int) -> int {
     return total
 }
 
-test fn a_field_write_changes_the_value_the_loop_reads_back() {
+test "a field write changes the value the loop reads back" {
     assert rotate(1) == 6
     assert rotate(2) == 17
     assert rotate(10) == 173
@@ -34,7 +34,7 @@ fn subtract_x(a: Point, b: Point) -> int {
     return a.x - b.x
 }
 
-test fn a_second_field_read_keeps_the_first_value() {
+test "a second field read keeps the first value" {
     assert subtract_x(Point(3, 2, 0), Point(1, 9, 0)) == 2
 }
 
@@ -52,7 +52,7 @@ fn relabel(t: Tagged, name: str) -> str {
     return t.label
 }
 
-test fn a_non_int_field_crosses_compiled_code() {
+test "a non int field crosses compiled code" {
     assert label_of(Tagged("ok", 1)) == "ok"
     assert relabel(Tagged("a", 1), "b") == "b"
 }
@@ -67,6 +67,6 @@ fn count_writes(label: str, n: int) -> int {
     return t.n
 }
 
-test fn a_field_accumulator_in_a_loop() {
+test "a field accumulator in a loop" {
     assert count_writes("seed", 1000) == 1000
 }

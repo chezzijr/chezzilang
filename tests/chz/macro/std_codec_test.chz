@@ -18,11 +18,11 @@ fn decode[T: Schema](s: str) -> T! {
     return T.read(json_decoder(json.parse(s)?))
 }
 
-test fn the_std_schema_generates_shape() {
+test "the std schema generates shape" {
     assert User.shape().to_source() == "User(id: int, name: str)"
 }
 
-test fn the_std_schema_generates_read() {
+test "the std schema generates read" {
     match json.parse(r"""{"id": 1, "name": "ann"}""") {
         ?j {
             match User.read(json_decoder(j)) {
@@ -41,7 +41,7 @@ test fn the_std_schema_generates_read() {
     }
 }
 
-test fn the_std_schema_generates_write() {
+test "the std schema generates write" {
     match json.parse(r"""{"id": 1, "name": "ann"}""") {
         ?want {
             match json.parse(User(1, "ann").to_json()) {
@@ -59,7 +59,7 @@ test fn the_std_schema_generates_write() {
     }
 }
 
-test fn a_std_schema_type_round_trips_through_json() {
+test "a std schema type round trips through json" {
     u := User(7, "bob")
     match decode[User](u.to_json()) {
         ?back {
@@ -81,7 +81,7 @@ struct Custom(Schema, Shaped) {
     }
 }
 
-test fn a_user_written_member_wins_over_the_std_marking() {
+test "a user written member wins over the std marking" {
     assert Custom(1, "ann").to_json() == "\"custom\""
     assert Custom.shape().to_source() == "Custom(id: int, name: str)"
     match json.parse(r"""{"id": 2, "name": "bo"}""") {
@@ -111,11 +111,11 @@ enum Event(Schema, Shaped) {
     Halted(str)
 }
 
-test fn the_std_schema_generates_an_enum_shape() {
+test "the std schema generates an enum shape" {
     assert Event.shape().to_source() == "enum Event(Started, Stopped(int), Moved(int, int), halt(str))"
 }
 
-test fn an_enum_round_trips_through_write_and_read() {
+test "an enum round trips through write and read" {
     for v in [Event.Started, Event.Stopped(3), Event.Moved(1, 2), Event.Halted("x")] {
         match decode[Event](v.to_json()) {
             ?back {
@@ -128,12 +128,12 @@ test fn an_enum_round_trips_through_write_and_read() {
     }
 }
 
-test fn an_enum_write_uses_the_tagged_convention() {
+test "an enum write uses the tagged convention" {
     assert Event.Started.to_json() == "\"Started\""
     assert Event.Stopped(3).to_json() == r"""{"Stopped":3}"""
 }
 
-test fn a_variant_rename_changes_only_the_wire_tag() {
+test "a variant rename changes only the wire tag" {
     assert Event.Halted("x").to_json() == r"""{"halt":"x"}"""
     match decode[Event](r"""{"halt": "x"}""") {
         ?e {
@@ -152,7 +152,7 @@ test fn a_variant_rename_changes_only_the_wire_tag() {
     }
 }
 
-test fn an_unknown_enum_tag_is_a_read_error() {
+test "an unknown enum tag is a read error" {
     match decode[Event]('"Nope"') {
         ?e {
             assert false
@@ -169,7 +169,7 @@ enum Phase(Schema, Shaped) {
     EmptySlot(int)
 }
 
-test fn rename_all_applies_to_variant_names() {
+test "rename all applies to variant names" {
     assert Phase.shape().to_source() == "enum Phase(allAtOnce, emptySlot(int))"
     assert Phase.AllAtOnce.to_json() == "\"allAtOnce\""
     for v in [Phase.AllAtOnce, Phase.EmptySlot(4)] {

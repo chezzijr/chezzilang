@@ -49,8 +49,7 @@ pub(super) struct FnComp {
     pub(super) nursery_defer_marks: Vec<usize>,
     /// Experimental — this proto is a generator body (its `Op::Yield`s suspend the generator).
     pub(super) is_generator: bool,
-    /// This proto is a `test fn` body (free test or suite method). Stamped onto the [`Proto`] in
-    /// `finish`; used only by `chezzi test` discovery.
+    /// This proto is the body of a top-level test. Stamped onto the [`Proto`] in `finish`.
     pub(super) is_test: bool,
     /// The tests nested directly in this body, in source order ([`crate::base::op::NestedTest`]).
     pub(super) nested_tests: Vec<crate::base::op::NestedTest>,

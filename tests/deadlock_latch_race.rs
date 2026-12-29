@@ -19,7 +19,7 @@ use child_end::end_within;
 const HEADER: &str = "deadlock: every task is blocked";
 
 /// Main alone parks on an empty channel.
-const MAIN_RECV: &str = "test fn t() {
+const MAIN_RECV: &str = "test \"t\" {
     ch := Channel[int](1)
     v := ch.recv()
     assert false, \"REACHED {v}\"
@@ -34,7 +34,7 @@ fn stuck() -> int {
     ch := Channel[int](1)
     return ch.recv() ?? 0
 }
-test fn t() {
+test \"t\" {
     ex := Executor.new(1)
     t := ex.submit(fn(_): stuck())
     v := t.get()

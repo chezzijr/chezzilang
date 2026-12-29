@@ -928,7 +928,6 @@ fn a_colon_before_a_block_is_the_error() {
     for (owner, head, tail) in [
         ("fn", "fn f(): ", ""),
         ("fn with a type", "fn f() -> int: ", ""),
-        ("test fn", "test fn t(): ", ""),
         ("if", "if true: ", ""),
         ("for", "for i in 0..2: ", ""),
         ("while", "while true: ", ""),
@@ -970,6 +969,13 @@ fn a_colon_before_a_block_is_the_error() {
             ));
         }
     }
+    // The body of a test is a block, never `:` and an expression.
+    rows.push(err(
+        "test",
+        "test \"t\": {\n    print(1)\n}\n",
+        "a block is written `{ … }`, not `:`",
+        1,
+    ));
     for (name, value, want) in [
         ("empty", "{}", "{}"),
         ("empty on two lines", "{\n}", "{}"),

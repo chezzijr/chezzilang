@@ -61,10 +61,10 @@ fn corrupt_streams_fault() -> ! {
     assert err_text(compression.gunzip(bin.join([compression.gzip(b"AAAA"), b"garbage"], b""))) != "returned Ok"
 }
 
-test fn every_format_round_trips_empty_text_and_binary() {
+test "every format round trips empty text and binary" {
     expect_ok(round_trips())
 }
 
-test fn corrupt_or_truncated_streams_are_recoverable_errors() {
+test "corrupt or truncated streams are recoverable errors" {
     expect_ok(corrupt_streams_fault())
 }

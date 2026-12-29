@@ -28,7 +28,7 @@ fn poll(tok: cancel.Token, hold: Channel[int], started: Channel[bool]) -> int {
     return -1
 }
 
-test fn cancel_does_not_strand_a_submitted_task() {
+test "cancel does not strand a submitted task" {
     hold := Channel[int](1)
     started := Channel[bool](1)
     ex := Executor.new(1)
@@ -40,7 +40,7 @@ test fn cancel_does_not_strand_a_submitted_task() {
     assert t.done(), "done() must be true after cancel() and shutdown()"
 }
 
-test fn a_cancelled_queued_tasks_get_returns_the_cancel_error() {
+test "a cancelled queued tasks get returns the cancel error" {
     hold := Channel[int](1)
     started := Channel[bool](1)
     ex := Executor.new(1)
@@ -62,7 +62,7 @@ test fn a_cancelled_queued_tasks_get_returns_the_cancel_error() {
     ex.shutdown()
 }
 
-test fn every_task_is_done_after_cancel_started_or_not() {
+test "every task is done after cancel started or not" {
     hold := Channel[int](1)
     ex := Executor.new(1)
     ts := [ex.submit(fn(_): 7) for _ in 0..30]
@@ -77,7 +77,7 @@ test fn every_task_is_done_after_cancel_started_or_not() {
     assert n == 30, "all 30 tasks must be done, got {n}"
 }
 
-test fn cancel_settles_a_second_submitted_task() {
+test "cancel settles a second submitted task" {
     hold := Channel[int](1)
     started := Channel[bool](1)
     ex := Executor.new(1)
@@ -92,7 +92,7 @@ test fn cancel_settles_a_second_submitted_task() {
     ex.shutdown()
 }
 
-test fn a_task_that_finished_carries_no_cancel_message() {
+test "a task that finished carries no cancel message" {
     ex := Executor.new(1)
     t := ex.submit(fn(_): 5)
     ex.shutdown()
@@ -105,7 +105,7 @@ test fn a_task_that_finished_carries_no_cancel_message() {
 
 # A cancel drops every job still in the queue; each keeps its own settled `!e`, and the running job's
 # token trips so its `poll` returns at once.
-test fn a_queued_job_dropped_by_cancel_settles_err() {
+test "a queued job dropped by cancel settles err" {
     msg := "task cancelled"
     hold := Channel[int](1)
     started := Channel[bool](1)

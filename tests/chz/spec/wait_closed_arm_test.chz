@@ -48,11 +48,11 @@ fn parked_until_closed_by_a_job() -> str {
 
 TOP: str = parked_until_closed_by_a_job()
 
-test fn a_closed_arm_beside_an_idle_arm_is_picked_and_binds_the_error() {
+test "a closed arm beside an idle arm is picked and binds the error" {
     assert arm_text(closed(), Channel[int](0)) == "c receiving on a closed channel"
 }
 
-test fn the_binding_is_the_recv_result_type() {
+test "the binding is the recv result type" {
     c := closed()
     wait {
         r := c.recv() {
@@ -68,20 +68,20 @@ test fn the_binding_is_the_recv_result_type() {
     }
 }
 
-test fn a_closed_arm_before_a_ready_arm_wins() {
+test "a closed arm before a ready arm wins" {
     ready := Channel[int](1)
     ready.send(7)
     assert arm_text(closed(), ready) == "c receiving on a closed channel"
     assert ready.len() == 1, "the ready arm was taken"
 }
 
-test fn a_ready_arm_before_a_closed_arm_wins() {
+test "a ready arm before a closed arm wins" {
     ready := Channel[int](1)
     ready.send(7)
     assert arm_text(ready, closed()) == "c 7"
 }
 
-test fn a_closed_arm_wins_over_else() {
+test "a closed arm wins over else" {
     c := closed()
     got := ""
     wait {
@@ -91,7 +91,7 @@ test fn a_closed_arm_wins_over_else() {
     assert got.starts_with("closed"), got
 }
 
-test fn buffered_values_drain_through_the_arm_before_the_error() {
+test "buffered values drain through the arm before the error" {
     c := Channel[int](3)
     c.send(1)
     c.send(2)
@@ -117,7 +117,7 @@ fn worker(jobs: Channel[int], done: Channel[int], seen: Shared[int]) {
     }
 }
 
-test fn closing_done_stops_every_worker() {
+test "closing done stops every worker" {
     jobs := Channel[int](0)
     done := Channel[int](0)
     seen := Shared(0)
@@ -135,7 +135,7 @@ test fn closing_done_stops_every_worker() {
     assert seen.get() == 8
 }
 
-test fn a_parked_wait_wakes_when_another_task_closes_in_a_fiber() {
+test "a parked wait wakes when another task closes in a fiber" {
     c := Channel[int](0)
     other := Channel[int](0)
     got := Shared("")
@@ -149,11 +149,11 @@ test fn a_parked_wait_wakes_when_another_task_closes_in_a_fiber() {
     assert got.get() == "c receiving on a closed channel"
 }
 
-test fn a_parked_wait_wakes_when_another_task_closes_at_top_level() {
+test "a parked wait wakes when another task closes at top level" {
     assert TOP == "c receiving on a closed channel"
 }
 
-test fn a_parked_wait_wakes_when_another_task_closes_in_an_executor_job() {
+test "a parked wait wakes when another task closes in an executor job" {
     c := Channel[int](0)
     other := Channel[int](0)
     ex := Executor.new(1)
@@ -167,7 +167,7 @@ test fn a_parked_wait_wakes_when_another_task_closes_in_an_executor_job() {
     }
 }
 
-test fn a_guard_switches_a_closed_arm_off() {
+test "a guard switches a closed arm off" {
     c := closed()
     ready := Channel[int](1)
     ready.send(3)

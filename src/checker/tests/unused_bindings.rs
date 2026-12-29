@@ -126,7 +126,7 @@ fn unused_local_warn_table_fires() {
         "fn f() {\n    z := 1\n    z := 2\n    print(z)\n}\nf()\n",
         "unused variable 'z'",
     );
-    warns("test fn t() {\n    y := 3\n}\n", "unused variable 'y'");
+    warns("test \"t\" {\n    y := 3\n}\n", "unused variable 'y'");
     warns("for i in 0..1 {}\n", "unused variable 'i'");
     warns(
         "struct P {\n    a: int\n    fn m(self) -> int {\n        k := 1\n        return self.a\n    }\n}\nprint(P(1).m())\n",

@@ -870,7 +870,6 @@ impl Vm {
             .map(RootStep::Module)
             .collect();
         self.run_root(steps, Vec::new(), JobRung::Report)
-            .map(|_| ())
     }
 
     /// The start of a run on this thread: its runner permit, its heap attach, main's count.
@@ -891,19 +890,16 @@ impl Vm {
     /// THE driver of a run's root fiber (plan 2026-11-16 Task 1): `steps` run as fiber 1, scope 0,
     /// of a fresh [`MnSched`], as Go's `main` is goroutine 1, so every wait in them parks or is
     /// judged like any task's. This thread is worker 0 of that sched, and `worker_count() - 1`
-    /// pool shells help. `args` sit on the fiber's stack for an [`RootStep::Invoke`]. Returns
-    /// the value the last step kept (`nil` if none), or the fiber's fault, exit or deadlock,
-    /// reduced as a join reduces a slot; a fault carries the fiber's own trace. `rung` says how the
+    /// pool shells help. `args` sit on the fiber's stack for a [`RootStep::Cleanup`]. Returns
+    /// the fiber's fault, exit or deadlock, reduced as a join reduces a slot; a fault carries the
+    /// fiber's own trace. `rung` says how the
     /// reduce reads the run-wide job fault ([`JobRung`]).
     pub(super) fn run_root(
         &mut self,
         steps: Vec<RootStep>,
         args: Vec<Value>,
         rung: JobRung,
-    ) -> Result<Value, RuntimeError> {
-        // The kept value lands in this cell, rooted on this `Vm`'s stack across the run.
-        let cell = self.heap.alloc(Obj::Cell(RCell::new(Value::nil())));
-        self.push(Value::obj(cell));
+    ) -> Result<(), RuntimeError> {
         let cancel = Arc::new(AtomicBool::new(false));
         let nworkers = match super::ONE_WORKER_ROOT.with(std::cell::Cell::get) {
             true => 1,
@@ -934,11 +930,8 @@ impl Vm {
                 super::mnsched_verdict::CancelTarget::Flag(Some(&cancel)),
             );
         }
-        let mut stack = Vec::with_capacity(1 + args.len());
-        stack.push(Value::obj(cell));
-        stack.extend(args);
         let ctx = FiberCtx {
-            stack,
+            stack: args,
             owns_side: true,
             module_objs: Arc::clone(&self.module_objs),
             daemons: Arc::clone(&self.daemons),
@@ -1000,7 +993,6 @@ impl Vm {
             // output, in slot order (a parked join reduced none of them).
             let _ = self.reduce_slots(sched.take_rest_slots());
         }
-        let cell = self.pop();
         if let Err(e) = r {
             // The root's fault is its own: its trace is the report's, with no cut on this `Vm`.
             if let Some(trace) = trace {
@@ -1008,11 +1000,7 @@ impl Vm {
             }
             return Err(e);
         }
-        let h = cell.as_obj().expect("the root's result cell");
-        let Obj::Cell(slot) = self.heap.get(h) else {
-            unreachable!("the root's result cell is a cell");
-        };
-        Ok(slot.get())
+        Ok(())
     }
 
     /// The root fiber's steps after `res`, its last run: each next step starts once the one
@@ -1060,19 +1048,18 @@ impl Vm {
                 }
             }
             RootStep::Invoke(proto) => {
-                debug_assert!(mark >= 1, "the result cell sits below an invoke's args");
                 let home = self.entry_home();
                 plan.steps.push_front(RootStep::Ret {
-                    mark: 1,
-                    then: RootRet::Keep,
+                    mark,
+                    then: RootRet::Drop,
                 });
-                self.push_frame_in_place(proto, home, None, 1, Span::RUNTIME)?;
+                self.push_frame_in_place(proto, home, None, mark, Span::RUNTIME)?;
                 self.run_until(0)
             }
             RootStep::Cleanup => {
-                let f = self.stack[1];
+                let f = self.stack[0];
                 plan.steps.push_front(RootStep::Ret {
-                    mark: 1,
+                    mark: 0,
                     then: RootRet::Drop,
                 });
                 if self.push_callback_frame(f, &[], RetAction::Push, Span::RUNTIME)? {
@@ -1100,13 +1087,6 @@ impl Vm {
                         Some(e) => Err(e),
                         None => Ok(()),
                     },
-                    RootRet::Keep => {
-                        let cell = self.stack[0].as_obj().expect("the root's result cell");
-                        if let Obj::Cell(slot) = self.heap.write(cell).get(cell) {
-                            slot.set(v);
-                        }
-                        Ok(())
-                    }
                 };
                 self.stack.truncate(mark);
                 r
@@ -1116,25 +1096,23 @@ impl Vm {
 
     /// The entry module's runtime object (its globals/home), valid after `run()` has initialized the
     /// modules. The entry is the last module in dependency order. The `chezzi test` runner uses it as
-    /// the home for free `test fn`s and suite construction thunks.
+    /// the home of the tests.
     pub(super) fn entry_home(&self) -> GcRef {
         self.module_objs
             .get(self.program.modules.len().saturating_sub(1))
             .expect("modules initialized before invoking tests")
     }
 
-    /// `chezzi test` — invoke one zero-arg test proto (a free `test fn` or a suite construction
-    /// thunk) on this already-initialized VM, returning its result. The VM stays reusable after a
-    /// fault, so the runner keeps going after a failing test. `Err` carries the fault's `span` (the
-    /// `assert`'s line) for `file:line` reporting.
+    /// `chezzi test` — invoke the body of one top-level test on this already-initialized VM.
+    /// The VM stays reusable after a fault, so the runner keeps going after a failing test. `Err`
+    /// carries the fault's `span` (the `assert`'s line) for `file:line` reporting.
     pub fn invoke_test(&mut self, proto: ProtoId) -> Result<(), Vec<Sourced>> {
         debug_assert!(
             self.program.protos[proto].is_test,
             "invoke_test called on a non-test proto"
         );
         self.open_test_daemons();
-        self.run_invoke(RootStep::Invoke(proto), Vec::new())?;
-        Ok(())
+        self.run_invoke(RootStep::Invoke(proto), Vec::new())
     }
 
     /// One `chezzi test` invoke: `step` on `args`, as a root fiber of its own ([`Vm::run_root`]),
@@ -1146,24 +1124,20 @@ impl Vm {
         &mut self,
         step: RootStep,
         args: Vec<Value>,
-    ) -> Result<Value, Vec<Sourced>> {
+    ) -> Result<(), Vec<Sourced>> {
         self.reset_for_invoke();
         let ran = self.run_root(vec![step], args, JobRung::Leave);
         self.rank_sourced(ran)
     }
 
-    /// The per-invocation reset EVERY `chezzi test` entry point shares — [`Vm::invoke_test`],
-    /// [`Vm::invoke_suite_method`] (test methods AND all four lifecycle hooks) and
-    /// [`Vm::build_suite_instance`]. One `Vm` serves the whole test FILE, so whatever one invocation
+    /// The per-invocation reset EVERY `chezzi test` entry point shares — [`Vm::invoke_test`] and
+    /// [`Vm::run_cleanups`]. One `Vm` serves the whole test FILE, so whatever one invocation
     /// latches must be dropped before the next: the heap `over_cap` latch, the wall-clock deadline,
     /// and the run-wide `os.exit` cell.
     ///
-    /// **The `os.exit` reset lives here, not at one call site.** W7-47's defect #1 put
-    /// `clear_exit` in `invoke_test` alone, so an `os.exit` inside a SUITE method latched for the rest
-    /// of the file: every later method and every `after_each`/`after_all` hook died with `exit`,
-    /// falsifying `test_runner`'s "after_each always runs, even on failure, like `defer`". W7-57's
-    /// back-edge rung escalated it from "later tests that BLOCK" to anything containing a loop or a
-    /// native HOF (measured: `B::b_loops`, a bare `while`, went `PASS` → `ERROR … exit`).
+    /// **The `os.exit` reset lives here, not at one call site.** An `os.exit` that stays latched
+    /// after its invoke ends every later cleanup and test of the file that blocks, loops or runs a
+    /// native HOF with `exit`.
     fn reset_for_invoke(&mut self) {
         self.reset_over_memory();
         self.quiesce.clear_exit();
@@ -1225,7 +1199,6 @@ impl Vm {
             Vec::new(),
             JobRung::Report,
         )
-        .map(|_| ())
     }
 
     /// [`Vm::invoke_entrypoint`]'s callee and the span of its call: the named binding of the entry
@@ -1269,37 +1242,9 @@ impl Vm {
         Ok((callee, self.entry_decl_span(callee).unwrap_or(span)))
     }
 
-    /// `chezzi test` — invoke a suite method/lifecycle hook proto with `self` bound to `recv` (a
-    /// suite instance). Returns the method's value (ignored by the runner) or its fault.
-    pub fn invoke_suite_method(
-        &mut self,
-        proto: ProtoId,
-        recv: Value,
-    ) -> Result<Value, Vec<Sourced>> {
-        // `before_all` and `after_all` frame the suite, outside every test: their daemons are the
-        // file's. Every other hook and method belongs to the test the next reap ends.
-        let frames_suite = self.program.suites.iter().any(|s| {
-            ["before_all", "after_all"]
-                .iter()
-                .any(|h| s.hooks.get(*h) == Some(&proto))
-        });
-        if !frames_suite {
-            self.open_test_daemons();
-        }
-        if self
-            .program
-            .suites
-            .iter()
-            .any(|s| s.hooks.get("after_each") == Some(&proto))
-        {
-            self.mark_test_ending();
-        }
-        self.run_invoke(RootStep::Invoke(proto), vec![recv])
-    }
-
     /// A test's `spawn`s outside `parallel` start on a daemon group of its own, from its first
     /// invoke to its reap ([`Vm::end_test_daemons`]). The file's group waits here, so a daemon from
-    /// the module's top level or `before_all` keeps serving every test.
+    /// the module's top level keeps serving every test.
     fn open_test_daemons(&mut self) {
         let mut groups = self
             .quiesce
@@ -1383,11 +1328,10 @@ impl Vm {
             Vec::new(),
             JobRung::Leave,
         )
-        .map(|_| ())
     }
 
-    /// The open test's cleanup began (`after_each` or the reap): a fault of its daemons no longer
-    /// cuts the running invoke ([`super::quiesce::OpenTest::ending`]), and a new `spawn` joins a
+    /// The open test's cleanup began (its first `cleanup` function or the reap): a fault of its
+    /// daemons no longer cuts the running invoke ([`super::quiesce::OpenTest::ending`]), and a new `spawn` joins a
     /// fresh group, because a body daemon's fault already tripped the body group's cancel and a
     /// cleanup's daemons must still start (owner, 2026-12-02).
     pub(super) fn mark_test_ending(&mut self) {
@@ -1411,11 +1355,6 @@ impl Vm {
         self.quiesce.file_ended()
     }
 
-    /// `chezzi test` — construct a suite instance via its synthetic zero-arg `$new_<Suite>` thunk.
-    pub fn build_suite_instance(&mut self, new_thunk: ProtoId) -> Result<Value, Vec<Sourced>> {
-        self.run_invoke(RootStep::Invoke(new_thunk), Vec::new())
-    }
-
     /// `chezzi test` — initialize all modules (run top-levels once) so globals/functions exist before
     /// tests are invoked: [`Vm::run`]'s steps, reduced and ranked as a test's invoke is, so a file
     /// daemon's fault during the top level is named by its source.
@@ -1425,7 +1364,7 @@ impl Vm {
             .map(RootStep::Module)
             .collect();
         let ran = self.run_root(steps, Vec::new(), JobRung::Leave);
-        self.rank_sourced(ran).map(|_| ())
+        self.rank_sourced(ran)
     }
 
     /// `chezzi test` — construct a fresh VM over a compiled program (the runner owns the lifecycle).
@@ -1514,7 +1453,7 @@ impl Vm {
     }
 
     /// Clear the heap `over_cap` latch so a tripped test never taints the next on this reused VM.
-    /// Called at the top of every test/hook/construction invoke entry point.
+    /// Called at the top of every test and cleanup invoke.
     fn reset_over_memory(&mut self) {
         self.heap.clear_over_cap();
     }
@@ -1566,15 +1505,15 @@ impl Vm {
     /// after every fault already in a cell.
     /// An exit reports only itself, as in [`Vm::rank_end`]. A job fault first drops the verdict's
     /// listing, as there.
-    fn rank_sourced<T>(&mut self, r: Result<T, RuntimeError>) -> Result<T, Vec<Sourced>> {
+    fn rank_sourced(&mut self, r: Result<(), RuntimeError>) -> Result<(), Vec<Sourced>> {
         let quiesce = Arc::clone(&self.quiesce);
         self.wait_door(&[], |_| quiesce.await_run_halt());
         let mut faults = self.quiesce.take_faults();
         let own_seq = self.quiesce.take_own_seq();
         let exit = self.pending_exit.is_some();
-        let v = match r {
-            Ok(v) if exit => return Ok(v),
-            Ok(v) => Some(v),
+        match r {
+            Ok(()) if exit => return Ok(()),
+            Ok(()) => {}
             Err(err) => {
                 let seq = match own_seq {
                     Some(seq) if !err.is_over_memory => seq,
@@ -1590,19 +1529,16 @@ impl Vm {
                     return Err(vec![own]);
                 }
                 faults.push(own);
-                None
-            }
-        };
-        in_order(&mut faults);
-        match (v, faults.is_empty()) {
-            (Some(v), true) => Ok(v),
-            (Some(_), false) | (None, _) => {
-                if faults.first().is_some_and(|f| f.source != FaultSource::Own) {
-                    self.take_listing();
-                }
-                Err(faults)
             }
         }
+        in_order(&mut faults);
+        let Some(first) = faults.first() else {
+            return Ok(());
+        };
+        if first.source != FaultSource::Own {
+            self.take_listing();
+        }
+        Err(faults)
     }
 
     /// The per-test end: join only the daemons THIS test opened. The callers run it once per
@@ -1754,9 +1690,9 @@ pub(super) enum RootStep {
     Module(usize),
     /// call the entry module's named fn (a `module:function` manifest entrypoint)
     Entry(Box<str>),
-    /// `chezzi test`: call this zero-arg or suite proto on the args above the result cell
+    /// `chezzi test`: call this zero-arg proto, the body of a test
     Invoke(ProtoId),
-    /// `chezzi test`: call the cleanup above the result cell ([`Vm::run_cleanups`])
+    /// `chezzi test`: call the cleanup at the bottom of the stack ([`Vm::run_cleanups`])
     Cleanup,
     /// a test's end: join its daemon group, already cancelled ([`Vm::end_test_daemons`])
     JoinDaemons(Arc<DaemonCore>),
@@ -1767,12 +1703,10 @@ pub(super) enum RootStep {
 /// What [`RootStep::Ret`] does with the returned value.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum RootRet {
-    /// a module top level's: dropped
+    /// a module top level's, a test's or a cleanup's: dropped
     Drop,
     /// the entrypoint's: an unhandled `Err`/`None` is the run's fault
     Entry(Span),
-    /// an invoke's: kept in the root's result cell
-    Keep,
 }
 
 /// The steps a root fiber has left. It travels in the fiber's context ([`FiberCtx::root`]).

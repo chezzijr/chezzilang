@@ -219,7 +219,7 @@ Resource caps, measured:
   collection, on any thread, measures that heap's live bytes. Three tasks that each hold 4.2 MB
   are OVER-MEMORY together under a 10 MB cap, though each one alone is under it.
 - **`--max-heap` cuts a sleeper at once, wherever the cap trips.** The program below ran on a release
-  build with `chezzi test --max-heap=8000000 --filter <test fn>`, 3 runs per cell (2026-11-24). Each
+  build with `chezzi test --max-heap=8000000 --filter <test>`, 3 runs per cell (2026-11-24). Each
   cell gives the wall time of the whole process. Every run ended OVER-MEMORY. A job whose output
   passes the cap ends the run the same way: every other job is cut at its wait, a sleeping one and
   one waiting under a host frame too.
@@ -233,20 +233,20 @@ Resource caps, measured:
   stopped task never ends; the report lists that deadlock as an `also` line.
 - **`--max-heap` counts a pool job's captured payload while the job is queued or runs.** The
   payload is objects of the run's one heap. A test whose unfinished jobs together exceed the cap
-  trips, sleeping jobs included (`three_hundred_jobs_capture_a_megabyte_each`: peak RSS 20.6-21.0 MB
+  trips, sleeping jobs included (`three hundred jobs capture a megabyte each`: peak RSS 20.6-21.0 MB
   at each thread count).
 
-| Test fn | `CHEZZI_THREADS=1` | `=2` | default |
+| Test | `CHEZZI_THREADS=1` | `=2` | default |
 |---|---|---|---|
-| `a_job_grows_the_test_fn_sleeps` | 0.11-0.12 s | 0.11 s | 0.11-0.12 s |
-| `a_child_grows_a_sibling_sleeps` | 0.09-0.11 s | 0.09-0.12 s | 0.09-0.11 s |
-| `a_job_grows_another_job_sleeps` | 0.10-0.12 s | 0.09-0.10 s | 0.09-0.11 s |
-| `the_body_grows_a_child_sleeps` | 0.10-0.12 s | 0.11 s | 0.10-0.12 s |
-| `the_test_fn_grows_forever_a_job_sleeps` | 0.10 s | 0.09-0.11 s | 0.10-0.12 s |
-| `the_test_fn_appends_400_lists_a_job_sleeps` | 0.16-0.20 s | 0.20 s | 0.17-0.21 s |
-| `three_hundred_jobs_capture_a_megabyte_each` | 0.02 s | 0.02 s | 0.02-0.03 s |
+| `a job grows the test fn sleeps` | 0.11-0.12 s | 0.11 s | 0.11-0.12 s |
+| `a child grows a sibling sleeps` | 0.09-0.11 s | 0.09-0.12 s | 0.09-0.11 s |
+| `a job grows another job sleeps` | 0.10-0.12 s | 0.09-0.10 s | 0.09-0.11 s |
+| `the body grows a child sleeps` | 0.10-0.12 s | 0.11 s | 0.10-0.12 s |
+| `the test fn grows forever a job sleeps` | 0.10 s | 0.09-0.11 s | 0.10-0.12 s |
+| `the test fn appends 400 lists a job sleeps` | 0.16-0.20 s | 0.20 s | 0.17-0.21 s |
+| `three hundred jobs capture a megabyte each` | 0.02 s | 0.02 s | 0.02-0.03 s |
 
-No cell waits for a sleep: the test fn's own over-memory abort halts the run too, so it cuts a
+No cell waits for a sleep: the test's own over-memory abort halts the run too, so it cuts a
 job's 5000 ms (or 2000 ms) sleep at once.
 
 ```chezzi
@@ -281,42 +281,42 @@ fn hold(s: str) -> int {
     return s.len()
 }
 
-test fn a_job_grows_the_test_fn_sleeps() {
+test "a job grows the test fn sleeps" {
     ex := Executor.new(1)
     _ := ex.submit(fn(_): grow())
     time.sleep_ms(3000)
     ex.shutdown()
 }
 
-test fn a_child_grows_a_sibling_sleeps() {
+test "a child grows a sibling sleeps" {
     parallel {
         spawn grow()
         spawn time.sleep_ms(3000)
     }
 }
 
-test fn a_job_grows_another_job_sleeps() {
+test "a job grows another job sleeps" {
     ex := Executor.new(2)
     _ := ex.submit(fn(_): nap())
     _ := ex.submit(fn(_): grow())
     ex.shutdown()
 }
 
-test fn the_body_grows_a_child_sleeps() {
+test "the body grows a child sleeps" {
     parallel {
         spawn nap()
         grow()
     }
 }
 
-test fn the_test_fn_grows_forever_a_job_sleeps() {
+test "the test fn grows forever a job sleeps" {
     ex := Executor.new(1)
     _ := ex.submit(fn(_): nap())
     grow()
     ex.shutdown()
 }
 
-test fn the_test_fn_appends_400_lists_a_job_sleeps() {
+test "the test fn appends 400 lists a job sleeps" {
     ex := Executor.new(1)
     _ := ex.submit(fn(_): nap())
     for _ in 0..400 {
@@ -325,7 +325,7 @@ test fn the_test_fn_appends_400_lists_a_job_sleeps() {
     ex.shutdown()
 }
 
-test fn three_hundred_jobs_capture_a_megabyte_each() {
+test "three hundred jobs capture a megabyte each" {
     ex := Executor.new(4)
     for i in 0..300 {
         big := "x".repeat(1000000) + "{i}"

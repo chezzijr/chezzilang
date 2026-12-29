@@ -345,7 +345,7 @@ fn body(cause: Cause, c: Cleanup) -> Vec<String> {
 }
 
 /// Axis 2: the party wrapper W(B), as (declarations, module-level statements). Test mode moves
-/// the statements into `test fn cell()`.
+/// the statements into `test "cell"`.
 fn wrap(party: Party, b: Vec<String>) -> (Vec<String>, Vec<String>) {
     let owner = |b: &[String]| {
         let mut d = vec!["fn owner() {".to_string()];
@@ -426,7 +426,7 @@ fn cell_src(cause: Cause, party: Party, c: Cleanup, test_mode: bool) -> String {
     stmts_all.extend(stmts);
     src.push_str(&join(&decls));
     if test_mode {
-        src.push_str("test fn cell() {\n");
+        src.push_str("test \"cell\" {\n");
         src.push_str(&join(&indent(&stmts_all, 1)));
         src.push_str("}\n");
     } else {
@@ -492,7 +492,7 @@ fn shutdown_timeout_src(c: Cleanup, joined: bool, marker: &Path) -> String {
     _s := recover: host_call(\"1\")
     _r := recover: process.run(\"touch {}\")
 }}
-test fn cell() {{
+test \"cell\" {{
 ",
         marker.display()
     ));
@@ -517,7 +517,7 @@ test fn cell() {{
     // "2 timed out" instead of the expected "1 timed out" (measured in the 2026-12-12 full gate).
     for i in 0..30 {
         src.push_str(&format!(
-            "test fn later_{i}() {{\n    time.sleep_ms(50)\n}}\n"
+            "test \"later_{i}\" {{\n    time.sleep_ms(50)\n}}\n"
         ));
     }
     src

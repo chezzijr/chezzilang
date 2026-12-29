@@ -339,9 +339,9 @@ print("got {v}")
     assert!(out.contains("job exiting"), "the job ran: {out:?}");
 }
 
-/// W7-47 review defect 1 — the run-wide exit cell must NOT leak between `test fn`s. `chezzi test`
+/// W7-47 review defect 1 — the run-wide exit cell must NOT leak between tests. `chezzi test`
 /// builds ONE `Vm` per test FILE and reuses it (`invoke_all`), and `pending_exit` is reset per
-/// invocation while the cell is not — so before the reset in `Vm::invoke_test`, a `test fn` calling
+/// invocation while the cell is not — so before the reset in `Vm::invoke_test`, a test calling
 /// `os.exit` made every LATER test that blocks fail with `exit`. Order-dependent and identical on
 /// the VM's own buffered sink, so an in-process `.chz` test is structurally blind to it — it has to be
 /// asserted at the runner level, here.
@@ -353,16 +353,16 @@ fn a_test_fn_that_exits_does_not_poison_later_blocking_tests() {
         r#"import std.os
 import std.time
 
-test fn a_exits() {
+test "a_exits" {
     os.exit(0)
 }
 
-test fn b_sleeps() {
+test "b_sleeps" {
     time.sleep_ms(10)
     assert 1 == 1
 }
 
-test fn c_plain() {
+test "c_plain" {
     assert 2 == 2
 }
 
@@ -377,7 +377,7 @@ fn nap() {
     time.sleep_ms(20)
 }
 
-test fn d_loops_and_sleeps_in_a_nursery() {
+test "d_loops_and_sleeps_in_a_nursery" {
     # W7-57 — the two things a leaked `os.exit` would kill that the pre-W7-57 reset never had to
     # cover: a LOOP (whose back-edge now samples the exit) and a nursery SLEEP (which `cancel_all`
     # tears down). It pins the `exit` CELL's reset, which is the load-bearing half; the paired
@@ -1049,91 +1049,67 @@ time.sleep_ms(500)
 }
 
 /// W7-57 review defect 2 — the `os.exit` cell must reset at EVERY per-invocation entry point, not just
-/// free `test fn`s. W7-47 put `clear_exit` in `Vm::invoke_test` alone, so an `os.exit` inside a SUITE
-/// method latched for the rest of the file: every later suite method and every lifecycle hook died
-/// with `exit`, falsifying `test_runner`'s "after_each always runs, even on failure, like `defer`".
-/// W7-57's flag escalated it from "later tests that BLOCK" to anything with a loop or a native HOF.
-/// Fixed by moving the reset into `Vm::reset_for_invoke`, shared by `invoke_test`,
-/// `invoke_suite_method` and `build_suite_instance`.
+/// a test's body: with `clear_exit` in `Vm::invoke_test` alone, an `os.exit` ended each cleanup of the
+/// test with `exit`. W7-57's flag escalated it from "a cleanup that BLOCKS" to anything with a loop or
+/// a native HOF. The reset is in `Vm::reset_for_invoke`, which `invoke_test` and `run_cleanups` share.
 ///
-/// `after_all` asserting `self.n == 2` is what pins the HOOKS: `n` only reaches 2 if both `after_each`
-/// invocations ran past their loops, and a hook fault is reported, so silent truncation cannot hide.
+/// `c_counts` pins the CLEANUPS: `ran` holds 2 only if both ran past their loops.
 #[test]
-fn a_suite_test_that_exits_does_not_poison_later_methods_or_hooks() {
+fn a_test_that_exits_does_not_poison_its_cleanups_or_later_tests() {
     let t = TmpDir::new();
     let entry = t.write(
-        "suite_test.chz",
+        "exit_test.chz",
         r#"import std.os
+import cleanup from std.testing
 
-struct A {
-    n: int = 0
+ran: List[int] = []
 
-    test fn a_exits(self) {
-        os.exit(3)
+fn spin() {
+    i := 0
+    while i < 300000 {
+        i = i + 1
     }
+    ran.push(i)
 }
 
-struct S {
-    n: int = 0
+test "a_exits" {
+    cleanup(spin)
+    os.exit(3)
+}
 
-    fn before_each(self) {
-        i := 0
-        while i < 300000 {
-            i = i + 1
-        }
+test "b_loops" {
+    cleanup(spin)
+    i := 0
+    while i < 300000 {
+        i = i + 1
     }
+    assert i == 300000
+}
 
-    fn after_each(self) {
-        i := 0
-        while i < 300000 {
-            i = i + 1
-        }
-        self.n = self.n + 1
-    }
-
-    fn after_all(self) {
-        i := 0
-        while i < 300000 {
-            i = i + 1
-        }
-        assert self.n == 2
-    }
-
-    test fn s_loops(self) {
-        i := 0
-        while i < 300000 {
-            i = i + 1
-        }
-        assert i == 300000
-    }
-
-    test fn s_plain(self) {
-        assert 1 == 1
-    }
+test "c_counts" {
+    assert ran == [300000, 300000]
 }
 "#,
     );
     let (_status, out, _) = run_capped_timed(&["test"], &entry, 30);
     assert!(
-        out.contains("ERROR A::a_exits"),
-        "the exiting suite method errors: {out:?}"
+        out.contains("ERROR a_exits"),
+        "the exiting test errors: {out:?}"
     );
     assert!(
-        out.contains("PASS S::s_loops"),
-        "a LATER suite method that only LOOPS must not inherit the exit: {out:?}"
+        out.contains("PASS b_loops"),
+        "a LATER test that only LOOPS must not inherit the exit: {out:?}"
     );
-    assert!(out.contains("PASS S::s_plain"), "nor a plain one: {out:?}");
-    // A truncated `after_each`/`after_all` surfaces as a hook error line; `after_all`'s
-    // `assert self.n == 2` is what makes truncation observable at all.
     assert!(
-        !out.contains("after_all") && !out.contains("after_each"),
-        "no lifecycle hook faulted — they ran whole: {out:?}"
+        out.contains("PASS c_counts"),
+        "both cleanups ran whole: {out:?}"
     );
+    assert!(!out.contains("cleanup failed"), "{out:?}");
 }
 
 /// W7-57 review, prosecutor 2 charge 2 -- re-pinned by TICKET-067 (`docs/contributing/gaps.md` W10-12).
 ///
-/// A `test fn` leaks an `Executor` job that `os.exit`s 400 ms later. Since TICKET-067 the A2 join is
+/// A test leaks an `Executor` job that `os.exit`s 400 ms later. Since TICKET-067 the A2 join is
 /// scoped PER TEST (`Vm::exec_registry_mark` / `Vm::reap_executors_since`), so the leaking test joins
 /// the executor IT created before returning: it waits out the 400 ms and takes the `exit` itself. The
 /// run then CONTINUES -- `pending_exit` is reset per invocation -- and the status is the runner's
@@ -1161,14 +1137,14 @@ fn bail() {
     os.exit(3)
 }
 
-test fn a_leaks_a_job() {
+test "a_leaks_a_job" {
     ex := Executor.new(1)
     ex.submit(fn(_): bail())
     time.sleep_ms(500)   # the leaked job reaches its os.exit; the pool is never shut down
     assert 1 == 1
 }
 
-test fn b_loops() {
+test "b_loops" {
     i := 0
     while i < 2000000 {
         i = i + 1
@@ -1176,7 +1152,7 @@ test fn b_loops() {
     assert i == 2000000
 }
 
-test fn c_after() {
+test "c_after" {
     assert 2 == 2
 }
 "#,
@@ -1239,12 +1215,12 @@ fn bail() {
     os.exit(3)
 }
 
-test fn a_leaks_a_job() {
+test "a_leaks_a_job" {
     shared_ex.submit(fn(_): bail())
     assert 1 == 1
 }
 
-test fn b_loops() {
+test "b_loops" {
     i := 0
     while i < 6000000000 {
         i = i + 1
@@ -1252,7 +1228,7 @@ test fn b_loops() {
     assert i == 6000000000
 }
 
-test fn c_after() {
+test "c_after" {
     assert 2 == 2
 }
 "#,
@@ -1306,7 +1282,7 @@ fn add(a: int, b: int) -> int {
     return a + b
 }
 
-test fn loop_spins() {
+test "loop_spins" {
     i := 0
     total := 0
     while i < 2000000000 {
@@ -1316,7 +1292,7 @@ test fn loop_spins() {
     assert total > 0
 }
 
-test fn hof_spins() {
+test "hof_spins" {
     total := List.from_iter(0..10000000).map(double).fold(0, add)
     assert total > 0
 }
@@ -1441,7 +1417,7 @@ fn add(a: int, b: int) -> int {
     return a + b
 }
 
-test fn hof_completes() {
+test "hof_completes" {
     xs := [1, 2, 3, 4, 5]
     doubled := xs.map(double)
     assert doubled == [2, 4, 6, 8, 10]
@@ -1477,7 +1453,7 @@ fn take(ch: Channel[int]) -> int {
     return v
 }
 
-test fn guard_waiter_hangs() {
+test "guard_waiter_hangs" {
     s := Shared(0)
     ch := Channel[int]()
     parallel {
@@ -1544,7 +1520,7 @@ fn take(ch: Channel[int], held: Channel[int]) -> int {
     return v
 }
 
-test fn guard_waiter_hangs() {
+test "guard_waiter_hangs" {
     s := Shared(0)
     ch := Channel[int]()
     held := Channel[int](1)
@@ -1621,7 +1597,7 @@ fn a_guard_waiter_deadlock_lists_both_tasks_the_same_every_run() {
 // reduce took the latched verdict in place of its slot, the fatal unwind dropped what the abort
 // returned, and a holder that read the abort's cancel before its own cut ended cancelled.
 // `held` orders the two waits, so the program has one schedule. The body runs at top level
-// (`chezzi run`) and in a `test fn`, concurrently at 1, 2 and 4 workers.
+// (`chezzi run`) and in a test, concurrently at 1, 2 and 4 workers.
 const GUARD_HOLDER_BODY: &str = r#"s := Shared(0)
 ch := Channel[int]()
 held := Channel[int](1)
@@ -1636,7 +1612,7 @@ parallel {
 
 #[test]
 fn a_body_waiting_for_a_blocked_guard_holder_lists_the_holder_too() {
-    let head = GUARD_WAITER_HELD.split("test fn").next().unwrap();
+    let head = GUARD_WAITER_HELD.split("test \"").next().unwrap();
     let t = TmpDir::new();
     let dir = t.0.display().to_string();
     let entry = t.write("holder.chz", &format!("{head}{GUARD_HOLDER_BODY}"));
@@ -1670,7 +1646,7 @@ fn a_body_waiting_for_a_blocked_guard_holder_lists_the_holder_too() {
         .collect();
     let entry = t.write(
         "holder_test.chz",
-        &format!("{head}test fn holder() {{\n{body}\n}}"),
+        &format!("{head}test \"holder\" {{\n{body}\n}}"),
     );
     let want = "ERROR holder (<dir>/holder_test.chz:18:9) deadlock: every task is blocked\n  \
                 task 1: waiting for the Shared guard at <dir>/holder_test.chz:18:9\n  \
@@ -1708,7 +1684,7 @@ parallel {
 
 #[test]
 fn a_guard_holder_body_blocked_in_update_lists_its_waiter_too() {
-    let head = GUARD_WAITER_HELD.split("test fn").next().unwrap();
+    let head = GUARD_WAITER_HELD.split("test \"").next().unwrap();
     let t = TmpDir::new();
     let dir = t.0.display().to_string();
     let entry = t.write("mirror.chz", &format!("{head}{GUARD_MIRROR_BODY}"));
@@ -1742,7 +1718,7 @@ fn a_guard_holder_body_blocked_in_update_lists_its_waiter_too() {
         .collect();
     let entry = t.write(
         "mirror_test.chz",
-        &format!("{head}test fn mirror() {{\n{body}\n}}"),
+        &format!("{head}test \"mirror\" {{\n{body}\n}}"),
     );
     let want = "ERROR mirror (<dir>/mirror_test.chz:5:10) deadlock: every task is blocked\n  \
                 task 1: recv() on an empty channel at <dir>/mirror_test.chz:5:10\n    \
@@ -1771,7 +1747,7 @@ fn a_deadlock_across_two_nurseries_lists_the_tasks_of_both() {
     let t = TmpDir::new();
     let entry = t.write(
         "cross_test.chz",
-        r#"test fn cross_nursery() {
+        r#"test "cross_nursery" {
     a := Channel[int]()
     b := Channel[int](1)
     parallel {
@@ -1871,7 +1847,7 @@ fn w(c: Channel[int]) {
     _ := c.recv() else: panic("closed")
 }
 
-test fn two_executors() {
+test "two_executors" {
     a := Channel[int]()
     ex1 := Executor.new(1)
     _ := ex1.submit(fn(_): w(a))
@@ -2001,7 +1977,7 @@ main()
 // the tasks it spawned, so `main` is task 1; an Executor's jobs after the run's tasks). Go twin of
 // every shape: fatal `all goroutines are asleep`, goroutine 1 first. Each shape
 // is a `fn main()` after [`LISTING_HEAD`] (13 lines); the run calls `main()` on the next line, the
-// test calls it from `test fn t()`, so `{main}` is the call site of `main` and `<f>` the file.
+// test calls it from `test "t"`, so `{main}` is the call site of `main` and `<f>` the file.
 // Before the snapshot, a listing folded through joins and unwinds dropped or duplicated the tasks
 // of nested shapes (`h1`, `h2`, `h6`, `deep`).
 const LISTING_HEAD: &str = r#"import Shared from std.concurrency
@@ -2207,10 +2183,7 @@ fn every_deadlock_shape_lists_each_blocked_task_once_in_spawn_tree_order() {
         let (pos, header, body) = listing(&f, &format!("{f}:{main_line}:1"));
         let want_run = format!("Some(1) runtime error ({pos}): {header}\n{body}");
         let test_file = format!("{}_test.chz", shape.name);
-        let test_entry = t.write(
-            &test_file,
-            &format!("{src}test fn t() {{\n    main()\n}}\n"),
-        );
+        let test_entry = t.write(&test_file, &format!("{src}test \"t\" {{\n    main()\n}}\n"));
         let f = format!("<dir>/{test_file}");
         let (pos, header, body) = listing(&f, &format!("{f}:{}:5", main_line + 1));
         let want_test =
@@ -2265,10 +2238,10 @@ fn a_file_daemon_job_is_listed_by_every_later_tests_verdict() {
     let entry = t.write(
         "glob_test.chz",
         "import std.concurrency\nimport Executor from std.concurrency.executor\n\nfn w(c: Channel[int]) {\n    _ := c.recv() else: panic(\"closed\")\n}\n\n\
-         ex := Executor.new(1)\nz := Channel[int]()\n\ntest fn a_submit_passes() {\n    \
-         _ := ex.submit(fn(_): w(z))\n    assert true\n}\n\ntest fn b_deadlock() {\n    \
-         q := Channel[int]()\n    w(q)\n}\n\ntest fn c_passes() {\n    assert true\n}\n\n\
-         test fn d_deadlock() {\n    q := Channel[int]()\n    w(q)\n}\n",
+         ex := Executor.new(1)\nz := Channel[int]()\n\ntest \"a_submit_passes\" {\n    \
+         _ := ex.submit(fn(_): w(z))\n    assert true\n}\n\ntest \"b_deadlock\" {\n    \
+         q := Channel[int]()\n    w(q)\n}\n\ntest \"c_passes\" {\n    assert true\n}\n\n\
+         test \"d_deadlock\" {\n    q := Channel[int]()\n    w(q)\n}\n",
     );
     let f = "<dir>/glob_test.chz";
     for threads in ["1", "2", "4"] {

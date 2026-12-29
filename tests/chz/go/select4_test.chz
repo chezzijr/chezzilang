@@ -14,7 +14,7 @@ fn f() -> Int {
     return Int(?0)  # Go: return new(int)
 }
 
-test fn main_() {
+test "main " {
     x := X(?0)  # Go: var x struct { a int }
     c := Channel[int](1)
     c1 := Channel[int](0)

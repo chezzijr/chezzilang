@@ -1,5 +1,4 @@
-//! Checker: pass-2 statement checking (`check_stmt_inner`), fn shape, lifecycle hooks,
-//! redeclaration.
+//! Checker: pass-2 statement checking (`check_stmt_inner`), redeclaration.
 //! Split out of `src/checker/sig.rs`. `super::*` is the parent module.
 
 use super::setup::BindSite;
@@ -174,9 +173,6 @@ impl Checker {
                 }
             }
             StmtKind::Fn(decl) => {
-                if decl.is_test {
-                    self.validate_test_fn_shape(decl, None);
-                }
                 // A NESTED `fn` (declared inside any block / fn body — `scopes.len() > 1`; the module
                 // top level is exactly ONE scope, so a top-level fn sees `len == 1`) is a FIRST-CLASS
                 // LOCAL function: lexical nearest-scope, body-checked, recursive (letrec). A TOP-LEVEL
@@ -321,10 +317,6 @@ impl Checker {
                         }
                     }
                 }
-                // A struct with ≥1 `test fn` method is a test suite. Its lifecycle hooks
-                // (before_all/after_all/before_each/after_each), when present, must be `fn name(self)`
-                // returning nothing — validated here so the runner can trust the shape.
-                let is_suite = methods.iter().any(|m| m.is_test);
                 // The type's runtime key — the table the members' stored `witness_params` live under.
                 let host_key = self.bare_key(name);
                 if let Some(ov) = self
@@ -340,11 +332,6 @@ impl Checker {
                     // TICKET-255 — a graph that builds no value of a prelude struct skips its bodies.
                     if self.skipped_prelude_types.contains(&name.as_str()) {
                         continue;
-                    }
-                    if m.is_test {
-                        self.validate_test_fn_shape(m, Some(&host_key));
-                    } else if is_suite && is_lifecycle_hook(&m.name) {
-                        self.validate_lifecycle_hook(m, &host_key);
                     }
                     // Panic-safe: a redeclared struct name means `structs[key]` is a *different*
                     // struct whose method table may not contain `m.name`. Keyed by the runtime key
@@ -411,7 +398,6 @@ impl Checker {
                         }
                     }
                 }
-                let is_suite = methods.iter().any(|m| m.is_test);
                 let host_key = self.bare_key(name);
                 let saved_binders =
                     std::mem::replace(&mut self.default_binders, method_binders(methods, name));
@@ -426,11 +412,6 @@ impl Checker {
                     // As for a prelude struct (TICKET-255).
                     if self.skipped_prelude_types.contains(&name.as_str()) {
                         continue;
-                    }
-                    if m.is_test {
-                        self.validate_test_fn_shape(m, Some(&host_key));
-                    } else if is_suite && is_lifecycle_hook(&m.name) {
-                        self.validate_lifecycle_hook(m, &host_key);
                     }
                     // A duplicate-named method's body check is skipped (see the struct arm); an
                     // admitted overload is checked against its own sig.
@@ -657,92 +638,15 @@ impl Checker {
         self.infer(call);
     }
 
-    /// Best-effort source span for a function declaration (FnDecl has no span of its own): the first
-    /// body statement, or the name when the body is `{}`.
-    pub(super) fn fn_span(decl: &FnDecl) -> Span {
-        decl.body.first().map_or(decl.name_span, |s| s.span)
-    }
-
-    /// A `test fn` takes no parameters (free) or only `self` (method) and returns nothing. Hard
-    /// errors here keep the runner's contract simple (it invokes tests with no args / only the
-    /// instance). The body is still checked normally by the caller.
-    pub(super) fn validate_test_fn_shape(&mut self, decl: &FnDecl, host: Option<&str>) {
-        let span = Self::fn_span(decl);
-        self.reject_witness_runner_target(decl, host, "a `test fn`", span);
-        if host.is_some() {
-            let ok = decl.params.len() == 1 && decl.params[0].is_self();
-            if !ok {
-                self.error(span, "test method must take only self".to_string());
-            }
-        } else if !decl.params.is_empty() {
-            self.error(span, "test function must take no parameters".to_string());
-        }
-        if decl.ret.is_some() {
-            self.error(span, "test function must not return a value".to_string());
-        }
-    }
-
-    /// M24 — the ONE stored answer to "does this fn/member take hidden witness params", read BY NAME:
-    /// [`FnSig::witness_params`], derived once by [`Self::witness_params_of`] at the hoist (whose
-    /// fixpoint makes the forwarding half transitive). `host` is the type's runtime key for a member,
-    /// `None` for a module-level free fn. Never re-derives — a fresh derivation from a different point
+    /// M24 — the ONE stored answer to "does this module-level free fn take hidden witness params",
+    /// read BY NAME: [`FnSig::witness_params`], derived once by [`Self::witness_params_of`] at the hoist (whose
+    /// fixpoint makes the forwarding half transitive). Never re-derives — a fresh derivation from a different point
     /// in the pipeline is exactly the second answer this milestone forbids.
-    pub(super) fn stored_witness_params(&self, host: Option<&str>, name: &str) -> Vec<String> {
-        let sig = match host {
-            None => self.functions.get(name),
-            Some(k) => self
-                .structs
-                .get(k)
-                .and_then(|s| s.methods.get(name))
-                .or_else(|| self.enum_methods.get(k).and_then(|ms| ms.get(name))),
-        };
-        sig.map(|s| witness_param_names(&s.witness_params))
+    pub(super) fn stored_witness_params(&self, name: &str) -> Vec<String> {
+        self.functions
+            .get(name)
+            .map(|s| witness_param_names(&s.witness_params))
             .unwrap_or_default()
-    }
-
-    /// M24 Task 5 — `chezzi test` invokes a `test fn` (and each lifecycle hook) BY NAME at a fixed
-    /// arity — nothing, or the suite instance. So it can carry no hidden witness argument: the
-    /// runner has no call site at which to pin `T`, and the slot would be read off the stack as a
-    /// type key. Rejected at the declaration, where the fix is obvious.
-    fn reject_witness_runner_target(
-        &mut self,
-        decl: &FnDecl,
-        host: Option<&str>,
-        what: &str,
-        span: Span,
-    ) {
-        let w = self.stored_witness_params(host, &decl.name);
-        if w.is_empty() {
-            return;
-        }
-        self.error(
-            span,
-            format!(
-                "{what} is invoked by the test runner with no arguments of its own, so '{}' cannot construct through its static-protocol bound ({}) — the hidden type witness has no call site to come from. Move the construction into a helper the test calls with a concrete type",
-                decl.name,
-                w.join(", ")
-            ),
-        );
-    }
-
-    /// A suite lifecycle hook (`before_all`/`after_all`/`before_each`/`after_each`) must be
-    /// `fn name(self)` returning nothing — the runner invokes it with only the instance.
-    pub(super) fn validate_lifecycle_hook(&mut self, decl: &FnDecl, host: &str) {
-        let span = Self::fn_span(decl);
-        self.reject_witness_runner_target(decl, Some(host), "a suite lifecycle hook", span);
-        let ok = decl.params.len() == 1 && decl.params[0].is_self();
-        if !ok {
-            self.error(
-                span,
-                format!("lifecycle hook '{}' must take only self", decl.name),
-            );
-        }
-        if decl.ret.is_some() {
-            self.error(
-                span,
-                format!("lifecycle hook '{}' must not return a value", decl.name),
-            );
-        }
     }
 
     /// A live const cannot be re-declared away in its own scope. Shared by the single-name let and,

@@ -2,7 +2,7 @@
 # new value and never mutates an operand, so an alias taken before the statement keeps its value.
 # Run: `cargo run -- test tests/chz/spec/compound_assign_returns_new_value_test.chz`.
 
-test fn list_plus_assign_does_not_change_an_alias() {
+test "list plus assign does not change an alias" {
     xs := [1]
     ys := xs
     xs += [2]
@@ -10,7 +10,7 @@ test fn list_plus_assign_does_not_change_an_alias() {
     assert ys == [1]
 }
 
-test fn set_union_assign_does_not_change_an_alias() {
+test "set union assign does not change an alias" {
     s := {1}
     t := s
     s |= {2}
@@ -22,7 +22,7 @@ struct Holder {
     items: List[int]
 }
 
-test fn list_plus_assign_on_a_field_does_not_change_an_alias() {
+test "list plus assign on a field does not change an alias" {
     h := Holder([1])
     old := h.items
     h.items += [2]
@@ -30,7 +30,7 @@ test fn list_plus_assign_on_a_field_does_not_change_an_alias() {
     assert old == [1]
 }
 
-test fn list_plus_assign_on_an_index_does_not_change_an_alias() {
+test "list plus assign on an index does not change an alias" {
     rows := [[1]]
     old := rows[0]
     rows[0] += [2]

@@ -386,7 +386,7 @@ main()
         src: r#"import Shared from std.concurrency
 import Executor from std.concurrency.executor
 
-test fn a_deadlocks() {
+test "a_deadlocks" {
     s := Shared(0)
     c := Channel[int](0)
     started := Channel[int](1)
@@ -402,7 +402,7 @@ test fn a_deadlocks() {
     print("AFTER")
 }
 
-test fn b_runs() {
+test "b_runs" {
     ex := Executor.new(1)
     _ := ex.submit(fn(_): print("B"))
     ex.shutdown()

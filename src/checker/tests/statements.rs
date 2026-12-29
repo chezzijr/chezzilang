@@ -1358,7 +1358,6 @@ fn an_empty_body_keeps_its_errors_and_their_place() {
             3,
             8,
         ),
-        ("\ntest fn t(x: int) {}\n", "must take no parameters", 2, 9),
         (
             "match 1 {\n    _ { print(1) }\n    2 {}\n}\n",
             "unreachable",

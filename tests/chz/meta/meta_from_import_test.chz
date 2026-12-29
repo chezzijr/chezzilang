@@ -8,6 +8,6 @@ fn quoted() -> Expr {
     return @quote: 1 + 2
 }
 
-test fn split_from_imports_name_the_quote_types() {
+test "split from imports name the quote types" {
     assert quoted().to_source() == "1 + 2"
 }

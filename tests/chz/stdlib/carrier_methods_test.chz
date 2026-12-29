@@ -59,7 +59,7 @@ fn text_of(f: fn()) -> str {
     }
 }
 
-test fn a_present_value_comes_out() {
+test "a present value comes out" {
     x: int? = ?5
     assert x.unwrap() == 5
     assert x.expect("m") == 5
@@ -68,7 +68,7 @@ test fn a_present_value_comes_out() {
     assert y.expect("m") == None
 }
 
-test fn a_success_value_comes_out() {
+test "a success value comes out" {
     assert "42".to_int().unwrap() == 42
     assert "42".to_int().expect("m") == 42
     assert bad(false).unwrap() == 1
@@ -77,7 +77,7 @@ test fn a_success_value_comes_out() {
     check_only(false).expect("m")
 }
 
-test fn an_absent_value_panics() {
+test "an absent value panics" {
     x: int? = None
     y: int?? = None
     fn a() {
@@ -94,7 +94,7 @@ test fn an_absent_value_panics() {
     assert text_of(c) == "unwrap: None"
 }
 
-test fn an_error_panics_with_its_text() {
+test "an error panics with its text" {
     fn a() {
         "x".to_int().unwrap()
     }
@@ -121,13 +121,13 @@ test fn an_error_panics_with_its_text() {
     assert text_of(f) == "m: unset"
 }
 
-test fn a_generic_body_and_a_closure_body_can_force() {
+test "a generic body and a closure body can force" {
     assert force(?7) == 7
     assert force_or("7".to_int(), "m") == 7
     assert ["1", "2"].map(fn(s): s.to_int().unwrap()) == [1, 2]
 }
 
-test fn a_method_of_the_payload_or_of_a_user_enum_stays_its_own() {
+test "a method of the payload or of a user enum stays its own" {
     assert boxed().unwrap().v == 3
     assert chained() == ?"payload 3"
     assert Option.A.unwrap() == "user enum"

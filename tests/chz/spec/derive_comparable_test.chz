@@ -17,30 +17,30 @@ struct Box[T: Comparable](Comparable) {
     v: T
 }
 
-test fn derived_compare_sorts_lexicographically() {
+test "derived compare sorts lexicographically" {
     xs := [V(2, 1), V(1, 5), V(1, 2)]
     xs.sort()
     assert xs == [V(1, 2), V(1, 5), V(2, 1)]
 }
 
-test fn a_later_field_decides_only_when_the_earlier_ones_tie() {
+test "a later field decides only when the earlier ones tie" {
     assert V(1, 2) < V(1, 3)
     assert V(2, 0) > V(1, 9)
     assert V(1, 2).compare(V(1, 2)) == 0
 }
 
-test fn min_and_max_use_the_derived_order() {
+test "min and max use the derived order" {
     assert max(V(1, 2), V(1, 3)) == V(1, 3)
     assert min(V(2, 2), V(2, 1)) == V(2, 1)
 }
 
-test fn a_float_field_is_comparable() {
+test "a float field is comparable" {
     xs := [F(1.5, 2), F(0.5, 9)]
     xs.sort()
     assert xs == [F(0.5, 9), F(1.5, 2)]
 }
 
-test fn a_generic_field_with_the_bound_derives() {
+test "a generic field with the bound derives" {
     xs := [Box(2), Box(1)]
     xs.sort()
     assert xs == [Box(1), Box(2)]

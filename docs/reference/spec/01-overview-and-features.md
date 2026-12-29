@@ -109,7 +109,7 @@ exhaustiveness treat them like a user enum. Any module can import the variants o
 methods; static methods and static protocol requirements through a bound; the `Iterator[T]` /
 `Iterable[T]` protocols and `yield` generators; match guards + range patterns; slicing + indexing
 protocols (`xs[a..b]`, negative indexing, `Index`/`IndexSet`/`Slice`); concurrency and `defer`; an
-in-language test framework (`assert`, `test fn`, `chezzi test`, see [`syntax.md §9c`](../syntax/11-testing-and-entry.md)).
+in-language test framework (`assert`, `test "name" { }`, `chezzi test`, see [`syntax.md §9c`](../syntax/11-testing-and-entry.md)).
 Milestone history: [`PROGRESS.md`](../../../PROGRESS.md).
 
 **Non-goals (by design):** classes & inheritance (Chezzi is composition-only with nominal

@@ -37,11 +37,11 @@ fn weight(v: V) -> int {
     }
 }
 
-test fn match_binds_every_value_in_order() {
+test "match binds every value in order" {
     assert [weight(v) for v in all()] == [100, 1, 4, 1234, 53, 1225]
 }
 
-test fn match_in_a_hot_loop_binds_the_same_values() {
+test "match in a hot loop binds the same values" {
     vs := all()
     total := 0
     for i in 0..3000 {
@@ -50,7 +50,7 @@ test fn match_in_a_hot_loop_binds_the_same_values() {
     assert total == 500 * (100 + 1 + 4 + 1234 + 53 + 1225 + 6)
 }
 
-test fn equal_payloads_are_equal() {
+test "equal payloads are equal" {
     xs := all()
     ys := all()
     for i in 0..xs.len() {
@@ -81,7 +81,7 @@ enum Key(Hashable) {
 }
 
 # A map keeps its own copy of an enum key.
-test fn a_value_is_a_map_key() {
+test "a value is a map key" {
     m: Map[Key, int] = {}
     keys := [Key.Unit, Key.Small(3, 7), Key.Big(1, 2, 3, 4), Key.Big(4, 3, 2, 1)]
     for i in 0..keys.len() {
@@ -95,16 +95,16 @@ test fn a_value_is_a_map_key() {
     assert [k for k in m.keys()] == keys
 }
 
-test fn str_shows_every_value() {
+test "str shows every value" {
     assert "{all()}" == "[Zero, One(1), Three(1, 'two', 3.5), Four(1, 2, 3, 4), Six(1, 'b', 3, 'd', 5, [6, 7]), Nested(Four(1, 2, 3, 4), One(9))]"
 }
 
-test fn a_json_value_keeps_its_payload() {
+test "a json value keeps its payload" {
     v := json.parse("[null, 1, [2, \"x\"], {{\"k\": true}}]") else: panic("must parse")
     assert json.stringify(v) == "[null,1,[2,\"x\"],{{\"k\":true}}]"
 }
 
-test fn a_value_crosses_a_channel() {
+test "a value crosses a channel" {
     ch := Channel[V](6)
     got: List[V] = []
     parallel {
@@ -150,7 +150,7 @@ fn from_b(c: b.Color) -> int {
     }
 }
 
-test fn two_modules_declare_the_same_enum_name() {
+test "two modules declare the same enum name" {
     for i in 0..2000 {
         assert from_a(a.red(i)) == i
         assert from_a(a.mixed(i)) == 4 * i + 6

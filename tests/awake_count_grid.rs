@@ -184,7 +184,7 @@ fn awake_wait(k: &str) -> bool {
     matches!(k, "timer" | "sleep" | "accept")
 }
 
-/// The program of one cell. `test` wraps `main` in a `test fn` (the `--timeout` cells).
+/// The program of one cell. `test` wraps `main` in a `test` (the `--timeout` cells).
 fn program(k: &str, ctx: &str, live: bool, test: bool) -> String {
     let (body, feeder, _) = kind(k);
     // A pending timer or sleep of the `nothing` variant outlives every `--timeout`.
@@ -204,7 +204,7 @@ fn program(k: &str, ctx: &str, live: bool, test: bool) -> String {
     }
     p.push_str(context(ctx));
     if test {
-        p.push_str("}\n\ntest fn cell() {\n    main()\n    print(\"end\")\n}\n");
+        p.push_str("}\n\ntest \"cell\" {\n    main()\n    print(\"end\")\n}\n");
     } else {
         p.push_str("}\n\nmain()\nprint(\"end\")\n");
     }

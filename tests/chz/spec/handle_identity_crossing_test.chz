@@ -20,7 +20,7 @@ fn must[T](r: T!) -> T {
     }
 }
 
-test fn channel_equal_to_its_alias_inside_a_spawned_task() {
+test "channel equal to its alias inside a spawned task" {
     c1 := Channel[int]()
     c2 := c1
     out := Channel[bool](1)
@@ -32,7 +32,7 @@ test fn channel_equal_to_its_alias_inside_a_spawned_task() {
     assert out.recv() == ?true
 }
 
-test fn channel_received_back_over_a_channel_equals_the_original() {
+test "channel received back over a channel equals the original" {
     c1 := Channel[int]()
     cc := Channel[Channel[int]](1)
     cc.send(c1)
@@ -40,7 +40,7 @@ test fn channel_received_back_over_a_channel_equals_the_original() {
     assert back == c1
 }
 
-test fn channel_in_a_list_inside_a_spawned_task() {
+test "channel in a list inside a spawned task" {
     c1 := Channel[int]()
     xs := [c1]
     out := Channel[bool](1)
@@ -52,13 +52,13 @@ test fn channel_in_a_list_inside_a_spawned_task() {
     assert out.recv() == ?true
 }
 
-test fn shared_of_a_channel_get_equals_the_original() {
+test "shared of a channel get equals the original" {
     c1 := Channel[int]()
     s := Shared(c1)
     assert s.get() == c1
 }
 
-test fn atomic_of_a_channel_cas_with_its_own_load_succeeds() {
+test "atomic of a channel cas with its own load succeeds" {
     c1 := Channel[int]()
     c2 := Channel[int]()
     a := Atomic(c1)
@@ -163,7 +163,7 @@ fn named_fn() -> int {
     return 1
 }
 
-test fn atomic_cas_compares_every_fn_value_as_eq_does() {
+test "atomic cas compares every fn value as eq does" {
     bad: List[str] = []
     k := 2
     closure := fn() -> int: k
@@ -201,7 +201,7 @@ fn gen_three() -> Iterator[int] {
 
 # An iterator or a generator payload compares by its object, as `==` does: the stored one swaps,
 # another one does not.
-test fn atomic_cas_compares_an_iterator_or_a_generator_by_identity() {
+test "atomic cas compares an iterator or a generator by identity" {
     it := [1, 2].iter()
     a := Atomic(it)
     assert cas_self(a, [3].iter())
@@ -217,7 +217,7 @@ test fn atomic_cas_compares_an_iterator_or_a_generator_by_identity() {
 }
 
 # A fn inside content compares as `==` compares it: by identity.
-test fn atomic_cas_compares_a_function_value_nested_in_content() {
+test "atomic cas compares a function value nested in content" {
     k := 3
     closure := fn() -> int: k
     xs := [closure]
@@ -787,57 +787,57 @@ fn ops_ptr(a: ffi.ptr, b: ffi.ptr, c: ffi.ptr) -> List[str] {
     return bad
 }
 
-test fn channel_identity_grid() {
+test "channel identity grid" {
     bad := grid("Channel", Channel[int](), Channel[int](), ops_channel)
     assert bad.len() == 0, " ".join(bad)
 }
 
-test fn shared_identity_grid() {
+test "shared identity grid" {
     bad := grid("Shared", Shared(0), Shared(0), ops_shared)
     assert bad.len() == 0, " ".join(bad)
 }
 
-test fn rwshared_identity_grid() {
+test "rwshared identity grid" {
     bad := grid("RwShared", RwShared(0), RwShared(0), ops_rwshared)
     assert bad.len() == 0, " ".join(bad)
 }
 
-test fn atomic_identity_grid() {
+test "atomic identity grid" {
     bad := grid("Atomic", Atomic(0), Atomic(0), ops_atomic)
     assert bad.len() == 0, " ".join(bad)
 }
 
-test fn atomic_int_identity_grid() {
+test "atomic int identity grid" {
     bad := grid("AtomicInt", AtomicInt(0), AtomicInt(0), ops_atomic_int)
     assert bad.len() == 0, " ".join(bad)
 }
 
-test fn executor_identity_grid() {
+test "executor identity grid" {
     bad := grid("Executor", Executor.new(1), Executor.new(1), ops_executor)
     assert bad.len() == 0, " ".join(bad)
 }
 
-test fn socket_identity_grid() {
+test "socket identity grid" {
     bad := grid("Socket", a_socket(), a_socket(), ops_socket)
     assert bad.len() == 0, " ".join(bad)
 }
 
-test fn listener_identity_grid() {
+test "listener identity grid" {
     bad := grid("Listener", a_listener(), a_listener(), ops_listener)
     assert bad.len() == 0, " ".join(bad)
 }
 
-test fn writer_identity_grid() {
+test "writer identity grid" {
     bad := grid("File", io.stdout(), io.stdout(), ops_writer)
     assert bad.len() == 0, " ".join(bad)
 }
 
-test fn reader_identity_grid() {
+test "reader identity grid" {
     bad := grid("File", a_reader("a"), a_reader("c"), ops_reader)
     assert bad.len() == 0, " ".join(bad)
 }
 
-test fn ptr_identity_grid() {
+test "ptr identity grid" {
     bad := grid("ptr", ffi.null(), ffi.null(), ops_ptr)
     assert bad.len() == 0, " ".join(bad)
 }

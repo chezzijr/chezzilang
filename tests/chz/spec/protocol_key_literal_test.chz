@@ -19,7 +19,7 @@ struct A(Eq, Hashable, Keyed) {
     }
 }
 
-test fn map_accepts_a_protocol_satisfying_literal_key() {
+test "map accepts a protocol satisfying literal key" {
     m: Map[Keyed, str] = {}
     k: Keyed = A(1)
     m[k] = "typed"
@@ -30,13 +30,13 @@ test fn map_accepts_a_protocol_satisfying_literal_key() {
     assert m.len() == 2
 }
 
-test fn set_accepts_a_protocol_satisfying_literal_key() {
+test "set accepts a protocol satisfying literal key" {
     s: Set[Keyed] = {A(1), A(2), A(1)}
     assert s.len() == 2
     assert A(2) in s
 }
 
-test fn hashable_map_accepts_a_scalar_literal_key() {
+test "hashable map accepts a scalar literal key" {
     h: Map[Hashable, int] = {}
     h[1] = 10
     assert h[1] == 10

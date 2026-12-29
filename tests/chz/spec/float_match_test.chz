@@ -12,7 +12,7 @@ fn name(x: float) -> str {
     }
 }
 
-test fn a_float_pattern_matches_by_equality() {
+test "a float pattern matches by equality" {
     assert name(1.5) == "one and a half"
     assert name(-2.25) == "minus two and a quarter"
     assert name(1000.0) == "a thousand"
@@ -20,7 +20,7 @@ test fn a_float_pattern_matches_by_equality() {
     assert name(0.1 + 0.2) == "other"
 }
 
-test fn negative_zero_matches_zero() {
+test "negative zero matches zero" {
     assert name(-0.0) == "zero"
     assert name(0.0) == "zero"
     nz := -0.0
@@ -30,13 +30,13 @@ test fn negative_zero_matches_zero() {
     }
 }
 
-test fn nan_matches_only_the_wildcard() {
+test "nan matches only the wildcard" {
     z := 0.0
     nan := z / z
     assert name(nan) == "other"
 }
 
-test fn a_float_pattern_works_in_every_pattern_position() {
+test "a float pattern works in every pattern position" {
     o: float? = ?2.5
     r := match o {
         ?2.5: "present"

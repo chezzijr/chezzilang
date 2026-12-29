@@ -18,7 +18,7 @@ fn val(log: List[str], tag: str, v: int) -> int {
     return v
 }
 
-test fn a_false_guard_lets_the_other_ready_arm_run() {
+test "a false guard lets the other ready arm run" {
     a := Channel[int](1)
     b := Channel[int](1)
     a.send(1)
@@ -33,7 +33,7 @@ test fn a_false_guard_lets_the_other_ready_arm_run() {
     assert a.recv() == ?1
 }
 
-test fn a_false_guard_skips_its_channel_and_value_expressions() {
+test "a false guard skips its channel and value expressions" {
     log: List[str] = []
     a := Channel[int](1)
     b := Channel[int](1)
@@ -46,7 +46,7 @@ test fn a_false_guard_skips_its_channel_and_value_expressions() {
     assert log.len() == 0, "{log}"
 }
 
-test fn guards_and_operands_run_in_source_order() {
+test "guards and operands run in source order" {
     log: List[str] = []
     a := Channel[int](1)
     b := Channel[int](1)
@@ -60,7 +60,7 @@ test fn guards_and_operands_run_in_source_order() {
     assert got == ?7
 }
 
-test fn an_earlier_off_arm_does_not_shift_the_parked_arm_that_fires() {
+test "an earlier off arm does not shift the parked arm that fires" {
     # Two off arms (a ready recv, a send with room) ahead of two live arms; the wait parks, then the
     # LAST arm fires. A filtered index would run the wrong body.
     ready := Channel[int](1)
@@ -87,7 +87,7 @@ test fn an_earlier_off_arm_does_not_shift_the_parked_arm_that_fires() {
     assert got == "c 42", "got: {got}"
 }
 
-test fn a_guarded_send_arm_on_and_off() {
+test "a guarded send arm on and off" {
     out := Channel[int](1)
     on := true
     sent := false
@@ -108,7 +108,7 @@ test fn a_guarded_send_arm_on_and_off() {
     assert out.recv() == ?9
 }
 
-test fn a_guarded_assign_arm() {
+test "a guarded assign arm" {
     ch := Channel[int](1)
     ch.send(3)
     n: int!RecvError = ?0
@@ -125,7 +125,7 @@ test fn a_guarded_assign_arm() {
     assert ch.recv() == ?4
 }
 
-test fn all_arms_off_with_else_runs_the_else() {
+test "all arms off with else runs the else" {
     a := Channel[int](1)
     a.send(1)
     took := ""
@@ -137,7 +137,7 @@ test fn all_arms_off_with_else_runs_the_else() {
     assert took == "else"
 }
 
-test fn all_arms_off_without_else_faults() {
+test "all arms off without else faults" {
     a := Channel[int](1)
     a.send(1)
     r := recover {
@@ -152,7 +152,7 @@ test fn all_arms_off_without_else_faults() {
     }
 }
 
-test fn an_off_arm_is_not_a_closed_arm() {
+test "an off arm is not a closed arm" {
     # A closed, drained arm is ready and binds !RecvError; an off arm never runs.
     a := Channel[int](1)
     b := Channel[int](1)
@@ -184,7 +184,7 @@ test fn an_off_arm_is_not_a_closed_arm() {
     }
 }
 
-test fn a_paused_worker_runs_queued_jobs_after_resume_in_order() {
+test "a paused worker runs queued jobs after resume in order" {
     jobs := Channel[int](0)
     ctl := Channel[bool](0)
     got: List[int] = []

@@ -25,7 +25,7 @@ fn _serving(f: fn(str)) {
     }
 }
 
-test fn a_form_keeps_names_and_values_with_special_characters() {
+test "a form keeps names and values with special characters" {
     fields := {"a&b": "1=2", "space d": "é &", "empty": ""}
     _serving(fn(url: str) {
         r := request.post_form(url, fields, {"X-A": "1", "Content-Type": "text/plain"}).unwrap()
@@ -51,7 +51,7 @@ fn _form() -> request.Multipart {
     return form
 }
 
-test fn a_form_with_files_has_the_bytes_that_go_writes() {
+test "a form with files has the bytes that go writes" {
     form := _form()
     kind := form.content_type()
     boundary := kind.split("boundary=")[1]
@@ -66,7 +66,7 @@ test fn a_form_with_files_has_the_bytes_that_go_writes() {
 }
 
 # `std.http` takes no chunked body, so the server here is a raw one.
-test fn a_form_is_sent_once_with_its_content_type() {
+test "a form is sent once with its content type" {
     l := net.listen("127.0.0.1:0").unwrap()
     defer l.close()
     url := "http://{l.addr().unwrap()}/"

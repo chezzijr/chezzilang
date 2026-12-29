@@ -34,7 +34,7 @@ fn alias_case(fr: Channel[str]) -> str {
     return "{before} {f()} {a}"
 }
 
-test fn received_closure_reads_the_live_global_and_keeps_alias() {
+test "received closure reads the live global and keeps alias" {
     fr := Channel[str](1)
     got := alias_case(fr)
     fault := fr.recv() else: panic("fr closed")
@@ -53,7 +53,7 @@ fn nums() -> Iterator[int] {
 g1 := nums()
 g2 := g1
 
-test fn aliased_generator_globals_do_not_become_nil_in_a_task() {
+test "aliased generator globals do not become nil in a task" {
     r := recover {
         parallel {
             spawn {
@@ -88,7 +88,7 @@ fn w_case(fr: Channel[str]) -> str {
     return "{f()} {w}"
 }
 
-test fn received_closure_reads_the_live_in_place_write() {
+test "received closure reads the live in place write" {
     fr := Channel[str](1)
     got := w_case(fr)
     fault := fr.recv() else: panic("fr closed")
@@ -117,7 +117,7 @@ fn rhelper() -> int {
 
 # The task drives the run's one `rg` while the parent is inside it. CPython:
 # `ValueError('generator already executing')`.
-test fn a_running_module_generator_faults_clearly_in_a_task() {
+test "a running module generator faults clearly in a task" {
     r := recover {
         for v in rg {}
     }
@@ -140,7 +140,7 @@ fn build_deep(d: int) -> DeepL {
 
 deep_glob := build_deep(2000)
 
-test fn deep_module_global_nursery_opens_stay_linear() {
+test "deep module global nursery opens stay linear" {
     t0 := time.monotonic()
     for i in 0..6 {
         parallel {

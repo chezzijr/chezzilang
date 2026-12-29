@@ -29,21 +29,21 @@ struct Named(Describe) {
     name: str
 }
 
-test fn an_imported_macro_reaches_its_library_helper() {
+test "an imported macro reaches its library helper" {
     assert @double(21) == 42
 }
 
-test fn an_imported_macro_gets_the_callers_argument_source() {
+test "an imported macro gets the callers argument source" {
     @check(2 + 2, 4)
 }
 
-test fn an_imported_macro_unrolls_a_literal_count() {
+test "an imported macro unrolls a literal count" {
     xs := @repeat(3, 7)
     assert xs.len() == 3
     assert xs[0] == 7 and xs[1] == 7 and xs[2] == 7
 }
 
-test fn an_imported_derive_serves_every_listing_type() {
+test "an imported derive serves every listing type" {
     assert Point(1, 2).describe() == "struct Point"
     assert Named("a").describe() == "struct Named"
 }

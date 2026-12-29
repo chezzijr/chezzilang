@@ -12,7 +12,7 @@ fn msg_of(r: str!Error) -> str {
     return ""
 }
 
-test fn nested_width_matches_cpython() {
+test "nested width matches cpython" {
     s := "ab"
     w := 6
     assert "|{s:<{w}}|" == "|ab    |"
@@ -28,7 +28,7 @@ test fn nested_width_matches_cpython() {
     assert "{'hello':.{p}}" == "he"
 }
 
-test fn the_value_is_evaluated_before_its_nested_width() {
+test "the value is evaluated before its nested width" {
     log: List[str] = []
     fn val() -> str {
         log.push("val")
@@ -42,7 +42,7 @@ test fn the_value_is_evaluated_before_its_nested_width() {
     assert log == ["val", "wid"]
 }
 
-test fn width_is_evaluated_before_precision() {
+test "width is evaluated before precision" {
     log: List[str] = []
     fn wid() -> int {
         log.push("wid")
@@ -60,40 +60,40 @@ fn padder(w: int) -> fn(str) -> str {
     return fn(s: str) -> str: "|{s:<{w}}|"
 }
 
-test fn a_closure_captures_a_name_read_only_in_a_nested_field() {
+test "a closure captures a name read only in a nested field" {
     assert padder(5)("ab") == "|ab   |"
     assert padder(0)("ab") == "|ab|"
 }
 
-test fn a_huge_runtime_width_is_a_clean_fault() {
+test "a huge runtime width is a clean fault" {
     s := "ab"
     big := 9999999999
     r := recover: "{s:<{big}}"
     assert msg_of(r) == "format spec: width exceeds maximum 4096"
 }
 
-test fn a_huge_runtime_precision_is_a_clean_fault() {
+test "a huge runtime precision is a clean fault" {
     x := 3.14159
     p := 5000
     r := recover: "{x:.{p}f}"
     assert msg_of(r) == "format spec: precision exceeds maximum 4096"
 }
 
-test fn a_negative_runtime_width_is_a_clean_fault() {
+test "a negative runtime width is a clean fault" {
     s := "ab"
     w := -1
     r := recover: "{s:<{w}}"
     assert msg_of(r) == "format spec: width must not be negative, got -1"
 }
 
-test fn a_negative_runtime_precision_is_a_clean_fault() {
+test "a negative runtime precision is a clean fault" {
     x := 3.14159
     p := -2
     r := recover: "{x:.{p}f}"
     assert msg_of(r) == "format spec: precision must not be negative, got -2"
 }
 
-test fn the_cap_boundary_is_inclusive() {
+test "the cap boundary is inclusive" {
     s := "ab"
     ok := 4096
     over := 4097

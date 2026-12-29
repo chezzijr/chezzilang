@@ -33,7 +33,7 @@ ELEMENT := [
     "000000010", "000000001",
 ]
 
-test fn equality() {
+test "equality" {
     want := [
         "110000000", "110000000", "001000000", "000100000", "000010000", "000001000", "000000100",
         "000000010", "000000000",
@@ -42,7 +42,7 @@ test fn equality() {
     assert grid(fn(a: float, b: float) -> bool { return not (a != b) }) == want
 }
 
-test fn order() {
+test "order" {
     assert grid(fn(a: float, b: float) -> bool { return a < b }) == [
         "001011110", "001011110", "000001110", "111011110", "001001110", "000000110", "000000010",
         "000000000", "000000000",
@@ -53,7 +53,7 @@ test fn order() {
     ]
 }
 
-test fn containers_match_an_element_in_either_form() {
+test "containers match an element in either form" {
     assert grid(fn(a: float, b: float) -> bool { return a in [b] }) == ELEMENT
     # `unique` finds an element by its hash: a float is no map key, so this is where floats hash.
     assert grid(fn(a: float, b: float) -> bool { return [a, b].unique().len() == 1 }) == ELEMENT
@@ -61,13 +61,13 @@ test fn containers_match_an_element_in_either_form() {
     assert grid(fn(a: float, b: float) -> bool { return [a] == [b] }) == ELEMENT
 }
 
-test fn both_zeros_are_one_element() {
+test "both zeros are one element" {
     assert "{[-0.0, 0.0].unique()}" == "[-0.0]"
     assert "{[0.0, -0.0].unique()}" == "[0.0]"
     assert values().unique().len() == 8
 }
 
-test fn text() {
+test "text" {
     xs := values()
     assert ["{x}" for x in xs] == [
         "0.0", "-0.0", "1.5", "-1.5", "1e-77", "1e+77", "1e+300", "inf", "NaN",
@@ -84,7 +84,7 @@ test fn text() {
     ]
 }
 
-test fn sort_order() {
+test "sort order" {
     xs := values()[0..8]
     xs.sort()
     assert "{xs}" == "[-1.5, 0.0, -0.0, 1e-77, 1.5, 1e+77, 1e+300, inf]"
@@ -93,11 +93,11 @@ test fn sort_order() {
     assert "{ys}" == "[-2.0, 1e-300, 1.5, 1e+300]"
 }
 
-test fn json_text() {
+test "json text" {
     assert json.encode(values()[0..7]) == "[0.0,-0.0,1.5,-1.5,1e-77,1e+77,1e+300]"
 }
 
-test fn a_channel_keeps_the_value() {
+test "a channel keeps the value" {
     ch := Channel[float](16)
     parallel {
         spawn {
@@ -115,7 +115,7 @@ test fn a_channel_keeps_the_value() {
 }
 
 # A loop whose value leaves the inline range and comes back.
-test fn a_loop_across_the_range_edge() {
+test "a loop across the range edge" {
     x := 1.0
     for _ in 0..300 {
         x = x * 2.0

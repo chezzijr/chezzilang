@@ -3,7 +3,7 @@
 #
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
-test fn by_steps_an_iteration() {
+test "by steps an iteration" {
     got: List[int] = []
     for i in (0..10).by(2) {
         got.push(i)
@@ -11,12 +11,12 @@ test fn by_steps_an_iteration() {
     assert got == [0, 2, 4, 6, 8]
 }
 
-test fn by_steps_a_slice() {
+test "by steps a slice" {
     xs := [10, 20, 30, 40]
     assert xs[(0..4).by(2)] == [10, 30]
 }
 
-test fn a_zero_step_faults_at_construction() {
+test "a zero step faults at construction" {
     r := recover: (0..10).by(0)
     match r {
         ?_ { assert false, "step 0 must fault" }
@@ -24,7 +24,7 @@ test fn a_zero_step_faults_at_construction() {
     }
 }
 
-test fn by_keeps_the_bounds_and_the_inclusive_flag() {
+test "by keeps the bounds and the inclusive flag" {
     assert (2..8).by(3) == Range(?2, ?8, 3)
     assert (2..=8).by(3) == Range(?2, ?8, 3, inclusive=true)
     assert (..8).by(3) == Range(None, ?8, 3)
@@ -32,6 +32,6 @@ test fn by_keeps_the_bounds_and_the_inclusive_flag() {
     assert (..).by(3) == Range(None, None, 3)
 }
 
-test fn a_negative_step_counts_down() {
+test "a negative step counts down" {
     assert List.from_iter((5..1).by(-2)) == [5, 3]
 }

@@ -323,7 +323,7 @@ fn timeout_src(c: &Cell) -> String {
     }
     body += &format!("    act(7, {ARGS})\n}}\n");
     format!(
-        "import std.concurrency\nimport AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nimport ConcurrentMap, ConcurrentList, ConcurrentSet from std.concurrency.collection\nimport std.time\n\n{DECLS}\n{}\ntest fn cell() {{\n{}\n}}",
+        "import std.concurrency\nimport AtomicInt, RwShared, Shared from std.concurrency\nimport Executor from std.concurrency.executor\nimport ConcurrentMap, ConcurrentList, ConcurrentSet from std.concurrency.collection\nimport std.time\n\n{DECLS}\n{}\ntest \"cell\" {{\n{}\n}}",
         act_fn(c),
         indent(&body, 4)
     )

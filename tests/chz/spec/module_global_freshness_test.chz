@@ -51,7 +51,7 @@ xg: int = 1
 # --- the repro ---------------------------------------------------------------------------------
 
 # A global declared AFTER the first nursery used to replay as `None` inside every later task.
-test fn task_sees_global_declared_after_first_nursery() {
+test "task sees global declared after first nursery" {
     seen := Shared(0)
     parallel {
         spawn: seen.set(n)
@@ -63,7 +63,7 @@ test fn task_sees_global_declared_after_first_nursery() {
 
 # A scalar global mutated by sequential parent code BETWEEN two nurseries: the second nursery's task
 # sees the NEW value (it used to see the frozen first-nursery copy).
-test fn global_mutated_between_nurseries() {
+test "global mutated between nurseries" {
     a := Shared(0)
     b := Shared(0)
     parallel {
@@ -78,7 +78,7 @@ test fn global_mutated_between_nurseries() {
 }
 
 # The same, but the global is written by a FUNCTION rather than at top level.
-test fn global_written_by_a_function() {
+test "global written by a function" {
     a := Shared(0)
     b := Shared(0)
     parallel {
@@ -94,7 +94,7 @@ test fn global_written_by_a_function() {
 
 # --- in-place mutation of an aggregate global (never writes the module slot) --------------------
 
-test fn aggregate_mutated_in_place_between_nurseries() {
+test "aggregate mutated in place between nurseries" {
     a := Shared(0)
     b := Shared(0)
     parallel {
@@ -108,7 +108,7 @@ test fn aggregate_mutated_in_place_between_nurseries() {
     assert b.get() == 2, "second task saw len {b.get()}"
 }
 
-test fn map_and_struct_globals_in_place() {
+test "map and struct globals in place" {
     a := Shared(0)
     b := Shared(0)
     mp["b"] = 2
@@ -127,7 +127,7 @@ test fn map_and_struct_globals_in_place() {
 # after it. Go: 1, 2, parent 2.
 aq: List[int] = [1]
 
-test fn in_place_mutation_between_two_spawns_of_one_nursery() {
+test "in place mutation between two spawns of one nursery" {
     a := Shared(0)
     b := Shared(0)
     read := Channel[int]()
@@ -163,7 +163,7 @@ fn nested_pin_worker(out: Shared[int]) {
     }
 }
 
-test fn nested_nursery_in_a_task_pins_at_its_first_spawn() {
+test "nested nursery in a task pins at its first spawn" {
     out := Shared(0)
     parallel {
         spawn nested_pin_worker(out)
@@ -176,7 +176,7 @@ test fn nested_nursery_in_a_task_pins_at_its_first_spawn() {
 # signals after its read), the second after it. Go: 1, 2.
 sg: int = 1
 
-test fn assignment_between_two_spawns_refreshes_the_view() {
+test "assignment between two spawns refreshes the view" {
     a := Shared(0)
     b := Shared(0)
     read := Channel[int]()
@@ -196,7 +196,7 @@ test fn assignment_between_two_spawns_refreshes_the_view() {
 # --- a task's write lands --------------------------------------------------------------------
 
 # A task's write through a fn value reaches the parent (the run has one `xg`). Go: 5.
-test fn task_side_mutation_reaches_parent() {
+test "task side mutation reaches parent" {
     xg = 1
     parallel {
         spawn {
@@ -223,7 +223,7 @@ fn nested_worker(out: Shared[int]) {
     }
 }
 
-test fn nested_nursery_sees_the_tasks_current_view() {
+test "nested nursery sees the tasks current view" {
     out := Shared(0)
     parallel {
         spawn nested_worker(out)
@@ -241,7 +241,7 @@ test fn nested_nursery_sees_the_tasks_current_view() {
 #
 # What this catches: a job that snapshots a global at DECLARATION time (`1`) rather than at its start
 # would read `1` here.
-test fn executor_task_sees_globals_as_of_its_start() {
+test "executor task sees globals as of its start" {
     seen := Shared(0)
     exg = 123
     ex := Executor.new(1)
@@ -260,7 +260,7 @@ fn eq_job() {
     eqn = 5
 }
 
-test fn an_executor_jobs_mutation_reaches_a_later_nursery_task() {
+test "an executor jobs mutation reaches a later nursery task" {
     seenq := Shared(-1)
     seenn := Shared(-1)
     ex := Executor.new(1)
@@ -282,7 +282,7 @@ test fn an_executor_jobs_mutation_reaches_a_later_nursery_task() {
 # "when this work started"), so the contrast is gone. What survives as the property: BOTH paths must
 # read the CURRENT value of the global (M3.1: the run's one copy), never its declaration-time one — a
 # stale read in either path reads `1` here.
-test fn executor_alongside_a_nursery() {
+test "executor alongside a nursery" {
     a := Shared(0)
     b := Shared(0)
     exg2 = 5
@@ -315,7 +315,7 @@ fn bare_spawn_pair(a: Shared[int], b: Shared[int]) {
     _ := read.recv()
 }
 
-test fn bare_spawns_see_the_global_live_at_their_own_spawn() {
+test "bare spawns see the global live at their own spawn" {
     a := Shared(0)
     b := Shared(0)
     bare_spawn_pair(a, b)
@@ -338,7 +338,7 @@ fn bare_then_nested(a: Shared[int], b: Shared[int]) {
     egg = 7
 }
 
-test fn bare_spawn_alongside_a_nested_nursery() {
+test "bare spawn alongside a nested nursery" {
     a := Shared(0)
     b := Shared(0)
     bare_then_nested(a, b)
@@ -354,7 +354,7 @@ fn boom() {
 }
 
 # A task fault still propagates with its own message.
-test fn a_faulting_task_still_propagates() {
+test "a faulting task still propagates" {
     r := recover {
         parallel {
             spawn boom()
@@ -380,7 +380,7 @@ fn escape_out() -> int!Error {
     return ?0
 }
 
-test fn escape_out_of_a_nursery_tears_down() {
+test "escape out of a nursery tears down" {
     r := escape_out()
     match r {
         ?_ { assert false, "expected the escape" }
@@ -396,7 +396,7 @@ fn nested_then_fault(out: Shared[int]) {
     panic("after nested")
 }
 
-test fn nested_nursery_inside_a_faulting_task() {
+test "nested nursery inside a faulting task" {
     out := Shared(0)
     r := recover {
         parallel {
@@ -418,7 +418,7 @@ fn defer_reads_global(out: Shared[int]) {
     }
 }
 
-test fn defer_reads_a_global_during_teardown() {
+test "defer reads a global during teardown" {
     out := Shared(0)
     parallel {
         spawn defer_reads_global(out)
@@ -428,7 +428,7 @@ test fn defer_reads_a_global_during_teardown() {
 
 # A nursery in a LOOP: each iteration's task is pinned at its own spawn, so it sees that
 # iteration's value.
-test fn nursery_in_a_loop_pins_per_iteration() {
+test "nursery in a loop pins per iteration" {
     seen := Shared(0)
     total := 0
     for i in 0..10 {
@@ -466,7 +466,7 @@ fn read213(seen: Channel[str]) {
     }
 }
 
-test fn every_in_place_mutation_door_refreshes_the_next_tasks_view() {
+test "every in place mutation door refreshes the next tasks view" {
     seen := Channel[str](32)
     read213(seen)
     g_nested[0].push(2)

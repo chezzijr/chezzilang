@@ -477,7 +477,6 @@ fn vm_with_match_layout() -> Vm {
             methods: Default::default(),
             module_idx: 0,
             tid: 0,
-            test_methods: Vec::new(),
             display_name: "Match".to_string(),
         },
     );

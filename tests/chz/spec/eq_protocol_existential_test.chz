@@ -72,7 +72,7 @@ struct Box[T](Eq, Sized_) {
 # not just an agreement-with-structural-equality coincidence: a silently-stopped dispatch that fell
 # back to structural `Box` equality would call `a == b` FALSE (tag differs) and fail this assertion.
 
-test fn protocol_typed_operator_eq_succeeds_on_a_satisfied_witness() {
+test "protocol typed operator eq succeeds on a satisfied witness" {
     a: Sized_ = Box(5, "a")
     b: Sized_ = Box(5, "different-tag")
     c: Sized_ = Box(6, "a")
@@ -80,7 +80,7 @@ test fn protocol_typed_operator_eq_succeeds_on_a_satisfied_witness() {
     assert (a == c) == false, "distinct val compares unequal regardless of tag"
 }
 
-test fn protocol_typed_contains_succeeds_on_a_satisfied_witness() {
+test "protocol typed contains succeeds on a satisfied witness" {
     a: Sized_ = Box(5, "a")
     b: Sized_ = Box(5, "different-tag")
     c: Sized_ = Box(6, "a")
@@ -96,7 +96,7 @@ fn generic_eq[T: Eq](a: T, b: T) -> bool {
     return a == b
 }
 
-test fn a_generic_eq_bound_agrees_with_the_bare_operator_on_a_protocol_typed_value() {
+test "a generic eq bound agrees with the bare operator on a protocol typed value" {
     a: Sized_ = Tag(1)
     b: Sized_ = Tag(2)
     assert (a == b) == false

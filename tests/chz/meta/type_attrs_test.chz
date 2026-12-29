@@ -54,14 +54,14 @@ fn derive_attrs(sig: std.meta.Member, item: Item) -> std.meta.Expr {
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str("[" + ", ".join(parts) + "]"))
 }
 
-test fn a_struct_reports_its_header_attributes_in_source_order() {
+test "a struct reports its header attributes in source order" {
     assert User.attrs_text() == "[@rename_all(\"camelCase\"), @tagged(1, \"x\")]"
 }
 
-test fn an_enum_reports_its_header_attributes() {
+test "an enum reports its header attributes" {
     assert Kind.attrs_text() == "[@rename_all(\"PascalCase\")]"
 }
 
-test fn a_type_without_attributes_reports_an_empty_list() {
+test "a type without attributes reports an empty list" {
     assert Plain.attrs_text() == "[]"
 }

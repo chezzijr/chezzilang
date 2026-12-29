@@ -30,30 +30,30 @@ fn show_value(x: qp.QpbTagged) -> str {
     return x.tag()
 }
 
-test fn qualified_bound_dispatches_static_witness() {
+test "qualified bound dispatches static witness" {
     assert make(qp.QpbPoint(7)).x == 0
 }
 
-test fn qualified_where_bound_dispatches_static_witness() {
+test "qualified where bound dispatches static witness" {
     assert make_where(qp.QpbItem(9)).n == 5
 }
 
-test fn qualified_multi_bound_dispatches_both_protocols() {
+test "qualified multi bound dispatches both protocols" {
     assert make_tagged(qp.QpbItem(9)) == "item5"
 }
 
-test fn qualified_parameterized_bound_carries_its_argument() {
+test "qualified parameterized bound carries its argument" {
     assert unbox(qp.QpbItem(3)) == 4
 }
 
-test fn qualified_protocol_alias_bound_dispatches_static_witness() {
+test "qualified protocol alias bound dispatches static witness" {
     assert make_alias(qp.QpbItem(1)).n == 5
 }
 
-test fn qualified_protocol_embed_resolves() {
+test "qualified protocol embed resolves" {
     assert show_local(qp.QpbItem(2)) == "item2"
 }
 
-test fn a_qualified_protocol_value_annotation_is_unchanged() {
+test "a qualified protocol value annotation is unchanged" {
     assert show_value(qp.QpbItem(4)) == "item4"
 }

@@ -6,7 +6,7 @@
 # preemptive-cut pair, which pinned the deleted VM job scheduler; the property it really guarded (a
 # test's end cancels a sleeping daemon) is covered by Part A's daemon tests.
 #
-# `a_sleep_still_sleeps` is the fence against a chunked wait ending EARLY — the failure mode a
+# `a sleep still sleeps` is the fence against a chunked wait ending EARLY — the failure mode a
 # cancellation fix could introduce, and the one no cancellation test can see.
 #
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
@@ -27,7 +27,7 @@ fn short_nap() {
     time.sleep_ms(200)
 }
 
-test fn a_sleeping_job_is_not_cut_by_t_cancel() {
+test "a sleeping job is not cut by t cancel" {
     woke.store(0)
     ex := Executor.new(1)
     t := ex.submit(fn(_): napper())
@@ -41,7 +41,7 @@ test fn a_sleeping_job_is_not_cut_by_t_cancel() {
     ex.shutdown()
 }
 
-test fn a_sleep_still_sleeps() {
+test "a sleep still sleeps" {
     # Inside a nursery, so it rides the M:N offload path (which re-arms its timer every 5 ms and must
     # still land on the absolute deadline).
     t0 := time.monotonic()

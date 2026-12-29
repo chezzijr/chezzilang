@@ -48,7 +48,7 @@ struct Pattern(io.Reader) {
     }
 }
 
-test fn a_big_body_goes_up_and_comes_down_unchanged() {
+test "a big body goes up and comes down unchanged" {
     size := 300000
     _serving(fn(s: net.Socket) {
         head := _head(s)
@@ -68,7 +68,7 @@ test fn a_big_body_goes_up_and_comes_down_unchanged() {
 }
 
 # The first line is there before the server has written the second.
-test fn a_body_is_read_while_it_comes() {
+test "a body is read while it comes" {
     go := Channel[bool](1)
     _serving(fn(s: net.Socket) {
         _head(s)
@@ -86,7 +86,7 @@ test fn a_body_is_read_while_it_comes() {
     })
 }
 
-test fn a_body_that_stops_early_is_an_error_each_time() {
+test "a body that stops early is an error each time" {
     _serving(fn(s: net.Socket) {
         _head(s)
         s.write("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nshort").unwrap()
@@ -105,7 +105,7 @@ fn _stuck(s: net.Socket) {
     match s.read_bytes(1) { _ {} }
 }
 
-test fn a_timeout_ends_the_read_of_the_body() {
+test "a timeout ends the read of the body" {
     _serving(_stuck, fn(url: str) {
         r := request.stream("GET", url, timeout_ms=300).unwrap()
         start := time.monotonic()
@@ -114,7 +114,7 @@ test fn a_timeout_ends_the_read_of_the_body() {
     })
 }
 
-test fn a_timeout_ends_the_wait_for_the_head() {
+test "a timeout ends the wait for the head" {
     _serving(fn(s: net.Socket) {
         _head(s)
         match s.read_bytes(1) { _ {} }
@@ -125,7 +125,7 @@ test fn a_timeout_ends_the_wait_for_the_head() {
 }
 
 # `close` ends the wait of another task, and the server sees the connection go.
-test fn close_ends_a_read_that_waits() {
+test "close ends a read that waits" {
     _serving(_stuck, fn(url: str) {
         r := request.stream("GET", url).unwrap()
         assert r.body.read_bytes(100).unwrap() == b"abc"
@@ -156,7 +156,7 @@ struct Broken(io.Reader) {
 }
 
 # The server must not take what came for the whole body.
-test fn a_reader_that_fails_ends_the_request_and_not_the_body() {
+test "a reader that fails ends the request and not the body" {
     rest := Channel[bytes](1)
     arrived := Channel[bool](1)
     _serving(fn(s: net.Socket) {
@@ -194,7 +194,7 @@ struct Parts(io.Reader) {
 }
 
 # Also when a read ends where the length does, and with no byte at all. The server never answers.
-test fn a_length_that_is_not_the_body_s_is_an_error() {
+test "a length that is not the body s is an error" {
     l := net.listen("127.0.0.1:0").unwrap()
     defer l.close()
     url := "http://{l.addr().unwrap()}/"
@@ -207,7 +207,7 @@ test fn a_length_that_is_not_the_body_s_is_an_error() {
     assert _why(request.stream("POST", url, length=?5)) == "a length without a body"
 }
 
-test fn no_server_is_an_error_also_with_a_big_upload() {
+test "no server is an error also with a big upload" {
     l := net.listen("127.0.0.1:0").unwrap()
     url := "http://{l.addr().unwrap()}/"
     l.close()

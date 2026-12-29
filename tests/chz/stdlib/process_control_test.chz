@@ -11,7 +11,7 @@ import std.os
 import std.signal
 import std.time
 
-test fn one_shot_stdin_is_written_then_closed() {
+test "one shot stdin is written then closed" {
     match process.run("cat", stdin=b"hi\n") {
         ?r {
             assert r.stdout == b"hi\n", "cat must echo the fed stdin"
@@ -22,7 +22,7 @@ test fn one_shot_stdin_is_written_then_closed() {
 }
 
 # Not an empty pipe: `rg` and `grep -r` read a pipe in place of the directory.
-test fn a_one_shot_without_stdin_reads_dev_null() {
+test "a one shot without stdin reads dev null" {
     line := "test -c /dev/stdin && ! read x && echo null"
     assert process.run(line).unwrap().stdout == b"null\n"
     assert process.run_args("sh", ["-c", line]).unwrap().stdout == b"null\n"
@@ -31,7 +31,7 @@ test fn a_one_shot_without_stdin_reads_dev_null() {
     assert process.run_args_bytes("sh", ["-c", line]).unwrap() == b"null\n"
 }
 
-test fn one_shot_cwd_is_the_child_working_directory() {
+test "one shot cwd is the child working directory" {
     want := os.temp_dir().str()
     match process.run("pwd", cwd=want) {
         ?r { assert r.stdout.decode_lossy().trim() == want, "pwd: " + r.stdout.decode_lossy() }
@@ -39,7 +39,7 @@ test fn one_shot_cwd_is_the_child_working_directory() {
     }
 }
 
-test fn one_shot_env_is_the_whole_environment() {
+test "one shot env is the whole environment" {
     env := Map.from_iter([("CHZ_P1", "yes")])
     match process.run("sh -c 'printf %s $CHZ_P1'", env=env) {
         ?r { assert r.stdout == b"yes", "child env: " + r.stdout.decode_lossy() }
@@ -48,7 +48,7 @@ test fn one_shot_env_is_the_whole_environment() {
     assert os.env("CHZ_P1") == None, "a child env must not leak into the parent"
 }
 
-test fn one_shot_timeout_is_prompt_and_recoverable() {
+test "one shot timeout is prompt and recoverable" {
     match process.run_args("sleep", ["5"], timeout_ms=50) {
         ?_ { assert false, "sleep 5 must time out" }
         !e { assert e.error() == "timeout", "got: " + e.error() }
@@ -64,7 +64,7 @@ test fn one_shot_timeout_is_prompt_and_recoverable() {
     assert time.monotonic() - t0 < 2.0, "timeout_ms must not wait for the drained pipes to close"
 }
 
-test fn child_streams_write_read_wait() {
+test "child streams write read wait" {
     match process.spawn_child("cat") {
         ?c {
             assert c.pid() > 0, "pid"
@@ -86,7 +86,7 @@ test fn child_streams_write_read_wait() {
     }
 }
 
-test fn child_kill_is_reaped_not_an_error() {
+test "child kill is reaped not an error" {
     match process.spawn_child("sleep", ["60"]) {
         ?c {
             _ := c.kill()
@@ -106,7 +106,7 @@ fn must(r: !) {
     }
 }
 
-test fn child_signal_ends_a_child_and_is_fine_after_the_end() {
+test "child signal ends a child and is fine after the end" {
     match process.spawn_child("sleep", ["60"]) {
         ?c {
             must(c.signal(signal.TERM))
@@ -121,7 +121,7 @@ test fn child_signal_ends_a_child_and_is_fine_after_the_end() {
     }
 }
 
-test fn child_signal_is_the_signal_the_child_gets() {
+test "child signal is the signal the child gets" {
     match process.spawn_child("sh", ["-c", "trap 'exit 9' USR1; echo ready; while :; do sleep 0.02; done"]) {
         ?c {
             assert c.stdout().read_bytes(6) == ?b"ready\n"
@@ -143,7 +143,7 @@ fn wait_into(c: process.Child, timeout_ms: int, out: List[int]) {
     }
 }
 
-test fn a_waiting_task_does_not_block_kill_or_signal() {
+test "a waiting task does not block kill or signal" {
     for timeout_ms in [0, 20000] {
         for by_kill in [true, false] {
             match process.spawn_child("sleep", ["20"]) {
@@ -171,7 +171,7 @@ test fn a_waiting_task_does_not_block_kill_or_signal() {
     }
 }
 
-test fn child_wait_timeout_kills() {
+test "child wait timeout kills" {
     match process.spawn_child("sleep", ["60"]) {
         ?c {
             match c.wait_child(50) {
@@ -210,7 +210,7 @@ fn drain_stdout(c: process.Child, want: int, out: List[int]) {
     out.push(total)
 }
 
-test fn a_blocked_pipe_op_does_not_block_the_other_pipe() {
+test "a blocked pipe op does not block the other pipe" {
     data := "x".repeat(200000).encode()
     match process.spawn_child("cat") {
         ?c {
@@ -233,7 +233,7 @@ test fn a_blocked_pipe_op_does_not_block_the_other_pipe() {
 }
 
 # One task per direction: `cat` stops reading while nobody takes its output.
-test fn a_megabyte_goes_through_a_child_and_back() {
+test "a megabyte goes through a child and back" {
     data := bytes.from_iter([i % 251 for i in 0..1000000])
     src := io.Buffer()
     _ := src.write_bytes(data)
@@ -250,7 +250,7 @@ test fn a_megabyte_goes_through_a_child_and_back() {
     assert c.wait_child().unwrap().code == 0
 }
 
-test fn the_lines_of_a_child_come_in_order_from_the_stream_that_has_them() {
+test "the lines of a child come in order from the stream that has them" {
     c := process.spawn_child("sh", ["-c", "echo one; echo two; echo err >&2; printf three"]).unwrap()
     out: List[str] = []
     for l in c.stdout().lines() { out.push(l) }
@@ -261,7 +261,7 @@ test fn the_lines_of_a_child_come_in_order_from_the_stream_that_has_them() {
 }
 
 # A line arrives while the child still runs: `lines()` does not wait for a full block.
-test fn a_line_arrives_before_the_child_ends() {
+test "a line arrives before the child ends" {
     c := process.spawn_child("cat").unwrap()
     _ := c.stdin().write_bytes(b"ping\n")
     for l in c.stdout().lines() {
@@ -272,7 +272,7 @@ test fn a_line_arrives_before_the_child_ends() {
     assert c.wait_child().unwrap().code == 0
 }
 
-test fn closing_stdin_ends_the_child_and_refuses_a_write() {
+test "closing stdin ends the child and refuses a write" {
     c := process.spawn_child("cat").unwrap()
     must(c.stdin().close())
     must(c.stdin().close())
@@ -294,7 +294,7 @@ fn alive(pid: str) -> bool {
     return process.run_args("kill", ["-0", pid]).unwrap().code == 0
 }
 
-test fn a_fault_of_a_sibling_ends_each_call_and_its_child() {
+test "a fault of a sibling ends each call and its child" {
     file := os.temp_dir().str() + "/chz_cut_{os.getpid()}"
     line := "echo $$ > {file}; exec sleep 5"
     argv := ["-c", line]
@@ -330,7 +330,7 @@ test fn a_fault_of_a_sibling_ends_each_call_and_its_child() {
     }
 }
 
-test fn a_token_ends_a_call() {
+test "a token ends a call" {
     t0 := time.monotonic()
     match cancel.timeout(100).run(fn(): process.run_args("sleep", ["5"])) {
         ?_ { assert false, "the sleep must be cut" }
@@ -339,7 +339,7 @@ test fn a_token_ends_a_call() {
     assert ms_since(t0) < 3000.0
 }
 
-test fn a_big_input_and_two_big_outputs_do_not_block() {
+test "a big input and two big outputs do not block" {
     data := bytes.from_iter(bytearray.zeroed(1048576))
     assert process.run_args("cat", [], stdin=data).unwrap().stdout == data
     r := process.run("head -c 1048576 /dev/zero >&2 & head -c 1048576 /dev/zero; wait").unwrap()
@@ -353,7 +353,7 @@ fn busy(n: int) -> int {
     return if n < 2: n else: busy(n - 1) + busy(n - 2)
 }
 
-test fn a_cancelled_task_starts_no_child() {
+test "a cancelled task starts no child" {
     file := os.temp_dir().str() + "/chz_start_{os.getpid()}"
     calls: Map[str, fn()] = {
         "run_args": fn() { _ := process.run_args("touch", [file]) },

@@ -25,7 +25,7 @@ fn main() {
     c.wait_child().unwrap()
     process.call("sh", ["-c", OLD]).unwrap()
 }
-test fn t() { main() }
+test "t" { main() }
 main()
 "#;
 

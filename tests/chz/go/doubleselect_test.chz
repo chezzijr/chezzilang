@@ -41,7 +41,7 @@ fn recver(inp: Channel[int]) {  # Go: in <-chan int
     }
 }
 
-test fn main_() {
+test "main " {
     # Go: runtime.GOMAXPROCS(2) (the suite runs at two worker counts)
     # Go: flag.Parse()
     c1 := Channel[int](0)

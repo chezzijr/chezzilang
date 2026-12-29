@@ -36,7 +36,7 @@ type LU = tl.UserId
 type LB = tl.Box[int]
 type LSpot = tl.Spot
 
-test fn alias_variant_pattern() {
+test "alias variant pattern" {
     y: F = E.A(5)
     match y {
         F.A(n) { assert n == 5 }
@@ -44,23 +44,23 @@ test fn alias_variant_pattern() {
     }
 }
 
-test fn alias_variant_ctor() {
+test "alias variant ctor" {
     assert F.A(7) == E.A(7)
     assert F.B == E.B
 }
 
-test fn alias_struct_ctor_and_static() {
+test "alias struct ctor and static" {
     assert Q(1).x == 1
     assert Q.zero().x == 0
 }
 
-test fn alias_generic_static() {
+test "alias generic static" {
     assert IB.of(3).v == 3
 }
 
 # No defaults here: this pins the runtime KEYS (compiler) before any desugar change. A dead alias
 # key faults at construction; a wrong nominal key prints the wrong type name or fails `==`.
-test fn alias_runtime_keys() {
+test "alias runtime keys" {
     assert "{Position(3, 4)}" == "Point(x=3, y=4)"
     assert show(Position(3, 4)) == "Point(3,4)"
     assert show(Spot(5, 6)) == "Point(5,6)"
@@ -120,7 +120,7 @@ fn pos_sum_q(p: tl.Point) -> int {
     }
 }
 
-test fn imported_alias_nominal_paths() {
+test "imported alias nominal paths" {
     assert show(Position()) == "Point(1,2)"
     assert show(Position(5)) == "Point(5,2)"
     assert show(Position.origin()) == "Point(0,0)"
@@ -157,7 +157,7 @@ fn lp_sum(p: LP) -> int {
     }
 }
 
-test fn local_qualified_alias_paths() {
+test "local qualified alias paths" {
     assert show(LP()) == "Point(1,2)"
     assert show(LP.origin()) == "Point(0,0)"
     assert show(LP.origin(3)) == "Point(3,3)"
@@ -184,7 +184,7 @@ type IGB = GB[int]
 
 # A local alias that pins its arguments forwards them to a generic field default's provider,
 # exactly like the written `GB[int]()`.
-test fn pinned_alias_forwards_generic_default_arguments() {
+test "pinned alias forwards generic default arguments" {
     b := IGB()
     b.items.push(3)
     assert b.items == [3]

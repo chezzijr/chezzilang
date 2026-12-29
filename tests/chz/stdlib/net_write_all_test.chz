@@ -70,12 +70,12 @@ fn after_a_timed_out_write() -> str! {
 
 # A timed-out write leaves its sent offset behind only if `drop_poll_latch` forgets it; the next
 # write on the same task would then skip that many bytes and report success without sending them.
-test fn a_write_after_a_timed_out_write_sends_every_byte() {
+test "a write after a timed out write sends every byte" {
     msg := after_a_timed_out_write() ?? "setup failed"
     assert msg == "timeout / Ok 5 / hello", msg
 }
 
-test fn a_large_write_returns_ok_only_after_every_byte_is_sent() {
+test "a large write returns ok only after every byte is sent" {
     for op in ["write", "write_bytes"] {
         for t in [0, 60000] {
             msg := write_all_case(op, t) ?? "setup failed"

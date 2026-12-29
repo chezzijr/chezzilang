@@ -107,27 +107,27 @@ fn swapped(a: std.meta.Expr, b: std.meta.Expr) -> std.meta.Expr {
 
 # ----- tests ---------------------------------------------------------------------------------
 
-test fn assert_eq_style_macro_passes() {
+test "assert eq style macro passes" {
     @check(2 + 2, 4)
 }
 
-test fn repeat_unrolls_a_literal_count() {
+test "repeat unrolls a literal count" {
     xs := @repeat(3, 7)
     assert xs.len() == 3
     assert xs[0] == 7 and xs[1] == 7 and xs[2] == 7
 }
 
-test fn repeat_zero_is_an_empty_list() {
+test "repeat zero is an empty list" {
     xs: List[int] = @repeat(0, 1)
     assert xs.len() == 0
 }
 
-test fn const_int_folds_at_compile_time() {
+test "const int folds at compile time" {
     assert @const_int(2 + 3 * 4) == 14
     assert @const_int((10 - 4) / 3) == 2
 }
 
-test fn swap_is_a_tuple() {
+test "swap is a tuple" {
     a := 1
     b := 2
     pair := @swapped(a, b)

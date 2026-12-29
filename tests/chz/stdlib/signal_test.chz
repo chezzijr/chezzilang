@@ -18,7 +18,7 @@ fn send_self(s: signal.Signal) {
     }
 }
 
-test fn every_channel_that_asked_gets_the_signal() {
+test "every channel that asked gets the signal" {
     defer signal.reset([signal.USR1])
     a := signal.notify([signal.USR1])
     b := signal.notify([signal.USR1, signal.USR2])
@@ -28,7 +28,7 @@ test fn every_channel_that_asked_gets_the_signal() {
     assert b.recv() == ?signal.USR1
 }
 
-test fn a_wait_block_takes_a_signal_or_a_timer() {
+test "a wait block takes a signal or a timer" {
     defer signal.reset([signal.WINCH])
     ch := signal.notify([signal.WINCH])
     got := List[str]()
@@ -44,7 +44,7 @@ test fn a_wait_block_takes_a_signal_or_a_timer() {
     assert got == ["timer", "WINCH"], "{got}"
 }
 
-test fn reset_closes_a_channel_that_has_no_signal_left() {
+test "reset closes a channel that has no signal left" {
     ch := signal.notify([signal.CONT, signal.HUP])
     signal.reset([signal.CONT])
     send_self(signal.HUP)
@@ -55,7 +55,7 @@ test fn reset_closes_a_channel_that_has_no_signal_left() {
 }
 
 # Go `signal.Stop`: a signal that arrived before the call is delivered. CONT ends nothing when it is lost.
-test fn a_signal_before_reset_or_ignore_is_delivered() {
+test "a signal before reset or ignore is delivered" {
     defer signal.reset([signal.CONT])
     lost := 0
     for i in 0..1000 {
@@ -74,7 +74,7 @@ test fn a_signal_before_reset_or_ignore_is_delivered() {
     assert lost == 0, "{lost} of 1000 signals lost"
 }
 
-test fn ignore_takes_the_signal_from_the_channels() {
+test "ignore takes the signal from the channels" {
     defer signal.reset([signal.QUIT])
     ch := signal.notify([signal.QUIT])
     signal.ignore([signal.QUIT])
@@ -88,7 +88,7 @@ test fn ignore_takes_the_signal_from_the_channels() {
 }
 
 # Go `signal.Notify`: a full channel drops the signal, the receiver is never waited for.
-test fn a_signal_named_twice_arrives_once() {
+test "a signal named twice arrives once" {
     ch := signal.notify([signal.TSTP, signal.TSTP])
     send_self(signal.TSTP)
     assert ch.recv() == ?signal.TSTP
@@ -108,7 +108,7 @@ fn notify_of(xs: List[signal.Signal]) {
     _ := signal.notify(xs)
 }
 
-test fn kill_stop_and_an_empty_list_fault() {
+test "kill stop and an empty list fault" {
     # Nothing changes before the fault: TERM keeps its default action, which `tests/signal_cli.rs`
     # checks from outside.
     assert fault(fn(): notify_of([signal.TERM, signal.KILL])) == "signal.notify: KILL cannot be caught or ignored"
@@ -118,7 +118,7 @@ test fn kill_stop_and_an_empty_list_fault() {
     assert fault(fn(): signal.ignore([])) == "signal.ignore: the list of signals is empty"
 }
 
-test fn send_refuses_a_group_and_a_missing_process() {
+test "send refuses a group and a missing process" {
     for pid in [0, -1, -5] {
         match signal.send(pid, signal.CONT) {
             ?_ { assert false, "send({pid}) must fail" }

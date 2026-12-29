@@ -104,24 +104,24 @@ fn derive_inline(sig: std.meta.Member, item: Item) -> std.meta.Member {
     }
 }
 
-test fn a_returned_member_with_a_bare_trailing_expression_returns_it() {
+test "a returned member with a bare trailing expression returns it" {
     assert Inline(1).dump() == "inline"
 }
 
 # ----- tests ---------------------------------------------------------------------------------
 
-test fn a_member_list_splices_every_member() {
+test "a member list splices every member" {
     u := User(1)
     assert u.dump() == "dump:User"
     assert u.dump_json() == "json"
 }
 
-test fn a_user_written_member_wins_over_a_returned_helper() {
+test "a user written member wins over a returned helper" {
     o := OwnJson(2)
     assert o.dump() == "dump:OwnJson"
     assert o.dump_json() == "own"
 }
 
-test fn a_single_returned_member_is_spliced() {
+test "a single returned member is spliced" {
     assert Single(3).dump() == "single"
 }

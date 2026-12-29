@@ -36,14 +36,14 @@ fn build[T: MkAlias]() -> T {
     return T.make()
 }
 
-test fn a_local_protocol_alias_is_a_valid_bound() {
+test "a local protocol alias is a valid bound" {
     assert show_local(PA(1)) == "pa", "got {show_local(PA(1))}"
 }
 
-test fn an_imported_protocol_alias_is_a_valid_bound() {
+test "an imported protocol alias is a valid bound" {
     assert show_imported(PA(1)) == "pa", "got {show_imported(PA(1))}"
 }
 
-test fn a_protocol_alias_bound_satisfies_a_static_requirement() {
+test "a protocol alias bound satisfies a static requirement" {
     assert build[PA]().v == 4, "got {build[PA]().v}"
 }

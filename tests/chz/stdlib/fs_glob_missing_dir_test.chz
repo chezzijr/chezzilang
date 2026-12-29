@@ -8,14 +8,14 @@
 import std.fs
 import std.os
 
-test fn glob_on_missing_directory_is_ok_empty() {
+test "glob on missing directory is ok empty" {
     match fs.glob("nope_dir_xyz_ticket046/*.c") {
         ?matches { assert matches == [], "expected no matches, got {matches}" }
         !e { assert false, "missing directory must not error: " + e.error() }
     }
 }
 
-test fn glob_malformed_pattern_still_errs() {
+test "glob malformed pattern still errs" {
     match fs.glob("[unterminated") {
         ?matches { assert false, "malformed pattern must still Err, got {matches}" }
         !_ {}
@@ -30,7 +30,7 @@ fn drop_dir(p: str) {
     _ := fs.remove_dir(p)
 }
 
-test fn glob_whose_directory_component_is_a_file_is_ok_empty() {
+test "glob whose directory component is a file is ok empty" {
     f := os.temp_dir().str() + "/chz_t046_file_{os.getpid()}"
     match fs.atomic_write(f, "x") {
         ?_ {}
@@ -43,7 +43,7 @@ test fn glob_whose_directory_component_is_a_file_is_ok_empty() {
     }
 }
 
-test fn glob_with_a_wildcard_in_a_non_final_component_is_ok_empty() {
+test "glob with a wildcard in a non final component is ok empty" {
     d := os.temp_dir().str() + "/chz_t046_dir_{os.getpid()}"
     match fs.mkdir(d) {
         ?_ {}

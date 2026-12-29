@@ -28,11 +28,11 @@ fn area_of(s: Shape) -> float {
     return s.area()
 }
 
-test fn a_struct_that_lists_a_user_protocol_is_one() {
+test "a struct that lists a user protocol is one" {
     assert area_of(Sq(2.0)) == 4.0
 }
 
-test fn a_listed_std_hook_runs() {
+test "a listed std hook runs" {
     assert "{Sq(1.0)}" == "Sq"
     assert Sq(1.0).str() == "Sq"
 }
@@ -52,7 +52,7 @@ enum Col(Shape, Stringable) {
     }
 }
 
-test fn an_enum_that_lists_protocols_is_one() {
+test "an enum that lists protocols is one" {
     assert area_of(Col.Red) == 1.0
     assert "{Col.Green}" == "green"
 }
@@ -68,7 +68,7 @@ struct Box[T](Comparable) {
     }
 }
 
-test fn a_generic_struct_that_lists_comparable_orders() {
+test "a generic struct that lists comparable orders" {
     a: Box[str] = Box(1)
     b: Box[str] = Box(2)
     assert a < b
@@ -110,11 +110,11 @@ fn twice[T: Arithmetic](x: T) -> T {
     return x + x
 }
 
-test fn a_type_that_lists_the_parts_meets_the_bundle() {
+test "a type that lists the parts meets the bundle" {
     assert twice(V(4)).n == 8
 }
 
-test fn the_listed_parts_are_its_operators() {
+test "the listed parts are its operators" {
     assert (V(7) + V(3)).n == 10
     assert (V(7) - V(3)).n == 4
     assert (V(7) * V(3)).n == 21
@@ -148,7 +148,7 @@ fn hello(g: Greeter) -> str {
     return g.greet()
 }
 
-test fn a_type_lists_a_protocol_and_its_parent() {
+test "a type lists a protocol and its parent" {
     assert hello(G("ada")) == "hi ada"
 }
 
@@ -160,6 +160,6 @@ struct Rat(From[int]) {
     }
 }
 
-test fn a_listed_from_converts() {
+test "a listed from converts" {
     assert Rat.from(3).num == 3
 }

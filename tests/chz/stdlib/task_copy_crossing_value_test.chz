@@ -11,11 +11,11 @@
 # `task_copy_of`), so a copy's `get()` / call returns the one object and its write lands on it (Go
 # `handle/main.go`: `memoize_one_object 2`, `task_get_one_object 2`).
 #
-# TICKET-213 (A1): `a_copy_write_lands_in_every_owner_state` and its `_in_an_executor_job` twin run
-# {Task.get, memoize1} x owner state x carrier {spawn call, Executor job}. `a_handoff_receiver_write_is_never_silently_lost` is the channel-handoff
-# carrier, `a_task_owned_key_reachable_from_a_memo_result_stays_writable` the over-mark cell, and
-# `a_copy_miss_on_a_key_that_never_equals_itself_returns_the_fill` the bounded read-back.
-# `a_function_valued_channel_result_leaves_the_readers_globals_writable` is the module cell. M3.2: a
+# TICKET-213 (A1): `a copy write lands in every owner state` and its `… in an executor job` twin run
+# {Task.get, memoize1} x owner state x carrier {spawn call, Executor job}. `a handoff receiver write is never silently lost` is the channel-handoff
+# carrier, `a task owned key reachable from a memo result stays writable` the over-mark cell, and
+# `a copy miss on a key that never equals itself returns the fill` the bounded read-back.
+# `a function valued channel result leaves the readers globals writable` is the module cell. M3.2: a
 # channel hands over the Task and the memo wrapper themselves, so a receiver's write lands on the
 # owner's one object (CPython `handoff.py`, M3.2 report: a Future and a `functools.cache` wrapper
 # handed through a `queue.Queue` print `['write ok', '[1, 5]', 'write ok'] [1, 5] [1, 5]`).
@@ -37,7 +37,7 @@ fn mk() -> List[int] {
     return [1]
 }
 
-test fn copy_get_sees_owner_alias_as_of_the_crossing() {
+test "copy get sees owner alias as of the crossing" {
     ex := Executor.new(1)
     t := ex.submit(fn(_): mk())
     ex.shutdown()
@@ -104,7 +104,7 @@ fn want() -> str {
     return "['mutated: copy [1, 99] owner [1, 99]', 'observed: copy [1] owner [1]', 'unobserved: copy [1] owner [1]']"
 }
 
-test fn task_copy_value_through_a_spawn_call() {
+test "task copy value through a spawn call" {
     got: List[str] = []
     for s in states() {
         t := task_in_state(s)
@@ -118,7 +118,7 @@ test fn task_copy_value_through_a_spawn_call() {
     assert "{got}" == want(), "{got}"
 }
 
-test fn task_copy_value_through_a_spawn_block() {
+test "task copy value through a spawn block" {
     got: List[str] = []
     for s in states() {
         t := task_in_state(s)
@@ -132,7 +132,7 @@ test fn task_copy_value_through_a_spawn_block() {
     assert "{got}" == want(), "{got}"
 }
 
-test fn task_copy_value_through_an_executor_job() {
+test "task copy value through an executor job" {
     got: List[str] = []
     for s in states() {
         t := task_in_state(s)
@@ -146,7 +146,7 @@ test fn task_copy_value_through_an_executor_job() {
     assert "{got}" == want(), "{got}"
 }
 
-test fn task_copy_value_through_a_channel_send() {
+test "task copy value through a channel send" {
     got: List[str] = []
     for s in states() {
         t := task_in_state(s)
@@ -162,7 +162,7 @@ test fn task_copy_value_through_a_channel_send() {
     assert "{got}" == want(), "{got}"
 }
 
-test fn memo_copy_value_through_a_spawn_call() {
+test "memo copy value through a spawn call" {
     got: List[str] = []
     for s in states() {
         m := memo_in_state(s)
@@ -176,7 +176,7 @@ test fn memo_copy_value_through_a_spawn_call() {
     assert "{got}" == want(), "{got}"
 }
 
-test fn memo_copy_value_through_a_spawn_block() {
+test "memo copy value through a spawn block" {
     got: List[str] = []
     for s in states() {
         m := memo_in_state(s)
@@ -190,7 +190,7 @@ test fn memo_copy_value_through_a_spawn_block() {
     assert "{got}" == want(), "{got}"
 }
 
-test fn memo_copy_value_through_an_executor_job() {
+test "memo copy value through an executor job" {
     got: List[str] = []
     for s in states() {
         m := memo_in_state(s)
@@ -204,7 +204,7 @@ test fn memo_copy_value_through_an_executor_job() {
     assert "{got}" == want(), "{got}"
 }
 
-test fn memo_copy_value_through_a_channel_send() {
+test "memo copy value through a channel send" {
     got: List[str] = []
     for s in states() {
         m := memo_in_state(s)
@@ -220,7 +220,7 @@ test fn memo_copy_value_through_a_channel_send() {
     assert "{got}" == want(), "{got}"
 }
 
-test fn owner_get_stays_one_object_after_a_crossing() {
+test "owner get stays one object after a crossing" {
     t := task_in_state("mutated")
     m := memo_in_state("mutated")
     out := Channel[str](2)
@@ -252,7 +252,7 @@ fn copy_write(t: Task[List[int]], m: fn(int) -> List[int], out: Channel[str]) {
     send_outcome(rm, out)
 }
 
-test fn a_copy_write_to_the_crossing_value_lands_on_the_one_object() {
+test "a copy write to the crossing value lands on the one object" {
     t := task_in_state("mutated")
     m := memo_in_state("mutated")
     out := Channel[str](2)
@@ -274,7 +274,7 @@ fn want_owner(state: str) -> str {
     return "[1, 5]"
 }
 
-test fn a_copy_write_lands_in_every_owner_state() {
+test "a copy write lands in every owner state" {
     for state in ["mutated", "observed", "unobserved"] {
         t := task_in_state(state)
         m := memo_in_state(state)
@@ -291,7 +291,7 @@ test fn a_copy_write_lands_in_every_owner_state() {
     }
 }
 
-test fn a_copy_write_lands_in_every_owner_state_in_an_executor_job() {
+test "a copy write lands in every owner state in an executor job" {
     for state in ["mutated", "observed", "unobserved"] {
         t := task_in_state(state)
         m := memo_in_state(state)
@@ -318,7 +318,7 @@ fn handoff_write(tc: Channel[Task[List[int]]], mc: Channel[fn(int) -> List[int]]
     send_outcome(rm, out)
 }
 
-test fn a_handoff_receiver_write_is_never_silently_lost() {
+test "a handoff receiver write is never silently lost" {
     t := task_in_state("unobserved")
     m := memo_in_state("unobserved")
     tc := Channel[Task[List[int]]](1)
@@ -365,7 +365,7 @@ fn own_key_write(m: fn(Key) -> Key, out: Channel[str]) {
     send_outcome(rr, out)
 }
 
-test fn a_task_owned_key_reachable_from_a_memo_result_stays_writable() {
+test "a task owned key reachable from a memo result stays writable" {
     m := memoize1(same)
     out := Channel[str](3)
     parallel {
@@ -401,7 +401,7 @@ fn never_use(m: fn(NeverEq) -> List[int], out: Channel[str]) {
 
 # A key that never equals itself is not found by the copy's read-back: the fill's own value is
 # returned and the call ends (a retry loop there hangs).
-test fn a_copy_miss_on_a_key_that_never_equals_itself_returns_the_fill() {
+test "a copy miss on a key that never equals itself returns the fill" {
     m := memoize1(never_list)
     out := Channel[str](1)
     parallel {
@@ -432,7 +432,7 @@ fn send_memo(mc: Channel[fn(int) -> FnBox]) {
 # A wrapper received from a channel is the sender's wrapper (M3.2), so its result is the one cached
 # object and takes a write (CPython `handoff.py`: `2 [1, 5]`). A function inside it points at the
 # run's module, and the reader's own global stays writable.
-test fn a_function_valued_channel_result_leaves_the_readers_globals_writable() {
+test "a function valued channel result leaves the readers globals writable" {
     mc := Channel[fn(int) -> FnBox](1)
     parallel {
         spawn send_memo(mc)

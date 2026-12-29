@@ -5,13 +5,13 @@
 # with rc=0, the defect class this suite exists to catch.
 # Run: `cargo run -- test tests/chz/`. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
-test fn ord_accepts_exactly_one_character() {
+test "ord accepts exactly one character" {
     assert ord("a") == 97
     assert ord("é") == 233, "one CHARACTER, two bytes — the count is codepoints, not bytes"
     assert ord(chr(1114111)) == 1114111, "the top of the Unicode range is still one character"
 }
 
-test fn ord_faults_on_anything_but_one_character() {
+test "ord faults on anything but one character" {
     # CPython: TypeError: ord() expected a character, but string of length 2 found. The multi-BYTE
     # spelling ("éa" — 3 bytes, 2 characters) must fault the same way: the count is codepoints.
     cases := [("ab", 2), ("éa", 2), ("abc", 3)]
@@ -30,13 +30,13 @@ test fn ord_faults_on_anything_but_one_character() {
     }
 }
 
-test fn chr_round_trips_ord() {
+test "chr round trips ord" {
     assert chr(97) == "a"
     assert chr(233) == "é"
     assert ord(chr(1114111)) == 1114111
 }
 
-test fn chr_faults_outside_the_unicode_codepoint_span() {
+test "chr faults outside the unicode codepoint span" {
     # CPython: ValueError: chr() arg not in the range 0..0x110000 for both.
     for bad in [-1, 1114112] {
         r := recover: chr(bad)

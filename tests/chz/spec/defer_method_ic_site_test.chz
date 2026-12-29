@@ -36,19 +36,19 @@ fn three() -> List[str] {
 EXPECT := ["body 0", "b 0 t0", "a", "body 1", "b 1 t1", "a", "body 2", "b 2 t2", "a"]
 
 
-test fn deferred_methods_each_dispatch_their_own_site() {
+test "deferred methods each dispatch their own site" {
     s := S([])
     run(s, 7)
     assert s.log == ["body 7", "b 7 t7", "a"]
 }
 
 
-test fn deferred_methods_stay_per_site_when_warm() {
+test "deferred methods stay per site when warm" {
     assert three() == EXPECT
 }
 
 
-test fn deferred_methods_per_site_on_a_spawned_task() {
+test "deferred methods per site on a spawned task" {
     out := Channel[List[str]](1)
     parallel {
         spawn {

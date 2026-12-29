@@ -16,7 +16,7 @@ fn kk(a: int = 1, b: int = 2) -> int {
     return a * 10 + b
 }
 
-test fn a_top_level_alias_fills_defaults_and_packs_a_variadic() {
+test "a top level alias fills defaults and packs a variadic" {
     w := dv
     x := vk
     h := kk
@@ -29,7 +29,7 @@ test fn a_top_level_alias_fills_defaults_and_packs_a_variadic() {
     assert h(b=5) == 15, "got {h(b=5)}"
 }
 
-test fn a_nested_fn_alias_fills_defaults_and_packs_a_variadic() {
+test "a nested fn alias fills defaults and packs a variadic" {
     fn dv(a: int, b: int = 10, ...rest: int) -> int {
         return a * 100 + b + rest.len()
     }
@@ -48,7 +48,7 @@ test fn a_nested_fn_alias_fills_defaults_and_packs_a_variadic() {
     assert y(1, 2, 3, 4) == 104, "got {y(1, 2, 3, 4)}"
 }
 
-test fn a_turbofish_value_fills_defaults_and_packs_a_variadic() {
+test "a turbofish value fills defaults and packs a variadic" {
     t := g[str]
     assert t("x") == 10, "got {t("x")}"
     assert t("x", 1, 2, 3) == 3, "got {t("x", 1, 2, 3)}"

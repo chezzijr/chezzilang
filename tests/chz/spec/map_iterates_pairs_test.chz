@@ -10,15 +10,15 @@ fn pairs(xs: Iterable[(str, int)]) -> int {
     return t
 }
 
-test fn a_comprehension_over_a_map_gives_pairs() {
+test "a comprehension over a map gives pairs" {
     assert [kv for kv in {"a": 1}] == [("a", 1)]
 }
 
-test fn list_of_a_map_gives_pairs() {
+test "list of a map gives pairs" {
     assert List.from_iter({"a": 1}) == [("a", 1)]
 }
 
-test fn two_names_unpack_each_pair() {
+test "two names unpack each pair" {
     m := {"a": 1, "b": 2}
     total := 0
     for k, v in m {
@@ -27,19 +27,19 @@ test fn two_names_unpack_each_pair() {
     assert total == 5
 }
 
-test fn one_name_binds_the_pair() {
+test "one name binds the pair" {
     m := {"a": 1}
     for kv in m {
         assert kv == ("a", 1)
     }
 }
 
-test fn map_of_a_map_round_trips() {
+test "map of a map round trips" {
     m := {"a": 1, "b": 2}
     assert Map.from_iter(m) == m
 }
 
-test fn a_tuple_key_stays_one_value() {
+test "a tuple key stays one value" {
     m := {(1, 2): "x"}
     assert [kv for kv in m] == [((1, 2), "x")]
     for k, v in m {
@@ -48,17 +48,17 @@ test fn a_tuple_key_stays_one_value() {
     }
 }
 
-test fn a_map_passes_where_iterable_of_pairs_is_asked() {
+test "a map passes where iterable of pairs is asked" {
     assert pairs({"ab": 1}) == 3
 }
 
-test fn keys_are_m_keys_and_membership_is_the_key() {
+test "keys are m keys and membership is the key" {
     m := {"a": 1}
     assert m.keys() == ["a"]
     assert "a" in m
 }
 
-test fn a_body_that_mutates_the_map_does_not_disturb_the_snapshot() {
+test "a body that mutates the map does not disturb the snapshot" {
     m := {"a": 1, "b": 2}
     seen := 0
     for k, v in m {

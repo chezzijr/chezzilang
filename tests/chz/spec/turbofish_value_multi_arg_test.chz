@@ -37,7 +37,7 @@ enum R2[T, U] {
     N
 }
 
-test fn multi_arg_turbofish_value_in_every_position() {
+test "multi arg turbofish value in every position" {
     p := pair[str, int]
     assert p("a", 1) == ("a", 1), "got {p("a", 1)}"
     q: fn(str, int) -> (str, int) = pair[str, int]
@@ -51,7 +51,7 @@ test fn multi_arg_turbofish_value_in_every_position() {
     assert '{pair[str, int]("a", 1)}' == "('a', 1)", "got {pair[str, int]("a", 1)}"
 }
 
-test fn type_path_values_are_fns() {
+test "type path values are fns" {
     mk := Bx[int].make
     assert mk(2).get() == 2, "got {mk(2).get()}"
     g := Bx[int].get

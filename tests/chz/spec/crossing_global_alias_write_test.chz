@@ -17,7 +17,7 @@ fn d4_push2(xs: List[int]) {
 
 gl: List[List[int]] = [[1]]
 
-test fn local_alias_of_global_element_write_through_alias_lands() {
+test "local alias of global element write through alias lands" {
     inner := gl[0]
     r := Channel[str](1)
     parallel {
@@ -51,7 +51,7 @@ fn producer_alias(c: Channel[fn() -> str], fr: Channel[str]) {
     c.send(fn() -> str: "{g}")
 }
 
-test fn write_through_local_alias_of_global_lands_and_the_received_closure_reads_it() {
+test "write through local alias of global lands and the received closure reads it" {
     c := Channel[fn() -> str](1)
     fr := Channel[str](1)
     parallel {
@@ -81,7 +81,7 @@ fn producer_param(c: Channel[fn() -> str], fr: Channel[str]) {
     c.send(fn() -> str: "{h}")
 }
 
-test fn write_through_param_alias_of_global_lands_and_the_received_closure_reads_it() {
+test "write through param alias of global lands and the received closure reads it" {
     c := Channel[fn() -> str](1)
     fr := Channel[str](1)
     parallel {
@@ -96,7 +96,7 @@ test fn write_through_param_alias_of_global_lands_and_the_received_closure_reads
 
 gw: List[List[int]] = [[1]]
 
-test fn local_alias_of_a_whole_global_write_through_alias_lands() {
+test "local alias of a whole global write through alias lands" {
     a := gw
     r := Channel[str](1)
     parallel {
@@ -126,7 +126,7 @@ fn d4_set_p(p: P) {
 
 gm: Map[str, P] = {"k": P(1)}
 
-test fn local_alias_of_a_struct_in_a_global_map_write_through_alias_lands() {
+test "local alias of a struct in a global map write through alias lands" {
     k := "k"
     p := gm[k]
     r := Channel[str](1)
@@ -156,7 +156,7 @@ fn count3() -> Iterator[int] {
 gg: List[Iterator[int]] = [count3()]
 
 # The alias is made in the task. Go: one iterator, `1 2`.
-test fn local_alias_of_a_global_generator_is_one_generator() {
+test "local alias of a global generator is one generator" {
     r := Channel[str](1)
     parallel {
         spawn {
@@ -174,7 +174,7 @@ test fn local_alias_of_a_global_generator_is_one_generator() {
 # `a.push(2)` in the task). M3.4: the adopted alias IS the global, so the write lands.
 gl2: List[int] = [1]
 
-test fn write_through_spawn_adopted_alias_lands() {
+test "write through spawn adopted alias lands" {
     a := gl2
     c := Channel[str](1)
     parallel {
@@ -198,7 +198,7 @@ test fn write_through_spawn_adopted_alias_lands() {
 # forwarding hops. Each write lands on the global (M3.4).
 gl3: List[List[int]] = [[1]]
 
-test fn element_alias_write_lands() {
+test "element alias write lands" {
     inner := gl3[0]
     c := Channel[str](1)
     parallel {
@@ -230,7 +230,7 @@ fn w4(xs: List[int], c: Channel[str]) {
     }
 }
 
-test fn spawn_arg_alias_write_lands() {
+test "spawn arg alias write lands" {
     c := Channel[str](1)
     parallel {
         spawn w4(gl4[0], c)
@@ -250,7 +250,7 @@ fn d4_set_p116(p: P116) {
 
 gm116: Map[str, P116] = {"k": P116(1)}
 
-test fn struct_in_map_alias_write_lands() {
+test "struct in map alias write lands" {
     p := gm116["k"]
     c := Channel[str](1)
     parallel {
@@ -272,7 +272,7 @@ test fn struct_in_map_alias_write_lands() {
 
 gl5: List[int] = [1]
 
-test fn closure_built_before_the_alias_push_lands() {
+test "closure built before the alias push lands" {
     a := gl5
     c := Channel[str](1)
     parallel {
@@ -295,7 +295,7 @@ test fn closure_built_before_the_alias_push_lands() {
 
 gl6: List[int] = [1]
 
-test fn nested_nursery_send_lands() {
+test "nested nursery send lands" {
     a := gl6
     c := Channel[str](1)
     parallel {
@@ -320,7 +320,7 @@ test fn nested_nursery_send_lands() {
 
 gl8: List[int] = [1]
 
-test fn executor_job_reads_the_tasks_alias_write() {
+test "executor job reads the tasks alias write" {
     r := Channel[str](1)
     ex := Executor.new(1)
     parallel {
@@ -344,7 +344,7 @@ test fn executor_job_reads_the_tasks_alias_write() {
 
 gl9: List[int] = [1]
 
-test fn two_hop_closure_alias_write_lands() {
+test "two hop closure alias write lands" {
     a := gl9
     c := Channel[str](1)
     fc := Channel[fn() -> str](1)
@@ -390,7 +390,7 @@ fn producer_w13_2(c: Channel[fn() -> str], fr: Channel[str]) {
     c.send(fn() -> str: "{g2}")
 }
 
-test fn receiver_own_write_survives_arriving_closure_write() {
+test "receiver own write survives arriving closure write" {
     c := Channel[fn() -> str](1)
     fr := Channel[str](1)
     fault := ""
@@ -422,7 +422,7 @@ fn producer_w13_2_index(c: Channel[fn() -> str], fr: Channel[str]) {
     c.send(fn() -> str: "{g18}")
 }
 
-test fn receiver_index_assign_survives_arriving_closure() {
+test "receiver index assign survives arriving closure" {
     c := Channel[fn() -> str](1)
     fr := Channel[str](1)
     fault := ""
@@ -456,7 +456,7 @@ fn producer_w13_2_field(c: Channel[fn() -> str], fr: Channel[str]) {
     c.send(fn() -> str: "{g22.a}")
 }
 
-test fn receiver_field_write_survives_arriving_closure() {
+test "receiver field write survives arriving closure" {
     c := Channel[fn() -> str](1)
     fr := Channel[str](1)
     fault := ""
@@ -499,7 +499,7 @@ fn consumer_w13_2_sibling(c: Channel[fn() -> str], r: Channel[str], fr: Channel[
 
 # The consumer writes after it received the producer's closure, so the two never race.
 # Go: `[1 2 9] [1 2 9]`.
-test fn sibling_task_receiver_own_write_lands() {
+test "sibling task receiver own write lands" {
     c := Channel[fn() -> str](1)
     r := Channel[str](1)
     fr1 := Channel[str](1)
@@ -531,7 +531,7 @@ fn producer_w13_2_control(c: Channel[fn() -> str], fr: Channel[str]) {
 
 # TICKET-137 — the receiver's `9` is pushed BEFORE the nursery, on the ROOT task; the sender's `2`
 # lands after it in the run's one copy. Go: `[1 9 2]`.
-test fn receiver_push_before_the_nursery_and_the_senders_push_both_land() {
+test "receiver push before the nursery and the senders push both land" {
     g20.push(9)
     c := Channel[fn() -> str](1)
     fr := Channel[str](1)

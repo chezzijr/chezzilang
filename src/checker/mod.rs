@@ -395,11 +395,6 @@ fn is_global_protocol(name: &str) -> bool {
     graph_pass::std_protocol_owner(name) == Some("std.prelude")
 }
 
-/// True if `name` is one of the four recognized suite lifecycle hooks.
-fn is_lifecycle_hook(name: &str) -> bool {
-    crate::base::op::LIFECYCLE_HOOKS.contains(&name)
-}
-
 /// The call [`Checker::infer_call`] is dispatching (see [`Checker::call_ctx`]).
 #[derive(Clone)]
 struct CallCtx {

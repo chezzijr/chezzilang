@@ -1,4 +1,4 @@
-//! Checker tests: generators, assert, print, test fn, bytes/bytearray, conversions, un-inferable
+//! Checker tests: generators, assert, print, tests, bytes/bytearray, conversions, un-inferable
 //! type params, Iterable, return paths, nil, panic, enum methods, casts.
 //! Split out of `src/checker/tests.rs`. `super::*` is the parent module.
 
@@ -192,68 +192,41 @@ fn print_end_non_str_rejected() {
     rejects_desugared("print(\"a\", end=1)\n", "expected str, found int");
 }
 
-// ===== test fn =====
+// ===== test =====
 
 #[test]
-fn free_test_fn_with_params_rejected() {
+fn a_test_with_params_or_a_return_type_rejected() {
+    for head in [
+        "test \"t\"(x: int)",
+        "test \"t\"() -> int",
+        "test \"t\" -> int",
+    ] {
+        let src = format!("{head} {{\n    assert true\n}}\n");
+        let e = parser::parse(lexer::tokenize(&src).unwrap()).expect_err(&src);
+        assert!(e.message.contains("expected '{'"), "{src:?}: {}", e.message);
+    }
+}
+
+#[test]
+fn a_test_that_returns_a_value_rejected() {
     rejects(
-        "test fn t(x: int) {\n    assert true\n}\n",
-        "test function must take no parameters",
+        "test \"t\" {\n    return 1\n}\n",
+        "a test returns no value: use a plain `return`",
     );
 }
 
 #[test]
-fn free_test_fn_with_return_rejected() {
-    rejects(
-        "test fn t() -> int {\n    return 1\n}\n",
-        "test function must not return a value",
-    );
+fn a_test_valid_forms_ok() {
+    ok("test \"t\" {\n    assert true\n}\n");
+    ok("test \"t\" {\n    test \"nested\" {\n        assert true\n    }\n}\n");
 }
 
 #[test]
-fn method_test_fn_with_extra_param_rejected() {
+fn a_test_body_is_checked() {
     rejects(
-        "struct S {\n    test fn t(self, x: int) {\n        assert true\n    }\n}\n",
-        "test method must take only self",
-    );
-}
-
-#[test]
-fn test_fn_valid_forms_ok() {
-    ok("test fn t() {\n    assert true\n}\n");
-    ok("struct S {\n    test fn t(self) {\n        assert true\n    }\n}\n");
-}
-
-#[test]
-fn test_fn_body_is_still_checked() {
-    // A type error inside a valid-shaped test fn is still reported.
-    rejects(
-        "test fn t() {\n    assert 1\n}\n",
+        "test \"t\" {\n    assert 1\n}\n",
         "assert condition must be bool",
     );
-}
-
-#[test]
-fn suite_lifecycle_hook_wrong_shape_rejected() {
-    // In a suite, a lifecycle-named method with the wrong signature is a hard error.
-    rejects(
-        "struct S {\n    test fn t(self) {\n        assert true\n    }\n    fn before_each(self, x: int) {\n        return\n    }\n}\n",
-        "lifecycle hook 'before_each' must take only self",
-    );
-}
-
-#[test]
-fn suite_lifecycle_hook_valid_ok() {
-    ok(
-        "struct S {\n    test fn t(self) {\n        assert true\n    }\n    fn before_each(self) {\n        return\n    }\n}\n",
-    );
-}
-
-#[test]
-fn lifecycle_name_in_non_suite_struct_not_validated() {
-    // A `before_each` method in a struct that is NOT a suite (no test fn) is an ordinary method —
-    // no special signature rule applies.
-    ok("struct S {\n    fn before_each(self, x: int) {\n        return\n    }\n}\n");
 }
 
 // ===== bytes type (b"..." literal + Index/Slice/Iterator protocols) =====

@@ -56,7 +56,7 @@ fn fan_open() -> int {
     return got
 }
 
-test fn nested_nursery_fans_out_while_outer_body_is_open() {
+test "nested nursery fans out while outer body is open" {
     if not can_fan_out() {
         return
     }
@@ -90,7 +90,7 @@ fn fan_flat() -> int {
     return got
 }
 
-test fn flat_nursery_fans_out_while_body_is_blocked() {
+test "flat nursery fans out while body is blocked" {
     if not can_fan_out() {
         return
     }

@@ -2,20 +2,20 @@
 import module_export_slot_lib
 import f from module_export_slot_lib
 
-test fn a_let_slot_runs_its_closure() {
+test "a let slot runs its closure" {
     assert module_export_slot_lib.f(1, 2) == "12"
     assert f(1, 2) == "12"
 }
 
-test fn a_value_beside_a_struct_is_the_call() {
+test "a value beside a struct is the call" {
     assert module_export_slot_lib.S2(2) == 200
 }
 
-test fn a_struct_is_the_qualified_ctor() {
+test "a struct is the qualified ctor" {
     assert module_export_slot_lib.S(n=2).n == 2
 }
 
-test fn single_fn_keeps_labels_and_defaults() {
+test "single fn keeps labels and defaults" {
     assert module_export_slot_lib.g(b=2, a=1) == "12"
     assert module_export_slot_lib.g(1) == "15"
 }

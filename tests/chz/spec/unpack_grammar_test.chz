@@ -14,19 +14,19 @@ fn gen_pairs() -> Iterator[(int, (int, int))] {
     yield 4, (5, 6)
 }
 
-test fn nested_walrus_binds_every_leaf() {
+test "nested walrus binds every leaf" {
     a, (b, c) := (1, (2, 3))
     assert a == 1 and b == 2 and c == 3
 }
 
-test fn blank_skips_a_slot() {
+test "blank skips a slot" {
     a, _ := (1, 2)
     assert a == 1
     x, (_, z) := (1, (2, 3))
     assert x == 1 and z == 3
 }
 
-test fn nested_for_over_a_list() {
+test "nested for over a list" {
     out := ""
     for a, (b, c) in [(1, (2, 3))] {
         out = "{a} {b} {c}"
@@ -34,7 +34,7 @@ test fn nested_for_over_a_list() {
     assert out == "1 2 3"
 }
 
-test fn pair_for_over_a_set_of_tuples() {
+test "pair for over a set of tuples" {
     out := ""
     for a, b in {(1, "x")} {
         out = "{a} {b}"
@@ -42,7 +42,7 @@ test fn pair_for_over_a_set_of_tuples() {
     assert out == "1 x"
 }
 
-test fn pair_for_over_a_map_is_the_ordinary_unpack() {
+test "pair for over a map is the ordinary unpack" {
     total := 0
     for k, v in {1: 10, 2: 20} {
         total += k * v
@@ -50,7 +50,7 @@ test fn pair_for_over_a_map_is_the_ordinary_unpack() {
     assert total == 50
 }
 
-test fn nested_for_over_a_generator() {
+test "nested for over a generator" {
     total := 0
     for a, (b, c) in gen_pairs() {
         total += a + b + c
@@ -58,14 +58,14 @@ test fn nested_for_over_a_generator() {
     assert total == 21
 }
 
-test fn nested_comprehension_target() {
+test "nested comprehension target" {
     got := {a: b + c for a, (b, c) in [(1, (2, 3))]}
     assert got == {1: 5}
     xs := [a for a, (_, c) in [(1, (2, 3)), (4, (5, 6))] if c > 3]
     assert xs == [4]
 }
 
-test fn nested_assign() {
+test "nested assign" {
     p := 0
     q := 0
     r := 0
@@ -75,7 +75,7 @@ test fn nested_assign() {
     assert p == 7 and q == 9 and r == 8
 }
 
-test fn bare_tuple_ends_a_statement() {
+test "bare tuple ends a statement" {
     x := 1, 2
     assert x == (1, 2)
     y: (int, int) = 3, 4
@@ -86,7 +86,7 @@ test fn bare_tuple_ends_a_statement() {
 }
 
 # D2: a wait arm binds one `T!RecvError`, so it takes no tuple target; the body unpacks.
-test fn nested_unpack_in_a_wait_arm_body() {
+test "nested unpack in a wait arm body" {
     ch := Channel[(int, (int, int))](1)
     ch.send((4, (5, 6)))
     got := 0
@@ -99,7 +99,7 @@ test fn nested_unpack_in_a_wait_arm_body() {
     assert got == 15
 }
 
-test fn nested_assign_to_places_in_a_wait_arm_body() {
+test "nested assign to places in a wait arm body" {
     ch := Channel[(int, (int, int))](1)
     ch.send((4, (5, 6)))
     a := 0
@@ -118,7 +118,7 @@ fn one() -> (int,) {
     return (1,)
 }
 
-test fn one_tuple_type_and_every_unpack() {
+test "one tuple type and every unpack" {
     t := one()
     assert "{t}" == "(1,)"
     a, := t

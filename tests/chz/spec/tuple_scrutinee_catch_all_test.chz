@@ -1,5 +1,5 @@
 # W14-36
-test fn a_tuple_scrutinee_accepts_a_catch_all_binding() {
+test "a tuple scrutinee accepts a catch all binding" {
     t := (1, 2)
     r := (0, 0)
     match t {

@@ -36,7 +36,7 @@ fn synch_fifo() {
     _ := inp.recv()
 }
 
-test fn main_() {
+test "main " {
     asynch_fifo()
     synch_fifo()
 }

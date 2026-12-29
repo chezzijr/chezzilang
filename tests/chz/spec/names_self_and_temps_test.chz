@@ -18,12 +18,12 @@ enum NstE {
     }
 }
 
-test fn self_is_the_enclosing_type_in_a_method() {
+test "self is the enclosing type in a method" {
     assert NstP.two() == 2, "got {NstP.two()}"
     assert NstE.A.other() == NstE.B, "Self.B is NstE.B"
 }
 
-test fn a_user_binder_spelled_like_a_temp_is_ordinary() {
+test "a user binder spelled like a temp is ordinary" {
     __opt0 := 5
     __optrecv0 := 2
     x: int? = ?3

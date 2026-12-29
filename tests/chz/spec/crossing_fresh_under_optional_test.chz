@@ -14,7 +14,7 @@ fn opt_push(r: Channel[str], acc: List[int]?) {
     }
 }
 
-test fn fresh_list_under_optional_param_is_writable() {
+test "fresh list under optional param is writable" {
     r := Channel[str](1)
     parallel {
         spawn opt_push(r, ?[])

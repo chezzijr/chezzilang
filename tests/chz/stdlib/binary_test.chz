@@ -6,7 +6,7 @@
 import std.binary as bin
 import BytesLike from std.binary
 
-test fn find_and_rfind_carry_or_none() {
+test "find and rfind carry or none" {
     match bin.find(b"abcabd", b"abd") {
         ?i { assert i == 3, "{i}" }
         None { assert false, "find must locate abd" }
@@ -34,7 +34,7 @@ test fn find_and_rfind_carry_or_none() {
 }
 
 # Every text of up to 6 bytes and every needle of 1 to 3, over two letters: many false starts.
-test fn find_and_rfind_agree_with_a_comparison_at_each_place() {
+test "find and rfind agree with a comparison at each place" {
     words := [b""]
     start := 0
     for _ in 0..6 {
@@ -54,7 +54,7 @@ test fn find_and_rfind_agree_with_a_comparison_at_each_place() {
     }
 }
 
-test fn starts_and_ends_with() {
+test "starts and ends with" {
     assert bin.starts_with(b"abc", b"ab")
     assert not bin.starts_with(b"abc", b"bc")
     assert bin.starts_with(b"abc", b"")
@@ -66,7 +66,7 @@ test fn starts_and_ends_with() {
     assert not bin.ends_with(b"ab", b"abc")
 }
 
-test fn split_and_rsplit_keep_empty_fields() {
+test "split and rsplit keep empty fields" {
     assert bin.split(b"a,,b", b",") == [b"a", b"", b"b"]
     assert bin.split(b"a,b,", b",") == [b"a", b"b", b""]
     assert bin.split(b"abc", b",") == [b"abc"]
@@ -77,7 +77,7 @@ test fn split_and_rsplit_keep_empty_fields() {
     assert bin.rsplit(b"abc", b",") == [b"abc"]
 }
 
-test fn split_on_an_empty_separator_faults() {
+test "split on an empty separator faults" {
     r := recover: bin.split(b"abc", b"")
     match r {
         !e { assert e.error().contains("sep must not be empty"), e.error() }
@@ -85,7 +85,7 @@ test fn split_on_an_empty_separator_faults() {
     }
 }
 
-test fn split_at_clamps() {
+test "split at clamps" {
     assert bin.split_at(b"abcd", 2) == (b"ab", b"cd")
     assert bin.split_at(b"abcd", -1) == (b"abc", b"d")
     assert bin.split_at(b"abcd", -99) == (b"", b"abcd")
@@ -93,14 +93,14 @@ test fn split_at_clamps() {
     assert bin.split_at(b"", 0) == (b"", b"")
 }
 
-test fn join_parts() {
+test "join parts" {
     assert bin.join([], b",") == b""
     assert bin.join([b"a"], b",") == b"a"
     assert bin.join([b"a", b"b", b"c"], b"-") == b"a-b-c"
     assert bin.join([b"", b""], b",") == b","
 }
 
-test fn replace_handles_empty_and_nonempty_old() {
+test "replace handles empty and nonempty old" {
     assert bin.replace(b"a,b,c", b",", b"-") == b"a-b-c"
     assert bin.replace(b"abc", b"x", b"y") == b"abc"
     assert bin.replace(b"ab", b"", b"-") == b"-a-b-"
@@ -109,7 +109,7 @@ test fn replace_handles_empty_and_nonempty_old() {
     assert bin.replace(b"\xff\x00", b"\x00", b"A") == b"\xffA"
 }
 
-test fn strip_and_prefix_suffix() {
+test "strip and prefix suffix" {
     assert bin.strip(b"  hi \n") == b"hi"
     assert bin.lstrip(b"  hi \n") == b"hi \n"
     assert bin.rstrip(b"  hi \n") == b"  hi"
@@ -122,7 +122,7 @@ test fn strip_and_prefix_suffix() {
     assert bin.strip_suffix(b"abc", b"zz") == b"abc"
 }
 
-test fn hex_round_trips_binary() {
+test "hex round trips binary" {
     assert bin.hex(b"") == ""
     assert bin.hex(b"\x00\xff") == "00ff"
     assert bin.hex(b"abc") == "616263"
@@ -136,7 +136,7 @@ test fn hex_round_trips_binary() {
     }
 }
 
-test fn from_hex_rejects_bad_input() {
+test "from hex rejects bad input" {
     match bin.from_hex("0") {
         ?_ { assert false, "an odd length must error" }
         !e { assert e.error().contains("odd length"), e.error() }
@@ -151,7 +151,7 @@ fn _raw(b: BytesLike) -> bytes {
     return b.as_bytes()
 }
 
-test fn bytes_like_gives_the_raw_bytes() {
+test "bytes like gives the raw bytes" {
     assert _raw("é") == b"\xc3\xa9"
     assert _raw(b"\xff\x00") == b"\xff\x00"
     buf := bytearray.from_iter(b"ab")

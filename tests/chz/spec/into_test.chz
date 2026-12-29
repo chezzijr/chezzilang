@@ -51,7 +51,7 @@ fn as_int(r: Rat) -> int! {
     return ?(r.try_into[int]()? + 1)
 }
 
-test fn into_picks_the_overload_by_its_target() {
+test "into picks the overload by its target" {
     assert Rat(1, 2).into[float]() == 0.5
     assert Rat(1, 2).into[str]() == "1/2"
     r := Rat(3, 4)
@@ -59,7 +59,7 @@ test fn into_picks_the_overload_by_its_target() {
     assert s == "3/4"
 }
 
-test fn try_into_returns_an_error_value() {
+test "try into returns an error value" {
     assert (Rat(4, 1).try_into[int]() ?? -1) == 4
     assert (as_int(Rat(4, 1)) ?? -1) == 5
     match Rat(1, 2).try_into[int]() {
@@ -68,12 +68,12 @@ test fn try_into_returns_an_error_value() {
     }
 }
 
-test fn an_enum_has_an_into() {
+test "an enum has an into" {
     assert Sign.Pos.into[int]() == 1
     assert Sign.Neg.into[int]() == -1
 }
 
-test fn an_annotation_picks_the_overload() {
+test "an annotation picks the overload" {
     f: float = Rat(1, 4).into()
     s: str = Rat(1, 4).into()
     assert f == 0.25
@@ -84,7 +84,7 @@ test fn an_annotation_picks_the_overload() {
     assert t == "2/3", "through the type too"
 }
 
-test fn a_target_type_argument_names_the_receivers_type_arg() {
+test "a target type argument names the receivers type arg" {
     assert Box(7).into[int]() == 7, "a lone `into(self) -> T` on `Box[int]` returns int"
     assert Rat.into[str](Rat(5, 6)) == "5/6"
 }

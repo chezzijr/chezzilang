@@ -271,7 +271,7 @@ fn list_cases() -> List[ListCase] {
     ]
 }
 
-test fn a_list_gives_its_items_live() {
+test "a list gives its items live" {
     for name, read in LIST_READERS {
         for c in list_cases() {
             xs := [1, 2, 3, 4]
@@ -282,7 +282,7 @@ test fn a_list_gives_its_items_live() {
 }
 
 # `reduce` starts with the first item, so its callback runs once less.
-test fn reduce_reads_the_live_list() {
+test "reduce reads the live list" {
     for name, change, want in [
         ("none", fn(xs: List[int]) { return }, "1234"),
         ("add", fn(xs: List[int]) { xs.push(9) }, "1234"),
@@ -299,7 +299,7 @@ test fn reduce_reads_the_live_list() {
     }
 }
 
-test fn a_callback_that_stops_reads_the_live_list() {
+test "a callback that stops reads the live list" {
     xs := [1, 2, 3, 4]
     assert xs.take_while(fn(x: int) -> bool {
         xs[1] = 20
@@ -334,7 +334,7 @@ test fn a_callback_that_stops_reads_the_live_list() {
 }
 
 # The list lets go of the item while the callback runs: only the callback holds it.
-test fn a_removed_item_lives_through_its_callback() {
+test "a removed item lives through its callback" {
     fresh := fn() -> List[List[str]]: [["{i}a", "{i}b"] for i in 0..6]
     use := fn(xs: List[List[str]], x: List[str]) -> str {
         while xs.len() > 0 { _ := xs.pop() }
@@ -365,7 +365,7 @@ test fn a_removed_item_lives_through_its_callback() {
 }
 
 # These pick an element by its position after user code ran, so they work on a copy.
-test fn min_by_and_max_by_work_on_a_copy() {
+test "min by and max by work on a copy" {
     xs := [3, 1, 2]
     key := fn(x: int) -> int {
         if xs.len() > 0 { _ := xs.pop() }
@@ -376,7 +376,7 @@ test fn min_by_and_max_by_work_on_a_copy() {
     assert xs.max_by(key) == ?5
 }
 
-test fn a_bytearray_gives_its_items_live() {
+test "a bytearray gives its items live" {
     for c in [
         ("none", fn(b: bytearray, n: int) { return }, [1, 2, 3, 4]),
         ("add", fn(b: bytearray, n: int) { b.push(99) }, [1, 2, 3, 4]),
@@ -462,7 +462,7 @@ fn a_map(size: int) -> Map[int, int] {
     return {k: k * 10 for k in 1..=size}
 }
 
-test fn a_map_gives_each_entry_once() {
+test "a map gives each entry once" {
     for name, read in MAP_READERS {
         for c in table_cases() {
             m := a_map(c.size)
@@ -474,7 +474,7 @@ test fn a_map_gives_each_entry_once() {
     }
 }
 
-test fn a_map_gives_the_value_of_the_moment() {
+test "a map gives the value of the moment" {
     for name, read in MAP_READERS {
         m := a_map(4)
         got := read(m, fn(n: int) { m[3] = 300 + n })
@@ -482,7 +482,7 @@ test fn a_map_gives_the_value_of_the_moment() {
     }
 }
 
-test fn a_set_gives_each_element_once() {
+test "a set gives each element once" {
     for name, read in SET_READERS {
         for c in table_cases() {
             s := {k for k in 1..=c.size}
@@ -496,7 +496,7 @@ test fn a_set_gives_each_element_once() {
 
 # ---- sources that cannot change ----
 
-test fn a_str_gives_its_characters() {
+test "a str gives its characters" {
     it := "aé€😀e\u{301}".iter()
     assert it.next() == ?"a"
     assert it.next() == ?"é"
@@ -509,7 +509,7 @@ test fn a_str_gives_its_characters() {
     assert "".iter().next() == None
 }
 
-test fn bytes_give_ints() {
+test "bytes give ints" {
     it := b"ab\xff".iter()
     assert it.next() == ?97
     assert it.next() == ?98
@@ -520,7 +520,7 @@ test fn bytes_give_ints() {
 
 # ---- one iterator, many readers ----
 
-test fn an_iterator_is_used_once() {
+test "an iterator is used once" {
     xs := [1, 2, 3]
     it := xs.iter()
     assert it.next() == ?1
@@ -541,7 +541,7 @@ test fn an_iterator_is_used_once() {
     assert List.from_iter(si) == []
 }
 
-test fn iter_of_an_iterator_is_itself() {
+test "iter of an iterator is itself" {
     it := [1, 2, 3].iter()
     assert it.next() == ?1
     same := it.iter()
@@ -549,7 +549,7 @@ test fn iter_of_an_iterator_is_itself() {
     assert it.next() == ?3
 }
 
-test fn a_for_on_a_named_iterator_moves_it() {
+test "a for on a named iterator moves it" {
     it := [1, 2, 3, 4].iter()
     for x in it {
         if x == 2 { break }
@@ -592,7 +592,7 @@ fn all_of[S: Iterable[T], T](xs: S) -> List[T] {
     return out
 }
 
-test fn every_source_gives_its_items() {
+test "every source gives its items" {
     assert all_of([1, 2]) == [1, 2]
     assert all_of(List[int]()) == []
     assert all_of({1: "a", 2: "b"}) == [(1, "a"), (2, "b")]
@@ -619,7 +619,7 @@ test fn every_source_gives_its_items() {
     assert [i for i in 0..3] == [0, 1, 2]
 }
 
-test fn loops_nest() {
+test "loops nest" {
     xs := [1, 2, 3]
     out: List[int] = []
     for a in xs {
@@ -637,7 +637,7 @@ test fn loops_nest() {
     assert 100 + [x for x in xs].len() * [y for y in "ab"].len() == 106
 }
 
-test fn a_loop_goes_on_after_its_steps_leave() {
+test "a loop goes on after its steps leave" {
     total := 0
     for i in 0..50 {
         for x in Down(3) { total += x }
@@ -648,7 +648,7 @@ test fn a_loop_goes_on_after_its_steps_leave() {
     assert total == 50 * (6 + 3 + 3 + 3)
 }
 
-test fn a_closure_keeps_the_variable_of_its_step() {
+test "a closure keeps the variable of its step" {
     fs: List[fn() -> int] = []
     for x in [1, 2, 3] {
         fs.push(fn() -> int: x)
@@ -656,7 +656,7 @@ test fn a_closure_keeps_the_variable_of_its_step() {
     assert [f() for f in fs] == [1, 2, 3]
 }
 
-test fn a_fault_in_a_step_is_caught() {
+test "a fault in a step is caught" {
     seen := [0]
     r := recover {
         for x in faulty() { seen[0] = x }
@@ -675,7 +675,7 @@ fn faulty() -> Iterator[int] {
 
 # ---- a channel ----
 
-test fn the_iterator_of_an_open_channel_reads_nothing_yet() {
+test "the iterator of an open channel reads nothing yet" {
     ch := Channel[int](5)
     ch.send(1)
     ch.send(2)
@@ -690,7 +690,7 @@ test fn the_iterator_of_an_open_channel_reads_nothing_yet() {
     assert it.next() == None
 }
 
-test fn a_channel_iterator_waits_for_a_value() {
+test "a channel iterator waits for a value" {
     ch := Channel[int](0)
     out: List[int] = []
     parallel {
@@ -706,7 +706,7 @@ test fn a_channel_iterator_waits_for_a_value() {
     assert out == [1]
 }
 
-test fn a_for_over_a_channel_waits_and_ends() {
+test "a for over a channel waits and ends" {
     ch := Channel[int](0)
     out: List[int] = []
     parallel {

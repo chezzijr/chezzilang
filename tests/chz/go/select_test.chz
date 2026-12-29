@@ -46,7 +46,7 @@ fn send(a0: Channel[int]?, b0: Channel[int]?) -> int {  # Go: func Send(a, b cha
     return i
 }
 
-test fn main_() {
+test "main " {
     a := Channel[int](1)
     b := Channel[int](1)
     v := send(?a, ?b)

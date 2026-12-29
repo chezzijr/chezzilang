@@ -22,7 +22,7 @@ fn receiver(c: Channel[int], dummy: Channel[int], n: int) {
     }
 }
 
-test fn main_() {
+test "main " {
     # Go: runtime.MemProfileRate = 0
     c := Channel[int](0)
     dummy := Channel[int](0)

@@ -27,7 +27,7 @@ fn drain_gen(c: Channel[int], out: Channel[int]) {
     out.close()
 }
 
-test fn for_over_a_channel_in_a_generator_driven_from_a_task_gets_the_value() {
+test "for over a channel in a generator driven from a task gets the value" {
     c := Channel[int](4)
     out := Channel[int](4)
     parallel {

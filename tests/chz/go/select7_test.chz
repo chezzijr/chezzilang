@@ -47,7 +47,7 @@ fn send3(recv: fn(Channel[int])) {
     }
 }
 
-test fn main_() {
+test "main " {
     send1(recv1)
     send2(recv1)
     send3(recv1)

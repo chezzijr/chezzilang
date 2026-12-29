@@ -48,18 +48,18 @@ fn shadow[I](k: K, i: I) -> int {
     return W(b=k).b.conv().n
 }
 
-test fn method_bound_names_the_receiver_param() {
+test "method bound names the receiver param" {
     assert Box(v="s").pick(I(n=3)).upper() == "I3"
 }
 
-test fn method_where_bound_names_the_receiver_param() {
+test "method where bound names the receiver param" {
     assert Box(v="s").pick_where(I(n=5)) == "i5"
 }
 
-test fn forwarded_param_satisfies_through_its_own_bound() {
+test "forwarded param satisfies through its own bound" {
     assert fwd(I(n=2), "x") == "i2"
 }
 
-test fn caller_param_does_not_capture_a_concrete_bound_arg() {
+test "caller param does not capture a concrete bound arg" {
     assert shadow(K(n=0), 9) == 4
 }

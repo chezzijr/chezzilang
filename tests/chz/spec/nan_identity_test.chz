@@ -16,7 +16,7 @@ struct Box {
     v: float
 }
 
-test fn t_nan_is_still_not_equal_to_itself() {
+test "t nan is still not equal to itself" {
     # BOUNDARY — the `==` OPERATOR is untouched: IEEE says nan != nan, and so does Python.
     n := make_nan()
     assert math.is_nan(n)
@@ -24,7 +24,7 @@ test fn t_nan_is_still_not_equal_to_itself() {
     assert n != n
 }
 
-test fn t_nan_element_identity_in_list() {
+test "t nan element identity in list" {
     n := make_nan()
     xs := [n]
     assert xs == xs
@@ -34,7 +34,7 @@ test fn t_nan_element_identity_in_list() {
     assert [1.0, n, 2.0] == [1.0, n, 2.0]
 }
 
-test fn t_nan_element_identity_nested() {
+test "t nan element identity nested" {
     n := make_nan()
     # tuple, struct field, map value, and a nested list all route through the same element compare.
     assert (1, n) == (1, n)
@@ -44,14 +44,14 @@ test fn t_nan_element_identity_nested() {
     assert ?n == ?n
 }
 
-test fn t_nan_dedup_uses_element_identity() {
+test "t nan dedup uses element identity" {
     n := make_nan()
     # `unique`/`dedup` are DEFINED by the same element equality as `in`, so they must agree with it.
     assert [n, n].unique().len() == 1
     assert [n, n].dedup().len() == 1
 }
 
-test fn t_distinct_nans_stay_unequal() {
+test "t distinct nans stay unequal" {
     # BOUNDARY — two SEPARATELY computed nans are distinct values (distinct boxes), so no identity
     # shortcut fires and IEEE inequality stands, exactly as in CPython.
     a := make_nan()
@@ -61,7 +61,7 @@ test fn t_distinct_nans_stay_unequal() {
     assert [a, b].unique().len() == 2
 }
 
-test fn t_non_nan_floats_unaffected() {
+test "t non nan floats unaffected" {
     xs := [0.0, 1.5, -0.0]
     assert 1.5 in xs
     assert 0.0 in xs

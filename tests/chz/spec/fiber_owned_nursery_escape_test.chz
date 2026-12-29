@@ -84,7 +84,7 @@ fn nested_escape(log: Shared[str]) -> int {
     return 0
 }
 
-test fn return_out_of_a_task_nursery_keeps_value_and_defer_order() {
+test "return out of a task nursery keeps value and defer order" {
     log := Shared("")
     r := Shared(0)
     parallel {
@@ -94,7 +94,7 @@ test fn return_out_of_a_task_nursery_keeps_value_and_defer_order() {
     assert log.get() == "RD", "log={log.get()}"
 }
 
-test fn try_out_of_a_task_nursery_keeps_err_and_defer() {
+test "try out of a task nursery keeps err and defer" {
     log := Shared("")
     r := Shared("")
     parallel {
@@ -104,7 +104,7 @@ test fn try_out_of_a_task_nursery_keeps_err_and_defer() {
     assert log.get() == "D", "log={log.get()}"
 }
 
-test fn break_and_continue_out_of_a_task_nursery_keep_loop_state() {
+test "break and continue out of a task nursery keep loop state" {
     log := Shared("")
     r := Shared(0)
     parallel {
@@ -114,7 +114,7 @@ test fn break_and_continue_out_of_a_task_nursery_keep_loop_state() {
     assert log.get() == "L0E", "log={log.get()}"
 }
 
-test fn escape_through_an_outer_task_nursery_keeps_value() {
+test "escape through an outer task nursery keeps value" {
     log := Shared("")
     r := Shared(0)
     parallel {

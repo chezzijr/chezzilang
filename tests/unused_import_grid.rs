@@ -180,8 +180,8 @@ const CELLS: &[(&str, &str, &[&str])] = &[
         &[],
     ),
     (
-        "test fn",
-        "import f from lib\ntest fn t() {\n    assert f() == 1\n}\n",
+        "test",
+        "import f from lib\ntest \"t\" {\n    assert f() == 1\n}\n",
         &[],
     ),
     (

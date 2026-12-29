@@ -225,7 +225,7 @@ fn get_case(form: str) -> str! {
     return ?out.recv()?
 }
 
-test fn a_socket_read_waits_on_none_and_polls_on_zero() {
+test "a socket read waits on none and polls on zero" {
     for op in ["read", "read_bytes"] {
         for form in const_forms {
             got := read_case(op, form) ?? "setup failed"
@@ -235,7 +235,7 @@ test fn a_socket_read_waits_on_none_and_polls_on_zero() {
     }
 }
 
-test fn a_socket_write_waits_on_none_and_polls_on_zero() {
+test "a socket write waits on none and polls on zero" {
     for op in ["write", "write_bytes"] {
         for form in const_forms {
             got := write_case(op, form) ?? "setup failed"
@@ -245,7 +245,7 @@ test fn a_socket_write_waits_on_none_and_polls_on_zero() {
     }
 }
 
-test fn accept_waits_on_none_and_polls_on_zero() {
+test "accept waits on none and polls on zero" {
     for form in const_forms {
         got := accept_case(form) ?? "setup failed"
         want := if waits(form): "ok" else: "timeout"
@@ -253,7 +253,7 @@ test fn accept_waits_on_none_and_polls_on_zero() {
     }
 }
 
-test fn request_get_uses_its_default_limits_unless_given_a_positive_timeout() {
+test "request get uses its default limits unless given a positive timeout" {
     for form in request_forms {
         got := get_case(form) ?? "setup failed"
         want := if form == "fifty": "error" else: "ok 200"
@@ -271,7 +271,7 @@ fn pair() -> (net.Socket, net.Socket)! {
 
 # A call reads the limit once, when it starts. The half character makes the waiting read run again
 # after the change, which is where a limit read twice would show.
-test fn a_change_does_not_touch_a_call_that_waits() {
+test "a change does not touch a call that waits" {
     c, peer := pair().unwrap()
     at_call := Channel[bool](1)
     out := Channel[str](1)
@@ -295,7 +295,7 @@ test fn a_change_does_not_touch_a_call_that_waits() {
     peer.close()
 }
 
-test fn a_limit_taken_away_still_ends_the_call_that_waits() {
+test "a limit taken away still ends the call that waits" {
     c, peer := pair().unwrap()
     c.set_timeout(?150)
     at_call := Channel[bool](1)
@@ -317,7 +317,7 @@ test fn a_limit_taken_away_still_ends_the_call_that_waits() {
 }
 
 # The limit belongs to the socket, not to the other end and not to a sibling socket.
-test fn a_limit_is_of_one_socket() {
+test "a limit is of one socket" {
     c, peer := pair().unwrap()
     c.set_timeout(?0)
     out := Channel[str](1)
@@ -337,7 +337,7 @@ fn copy(src: io.Reader, dst: io.Writer) -> int! {
     return src.copy_to(dst)
 }
 
-test fn a_socket_is_a_reader_and_a_writer() {
+test "a socket is a reader and a writer" {
     data := bytes.from_iter([i % 251 for i in 0..100000])
     for direct in [true, false] {
         c, peer := pair().unwrap()
@@ -359,7 +359,7 @@ test fn a_socket_is_a_reader_and_a_writer() {
     }
 }
 
-test fn lines_and_whole_reads_on_a_socket() {
+test "lines and whole reads on a socket" {
     c, peer := pair().unwrap()
     _ := c.write_bytes(b"one\r\ntw\xc3\xb6\nlast")
     assert peer.limit(5).read_all().unwrap() == b"one\r\n"
@@ -369,7 +369,7 @@ test fn lines_and_whole_reads_on_a_socket() {
     peer.close()
 }
 
-test fn a_timeout_ends_a_copy_with_its_error() {
+test "a timeout ends a copy with its error" {
     c, peer := pair().unwrap()
     _ := peer.write("abc")
     c.set_timeout(?100)

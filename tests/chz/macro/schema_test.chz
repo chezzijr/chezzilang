@@ -225,11 +225,11 @@ fn parse_value(s: str) -> Value! {
 
 # ----- tests ---------------------------------------------------------------------------------
 
-test fn a_generated_shape_describes_the_struct() {
+test "a generated shape describes the struct" {
     assert User.shape().to_source() == "User(id: int, name: str, admin: bool, score: float)"
 }
 
-test fn decode_calls_the_generated_build() {
+test "decode calls the generated build" {
     match decode[User](r"""{"id": 1, "name": "ann", "admin": true, "score": 4.5}""") {
         ?u {
             assert u.id == 1
@@ -243,7 +243,7 @@ test fn decode_calls_the_generated_build() {
     }
 }
 
-test fn a_struct_round_trips_through_json() {
+test "a struct round trips through json" {
     u := User(7, "bob", false, 1.5)
     match decode[User](json.encode(u)) {
         ?back {
@@ -255,7 +255,7 @@ test fn a_struct_round_trips_through_json() {
     }
 }
 
-test fn dump_is_the_json_document() {
+test "dump is the json document" {
     dumped := User(1, "ann", true, 4.5).dump()
     match parse_value(r"""{"id": 1, "name": "ann", "admin": true, "score": 4.5}""") {
         ?want {
@@ -267,7 +267,7 @@ test fn dump_is_the_json_document() {
     }
 }
 
-test fn a_wrong_field_type_is_a_decode_error() {
+test "a wrong field type is a decode error" {
     match decode[User](r"""{"id": "nope", "name": "ann", "admin": true, "score": 1.0}""") {
         ?u {
             assert false
@@ -278,7 +278,7 @@ test fn a_wrong_field_type_is_a_decode_error() {
     }
 }
 
-test fn a_missing_field_is_a_decode_error() {
+test "a missing field is a decode error" {
     match decode[User](r"""{"id": 1, "name": "ann"}""") {
         ?u {
             assert false
@@ -297,11 +297,11 @@ struct Account(Schema) {
     name: str
 }
 
-test fn a_renamed_field_reports_its_wire_name_in_shape() {
+test "a renamed field reports its wire name in shape" {
     assert Account.shape().to_source() == "Account(id: int, user_name: str)"
 }
 
-test fn decode_reads_the_wire_name_into_the_chezzi_field() {
+test "decode reads the wire name into the chezzi field" {
     match decode[Account](r"""{"id": 3, "user_name": "ann"}""") {
         ?a {
             assert a.id == 3
@@ -313,7 +313,7 @@ test fn decode_reads_the_wire_name_into_the_chezzi_field() {
     }
 }
 
-test fn a_renamed_field_round_trips() {
+test "a renamed field round trips" {
     a := Account(3, "ann")
     match encode[Account](a) {
         ?text {
@@ -332,7 +332,7 @@ test fn a_renamed_field_round_trips() {
     }
 }
 
-test fn dump_uses_the_wire_name() {
+test "dump uses the wire name" {
     dumped := Account(3, "ann").dump()
     match parse_value(r"""{"id": 3, "user_name": "ann"}""") {
         ?want {
@@ -351,7 +351,7 @@ struct Point(Schema) {
     x: int
 }
 
-test fn a_field_named_like_the_generated_parameter_still_round_trips() {
+test "a field named like the generated parameter still round trips" {
     match decode[Point](r"""{"v": 1, "x": 2}""") {
         ?p {
             assert p.v == 1

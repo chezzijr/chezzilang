@@ -4,7 +4,7 @@
 #
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
-test fn ascii_index_and_slice() {
+test "ascii index and slice" {
     s := "abcdef"
     assert s[0] == "a"
     assert s[-1] == "f"
@@ -13,7 +13,7 @@ test fn ascii_index_and_slice() {
     assert s[(..).by(2)] == "ace"
 }
 
-test fn non_ascii_index_is_by_codepoint_not_byte() {
+test "non ascii index is by codepoint not byte" {
     assert "héllo"[1] == "é"
     assert "日本語"[2] == "語"
     assert "日本語"[-1] == "語"
@@ -21,13 +21,13 @@ test fn non_ascii_index_is_by_codepoint_not_byte() {
     assert "aé b"[2] == " "
 }
 
-test fn non_ascii_slice_is_by_codepoint() {
+test "non ascii slice is by codepoint" {
     assert "日本語"[1..3] == "本語"
     assert "日本語".reversed() == "語本日"
     assert "aé b"[1..3] == "é "
 }
 
-test fn index_out_of_bounds_faults() {
+test "index out of bounds faults" {
     r := recover: "abc"[5]
     match r {
         ?_ { assert false, "expected a fault" }
@@ -35,7 +35,7 @@ test fn index_out_of_bounds_faults() {
     }
 }
 
-test fn str_methods_count_codepoints_not_bytes() {
+test "str methods count codepoints not bytes" {
     assert "héllo".len() == 5
     assert "héllo".index_of("llo") == 2
     assert "日本語".index_of("語") == 2
@@ -47,7 +47,7 @@ test fn str_methods_count_codepoints_not_bytes() {
 }
 
 # `INLINE_CAP` is 22 bytes, so both strings below are heap-stored; `mixed` takes the non-ASCII arm.
-test fn inline_to_heap_boundary_is_correct() {
+test "inline to heap boundary is correct" {
     long := "a".repeat(23)
     assert long[22] == "a"
     assert long.len() == 23
@@ -59,7 +59,7 @@ test fn inline_to_heap_boundary_is_correct() {
 
 # A long non-ASCII string finds a letter through a table with one entry per 64 letters. Each answer is
 # compared with the same read of the list of its letters.
-test fn long_non_ascii_reads_match_the_list_of_letters() {
+test "long non ascii reads match the list of letters" {
     for n in [23, 63, 64, 65, 127, 128, 129, 300] {
         letters := [["a", "é", "語", "😀", "b"][i % 5] for i in 0..n]
         s := "".join(letters)
@@ -81,7 +81,7 @@ test fn long_non_ascii_reads_match_the_list_of_letters() {
     }
 }
 
-test fn long_non_ascii_index_of_counts_letters() {
+test "long non ascii index of counts letters" {
     s := "é".repeat(100) + "x" + "語".repeat(100) + "x"
     assert s.index_of("x") == 100
     assert s.index_of("x", 100) == 100
@@ -93,7 +93,7 @@ test fn long_non_ascii_index_of_counts_letters() {
     assert s.index_of("é", -1000) == 0
 }
 
-test fn long_non_ascii_index_out_of_range_names_the_length() {
+test "long non ascii index out of range names the length" {
     s := "é".repeat(100)
     r := recover: s[100]
     match r {

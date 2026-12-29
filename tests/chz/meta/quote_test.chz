@@ -30,33 +30,33 @@ fn braced_string() -> std.meta.Expr {
     return @quote: "a{{b}}c"
 }
 
-test fn quote_round_trips_to_source() {
+test "quote round trips to source" {
     assert quoted().to_source() == "1 + 2"
 }
 
-test fn quote_splices_an_identifier() {
+test "quote splices an identifier" {
     assert spliced_ident().to_source() == "x + 1"
 }
 
-test fn quote_splices_a_literal() {
+test "quote splices a literal" {
     assert spliced_literal().to_source() == "[1, 2]"
 }
 
-test fn quote_splices_a_spread_list() {
+test "quote splices a spread list" {
     assert spliced_list().to_source() == "[a, b, 3]"
 }
 
-test fn quote_splices_a_str_literal_in_a_name_position() {
+test "quote splices a str literal in a name position" {
     assert spliced_str_callee().to_source() == "f(1, 2)"
 }
 
-test fn quote_re_escapes_a_literal_brace() {
+test "quote re escapes a literal brace" {
     # `{`/`}` are interpolation markers in a plain string: the rendered literal must double them so
     # the text reads back as the same value.
     assert braced_string().to_source() == "\"a{{{{b}}}}c\""
 }
 
-test fn quote_value_is_inspectable_data() {
+test "quote value is inspectable data" {
     e := quoted()
     match e.kind {
         std.meta.ExprKind.Binary(op, l, r) {

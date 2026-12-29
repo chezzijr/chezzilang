@@ -33,7 +33,7 @@ fn expect_fault(r: !, what: str) {
 }
 
 # sending/receiving from a nil channel inside a select is never selected
-test fn nil_select_with_default() {
+test "nil select with default" {
     wait {  # Go: select {
         nilch.send(7) if false {  # Go: case nilch <- 7:
             assert false, "control flow shouldn't reach here"
@@ -49,13 +49,13 @@ test fn nil_select_with_default() {
 }
 
 # sending to an async channel with free buffer space never blocks
-test fn send_with_free_buffer() {
+test "send with free buffer" {
     ch := Channel[int](async)  # Go: ch := make(chan int, async)
     ch.send(7)  # Go: ch <- 7
 }
 
 # receiving from a closed channel never blocks
-test fn recv_on_closed_never_blocks() {
+test "recv on closed never blocks" {
     for _ in 0..10 {  # Go: for i := 0; i < 10; i++ {
         match closedch.recv() {  # Go: if <-closedch != 0 / x, ok := <-closedch; x != 0 || ok
             ?x { assert false, "expected an error when reading from closed channel, got {x}" }
@@ -65,7 +65,7 @@ test fn recv_on_closed_never_blocks() {
 }
 
 # sending to a closed channel panics.
-test fn send_on_closed_panics() {
+test "send on closed panics" {
     r := recover {
         closedch.send(7)  # Go: closedch <- 7
     }
@@ -73,7 +73,7 @@ test fn send_on_closed_panics() {
 }
 
 # selects with default cases don't block
-test fn select_with_default_never_blocks() {
+test "select with default never blocks" {
     # Go: select { default: }  (an else-only wait is an error in Chezzi, so the default body stands alone)
     wait {  # Go: select {
         _ := nilch.recv() if false {  # Go: case <-nilch:
@@ -90,7 +90,7 @@ test fn select_with_default_never_blocks() {
 }
 
 # selects with ready channels don't block
-test fn select_with_ready_channels() {
+test "select with ready channels" {
     ch := Channel[int](async)  # Go: ch := make(chan int, async)
     wait {  # Go: select {
         ch.send(7) {  # Go: case ch <- 7:
@@ -111,14 +111,14 @@ test fn select_with_ready_channels() {
 }
 
 # selects with closed channels behave like ordinary operations
-test fn select_recv_on_closed_never_blocks() {
+test "select recv on closed never blocks" {
     wait {  # Go: select {
         _ := closedch.recv() {  # Go: case <-closedch:
         }
     }
 }
 
-test fn select_bind_recv_on_closed_never_blocks() {
+test "select bind recv on closed never blocks" {
     wait {  # Go: select {
         x := closedch.recv() {  # Go: case x := (<-closedch):
             _ = x  # Go: _ = x
@@ -126,7 +126,7 @@ test fn select_bind_recv_on_closed_never_blocks() {
     }
 }
 
-test fn select_comma_ok_recv_on_closed_never_blocks() {
+test "select comma ok recv on closed never blocks" {
     wait {  # Go: select {
         r := closedch.recv() {  # Go: case x, ok := (<-closedch):
             match r {  # Go: _, _ = x, ok  (ok is false: the `!` side)
@@ -137,7 +137,7 @@ test fn select_comma_ok_recv_on_closed_never_blocks() {
     }
 }
 
-test fn select_send_on_closed_panics() {
+test "select send on closed panics" {
     r := recover {
         wait {  # Go: select {
             closedch.send(7) {  # Go: case closedch <- 7:

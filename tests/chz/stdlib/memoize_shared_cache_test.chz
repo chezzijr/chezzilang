@@ -17,7 +17,7 @@ fn _child_memo(m: fn(int) -> int, ch: Channel[str]) {
     }
 }
 
-test fn memoize_wrapper_called_in_spawned_task_returns_value() {
+test "memoize wrapper called in spawned task returns value" {
     m := memoize1(double)
     ch := Channel[str](1)
     parallel {
@@ -33,7 +33,7 @@ fn listed(x: int) -> List[int] {
 
 # The task holding the original wrapper gets the SAME object every call, as CPython
 # `functools.cache` (`f(1) is f(1)`): a mutation of the result shows on the next call (DEC-191).
-test fn memoize_owner_gets_the_same_object_every_call() {
+test "memoize owner gets the same object every call" {
     m := memoize1(listed)
     a := m(1)
     a.push(9)

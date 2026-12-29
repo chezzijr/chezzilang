@@ -20,28 +20,28 @@ fn raw_val(x: PathLike) -> bytes {
     return x.as_path()
 }
 
-test fn str_satisfies_pathlike_intrinsically() {
+test "str satisfies pathlike intrinsically" {
     assert raw("a/b") == b"a/b"
     assert raw_val("a/b") == b"a/b"
 }
 
-test fn bytes_satisfies_pathlike_intrinsically() {
+test "bytes satisfies pathlike intrinsically" {
     assert raw(b"a\xffb") == b"a\xffb"
     assert raw_val(b"a\xffb") == b"a\xffb"
 }
 
-test fn bytearray_satisfies_pathlike_intrinsically() {
+test "bytearray satisfies pathlike intrinsically" {
     assert raw(bytearray.from_iter(b"a\xffb")) == b"a\xffb"
     assert raw_val(bytearray.from_iter(b"a\xffb")) == b"a\xffb"
 }
 
-test fn path_satisfies_pathlike_structurally() {
+test "path satisfies pathlike structurally" {
     p := path.Path(b"a\xffb")
     assert raw(p) == b"a\xffb"
     assert raw_val(p) == b"a\xffb"
 }
 
 # A non-ASCII `str` encodes as UTF-8 (the same bytes the OS layer would see).
-test fn str_as_path_is_utf8() {
+test "str as path is utf8" {
     assert raw("é") == b"\xc3\xa9"
 }

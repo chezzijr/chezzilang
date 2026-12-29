@@ -29,18 +29,18 @@ enum Kind(Tagged) {
     Blue
 }
 
-test fn the_dependency_assert_eq_gets_the_argument_source() {
+test "the dependency assert eq gets the argument source" {
     @assert_eq(2 + 2, 4)
     @assert_eq("a" + "b", "ab")
 }
 
-test fn the_dependency_unrolls_a_literal_count() {
+test "the dependency unrolls a literal count" {
     xs := @unroll(4, 2)
     assert xs.len() == 4
     assert xs[0] == 2 and xs[3] == 2
 }
 
-test fn the_dependency_derive_serves_structs_and_an_enum() {
+test "the dependency derive serves structs and an enum" {
     assert Rect(1, 2).tag() == "Rect"
     assert Circle(3).tag() == "Circle"
     assert Kind.Red.tag() == "Kind"

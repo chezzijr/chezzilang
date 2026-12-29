@@ -40,7 +40,7 @@ fn why(r: !) -> str {
     }
 }
 
-test fn a_wait_ends_when_a_task_writes() {
+test "a wait ends when a task writes" {
     r, w := ends()
     got := bytearray()
     waits := Channel[()](1)
@@ -60,7 +60,7 @@ test fn a_wait_ends_when_a_task_writes() {
     _ := close(w)
 }
 
-test fn a_limit_ends_a_wait_and_the_fd_still_works() {
+test "a limit ends a wait and the fd still works" {
     r, w := ends()
     start := time.monotonic()
     assert why(ffi.wait_readable(r, ?60)) == "timeout"
@@ -76,7 +76,7 @@ test fn a_limit_ends_a_wait_and_the_fd_still_works() {
     _ := close(w)
 }
 
-test fn a_full_pipe_is_not_writable() {
+test "a full pipe is not writable" {
     r, w := ends()
     assert why(ffi.wait_writable(w, ?0)) == "ready"
     _ := put(w, "x".repeat(65536).encode())
@@ -88,7 +88,7 @@ test fn a_full_pipe_is_not_writable() {
     _ := close(w)
 }
 
-test fn a_closed_other_end_and_a_disk_file_are_ready() {
+test "a closed other end and a disk file are ready" {
     r, w := ends()
     _ := close(w)
     assert why(ffi.wait_readable(r)) == "ready"
@@ -101,7 +101,7 @@ test fn a_closed_other_end_and_a_disk_file_are_ready() {
     }
 }
 
-test fn a_number_that_is_not_open_is_an_error() {
+test "a number that is not open is an error" {
     for n in [999, -1, 1099511627776] {
         assert why(ffi.wait_readable(n)) == "Bad file descriptor (os error 9)", "{n}"
         assert why(ffi.wait_writable(n, ?0)) == "Bad file descriptor (os error 9)", "{n}"

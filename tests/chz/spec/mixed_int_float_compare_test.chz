@@ -4,7 +4,7 @@
 # both operands through `as_f64`, which is lossy above 2^53 and disagrees with CPython 3.14.7.
 # W8-23. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
-test fn mixed_int_float_compare_above_2_53() {
+test "mixed int float compare above 2 53" {
     id := 9007199254740993          # 2^53 + 1
     approx := 9007199254740992.0
     assert (id == approx) == false
@@ -13,7 +13,7 @@ test fn mixed_int_float_compare_above_2_53() {
     assert (id != approx) == true
 }
 
-test fn mixed_int_float_compare_at_i64_max() {
+test "mixed int float compare at i64 max" {
     a := 9223372036854775807
     b := 9223372036854775808.0
     assert (a == b) == false
@@ -24,7 +24,7 @@ test fn mixed_int_float_compare_at_i64_max() {
     assert (a >= b) == false
 }
 
-test fn mixed_int_float_compare_float_on_the_left() {
+test "mixed int float compare float on the left" {
     f := 9007199254740992.0
     i := 9007199254740993
     assert (f == i) == false
@@ -33,14 +33,14 @@ test fn mixed_int_float_compare_float_on_the_left() {
     assert (f >= i) == false
 }
 
-test fn mixed_int_float_compare_negative_and_2_54() {
+test "mixed int float compare negative and 2 54" {
     assert (-9007199254740993 == -9007199254740992.0) == false
     assert (-9007199254740993 < -9007199254740992.0) == true
     assert (18014398509481985 == 18014398509481984.0) == false
     assert (18014398509481985 > 18014398509481984.0) == true
 }
 
-test fn mixed_int_float_compare_small_nan_and_inf_unchanged() {
+test "mixed int float compare small nan and inf unchanged" {
     inf := 1.0 / 0.0
     ninf := 0.0 - inf
     nan := 0.0 / 0.0

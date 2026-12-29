@@ -41,7 +41,7 @@ fn plain_mul(n: int) -> int {
     return t
 }
 
-test fn an_overloaded_operator_in_a_loop() {
+test "an overloaded operator in a loop" {
     assert overloads(5000) == plain_mul(5000)
 }
 
@@ -56,12 +56,12 @@ fn mixed(x: float, n: int) -> float {
     return t
 }
 
-test fn an_int_factor_of_a_float_gives_a_float() {
+test "an int factor of a float gives a float" {
     assert mixed(1.5, 5000) == 15000.0
     assert mixed(0.0, 5000) == 0.0
 }
 
-test fn an_int_that_overflows_late_faults() {
+test "an int that overflows late faults" {
     t := 9223372036854770000
     i := 0
     r := recover {
@@ -75,7 +75,7 @@ test fn an_int_that_overflows_late_faults() {
     assert t == 9223372036854775807
 }
 
-test fn a_closure_in_a_step_keeps_its_own_value() {
+test "a closure in a step keeps its own value" {
     fs: List[fn() -> int] = []
     for i in 0..5000 {
         if i % 1000 == 7 { fs.push(fn() -> int: i) }
@@ -101,7 +101,7 @@ fn one_slot(n: int) -> str {
     return out
 }
 
-test fn locals_of_two_types_share_a_slot() {
+test "locals of two types share a slot" {
     assert one_slot(4000) == "1.5 11994 1.5 s3999"
 }
 
@@ -120,7 +120,7 @@ fn nan_and_zero(n: int) -> (int, int, float) {
     return (eq, less, z)
 }
 
-test fn nan_and_negative_zero_keep_their_rules() {
+test "nan and negative zero keep their rules" {
     r := nan_and_zero(5000)
     assert "{r}" == "(0, 0, -0.0)"
 }

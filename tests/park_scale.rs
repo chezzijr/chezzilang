@@ -385,7 +385,7 @@ fn nested_verdict_lists_a_parked_guard_waiter() {
 }
 
 /// A test that deadlocks while it holds a module-global `Shared` leaves the box cut for the rest of
-/// the run: a later test fn that touches it fails with a deadlock at its own `update` (owner answer
+/// the run: a later test that touches it fails with a deadlock at its own `update` (owner answer
 /// 1(a), TICKET-298; Go blocks every `Lock` of a `Mutex` nobody unlocked: fatal, all asleep). Each
 /// test's verdict is its own. The text at T=1, 2 and 4.
 const CUT_THEN_TEST: &str = "import Shared from std.concurrency
@@ -400,10 +400,10 @@ fn stuck(v: int) -> int {
         !e { return v }
     }
 }
-test fn holds_and_deadlocks() {
+test \"holds_and_deadlocks\" {
     s.update(stuck)
 }
-test fn updates_after() {
+test \"updates_after\" {
     s.update(inc)
     assert s.get() == 1
 }

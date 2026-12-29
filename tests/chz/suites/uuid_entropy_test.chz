@@ -13,12 +13,12 @@
 
 import std.uuid
 
-test fn t_v4_draws_differ() {
+test "t v4 draws differ" {
     # Two unseeded draws differ with overwhelming probability (128 bits from the OS CSPRNG).
     assert uuid.v4() != uuid.v4()
 }
 
-test fn t_v4_shape() {
+test "t v4 shape" {
     u := uuid.v4()
     assert u.len() == 36
     assert u[8..9] == "-"
@@ -29,7 +29,7 @@ test fn t_v4_shape() {
     assert u[19..20] in "89ab", "variant char not in 8/9/a/b: {u}"
 }
 
-test fn t_v4_lowercase_hex() {
+test "t v4 lowercase hex" {
     u := uuid.v4()
     for c in u {
         assert c in "0123456789abcdef-", "non-lowercase-hex char: {c}"

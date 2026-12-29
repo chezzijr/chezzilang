@@ -4,21 +4,21 @@ fn has_big[T](xs: List[T], big: fn(T) -> bool) -> bool {
     return xs.any(big)
 }
 
-test fn str_is_digit() {
+test "str is digit" {
     assert "12".is_digit()
     assert not "".is_digit()
     assert not "1a".is_digit()
     assert not "é".is_digit()
 }
 
-test fn list_any() {
+test "list any" {
     assert [1, 2].any(fn(x: int) -> bool: x > 1)
     assert not [1, 2].any(fn(x: int) -> bool: x > 5)
     empty: List[int] = []
     assert not empty.any(fn(x: int) -> bool: true)
 }
 
-test fn list_any_stops_at_the_first_match() {
+test "list any stops at the first match" {
     seen: List[int] = []
     assert [1, 2, 3].any(fn(x: int) -> bool {
         seen.push(x)
@@ -27,13 +27,13 @@ test fn list_any_stops_at_the_first_match() {
     assert seen == [1, 2]
 }
 
-test fn list_any_in_a_generic_fn() {
+test "list any in a generic fn" {
     limit := 3
     assert has_big([1, 4], fn(x: int) -> bool: x > limit)
     assert not has_big(["a"], fn(s: str) -> bool: s.len() > limit)
 }
 
-test fn list_any_callback_may_wait() {
+test "list any callback may wait" {
     ch: Channel[int] = Channel(0)
     out: List[bool] = []
     parallel {
@@ -50,7 +50,7 @@ struct Plain {
     n: int
 }
 
-test fn list_all_and_find() {
+test "list all and find" {
     assert [1, 2].all(fn(x: int) -> bool: x > 0)
     assert not [1, 2].all(fn(x: int) -> bool: x > 1)
     empty: List[int] = []
@@ -62,7 +62,7 @@ test fn list_all_and_find() {
     assert opt.find(fn(x: int?) -> bool: x == None) == ?None
 }
 
-test fn list_reduce() {
+test "list reduce" {
     assert [1, 2, 3].reduce(fn(a: int, b: int) -> int: a * 10 + b) == 123
     assert ["x"].reduce(fn(a: str, b: str) -> str: a + b) == "x"
     empty: List[int] = []
@@ -73,7 +73,7 @@ test fn list_reduce() {
     }
 }
 
-test fn list_sorted_flat_map_partition() {
+test "list sorted flat map partition" {
     ps := [Plain(2), Plain(1)]
     assert ps.flat_map(fn(p: Plain) -> List[int]: [p.n, p.n]) == [2, 2, 1, 1]
     big, small := ps.partition(fn(p: Plain) -> bool: p.n > 1)

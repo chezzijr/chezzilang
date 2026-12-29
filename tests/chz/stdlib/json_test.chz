@@ -19,7 +19,7 @@ import std.time
 # pre-fix release time, so a quadratic regression is still caught. n=200 000 is deliberately avoided: the pre-fix release binary did not finish a 200 000-char
 # parse in 600s. The bound below is wall-clock but hugely discriminating, not tight (same
 # convention as cancel_test.chz).
-test fn parse_large_string_is_not_quadratic() {
+test "parse large string is not quadratic" {
     n := 150000
     doc := "\"" + "x".repeat(n) + "\""
     t0 := time.monotonic()
@@ -34,7 +34,7 @@ test fn parse_large_string_is_not_quadratic() {
 
 # The stringify bound is `< 4.0s` for the same reason as the parse bound above: full-gate runs measured
 # 2.2-2.7s under load (owner decision 2026-10-16).
-test fn stringify_large_string_is_not_quadratic() {
+test "stringify large string is not quadratic" {
     n := 150000
     t0 := time.monotonic()
     out := json.stringify(json.Json.Str("x".repeat(n)))
@@ -43,7 +43,7 @@ test fn stringify_large_string_is_not_quadratic() {
     assert d < 4.0, "json.stringify({n}-char string) took {d}s, expected < 4.0s"
 }
 
-test fn parse_at_depth_limit_still_ok() {
+test "parse at depth limit still ok" {
     doc := "[".repeat(2000) + "]".repeat(2000)
     match json.parse(doc) {
         ?_ { assert true }
@@ -51,7 +51,7 @@ test fn parse_at_depth_limit_still_ok() {
     }
 }
 
-test fn parse_past_depth_limit_returns_err_and_keeps_running() {
+test "parse past depth limit returns err and keeps running" {
     # No `recover` needed here — the whole point of the fix is that the depth guard turns what
     # used to be an uncaught VM abort into an ordinary `!e`, in-band with the `T!E` contract.
     deep := "[".repeat(2001) + "]".repeat(2001)
@@ -63,7 +63,7 @@ test fn parse_past_depth_limit_returns_err_and_keeps_running() {
     assert true, "still alive"
 }
 
-test fn parse_original_repro_stays_alive() {
+test "parse original repro stays alive" {
     # The exact shape from docs/contributing/gaps.md W8-5's original repro (100k-deep, well past the limit).
     huge := "[".repeat(100000) + "]".repeat(100000)
     match json.parse(huge) {
@@ -73,7 +73,7 @@ test fn parse_original_repro_stays_alive() {
     assert true, "still alive"
 }
 
-test fn stringify_past_depth_limit_faults_with_own_name() {
+test "stringify past depth limit faults with own name" {
     j := json.Json.Null
     i := 0
     while i < 2001 {
@@ -89,7 +89,7 @@ test fn stringify_past_depth_limit_faults_with_own_name() {
     assert true, "still alive"
 }
 
-test fn len_containers_count_scalars_fault() {
+test "len containers count scalars fault" {
     assert json.Json.Arr([json.Json.Num(1.0), json.Json.Num(2.0)]).len() == 2
     assert json.Json.Obj({"a": json.Json.Num(1.0)}).len() == 1
     assert json.Json.Str("hi").len() == 2
@@ -113,7 +113,7 @@ test fn len_containers_count_scalars_fault() {
     }
 }
 
-test fn stringify_round_trips_negative_zero_and_large_int() {
+test "stringify round trips negative zero and large int" {
     # W8-35 — numbers go through f64, so -0.0 loses its sign and a 19-digit
     # integer leaves in exponent form instead of round-tripping byte-exact
     # (docs/contributing/gaps.md W8-35; CPython and Go both round-trip these).
@@ -127,7 +127,7 @@ test fn stringify_round_trips_negative_zero_and_large_int() {
     }
 }
 
-test fn parse_error_names_a_location() {
+test "parse error names a location" {
     # W8-36 — a json.parse error carries no line/column/offset, so a failure
     # in a large document locates nothing (docs/contributing/gaps.md W8-36).
     match json.parse(r'{"a": 1,
@@ -137,7 +137,7 @@ test fn parse_error_names_a_location() {
     }
 }
 
-test fn key_lookup_walks_objects_and_faults_where_get_gives_none() {
+test "key lookup walks objects and faults where get gives none" {
     j := json.parse("{{\"a\": {{\"b\": 7}}, \"xs\": [1]}}") else: panic("must parse")
     assert j["a"]["b"].as_int() == ?7
     assert j["xs"].at(0) == ?json.Json.Int(1)

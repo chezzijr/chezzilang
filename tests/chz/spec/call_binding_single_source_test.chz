@@ -5,7 +5,7 @@ fn f(a: int, b: int = 10) -> int {
     return a + b
 }
 
-test fn nested_fn_shadows_defaulted_toplevel_fn() {
+test "nested fn shadows defaulted toplevel fn" {
     fn f(n: int) -> str {
         return "B{n}"
     }

@@ -318,7 +318,7 @@ value. Everywhere else it runs and its value is dropped.
 
 | The expression is the value | `{ … }` in the same place |
 |---|---|
-| `fn f(): 5`, a method, a `test fn` | statements; a value needs `return` and a written `-> T` |
+| `fn f(): 5`, a method | statements; a value needs `return` and a written `-> T` |
 | closure `fn(x: int): x + 1` | statements; a value needs `return` and a written `-> T` |
 | `x := if c: 1 elif d: 2 else: 3` | not allowed: an `if` with blocks has no value |
 | an arm of a `match` that gives a value: `1: "a"` | not allowed: the arm has no value |

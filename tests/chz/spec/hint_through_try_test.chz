@@ -60,7 +60,7 @@ fn guarded(s: str) -> int {
     return n + f
 }
 
-test fn a_question_mark_operand_takes_the_slot_type() {
+test "a question mark operand takes the slot type" {
     assert (tried("7", true) ?? 0) == 21
     assert (tried("7", false) ?? 0) == 14
     assert (tried("x", true) ?? 0) == 0, "the parse error propagates"
@@ -68,7 +68,7 @@ test fn a_question_mark_operand_takes_the_slot_type() {
     assert (tried_opt("x") ?? -1) == -1
 }
 
-test fn a_coalesce_lhs_takes_the_slot_type() {
+test "a coalesce lhs takes the slot type" {
     n: int = parse("7") ?? 0
     m: float = opt("2.5") ?? 0.0
     k: int = opt("x") ?? 3
@@ -77,17 +77,17 @@ test fn a_coalesce_lhs_takes_the_slot_type() {
     assert k == 3
 }
 
-test fn an_else_guard_value_takes_the_slot_type() {
+test "an else guard value takes the slot type" {
     assert guarded("7") == 14
     assert guarded("x") == -1
 }
 
-test fn a_recover_value_keeps_its_payload_hint() {
+test "a recover value keeps its payload hint" {
     r: int! = (recover: parse("7")?)
     assert (r ?? 0) == 7
 }
 
-test fn a_question_mark_operand_picks_the_try_into_by_the_slot() {
+test "a question mark operand picks the try into by the slot" {
     assert (frac_parts(Frac(6, 1)) ?? -1) == 9
     assert (frac_parts(Frac(1, 2)) ?? -1) == -1, "the int try_into fails"
 }

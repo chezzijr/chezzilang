@@ -1,4 +1,4 @@
-## 9c. Testing — `assert`, `test fn`, `chezzi test`
+## 9c. Testing — `assert`, `test`, `chezzi test`
 
 Chezzi has a built-in test facility in three pieces.
 
@@ -22,63 +22,91 @@ assert even_sum(10) == 20, "0..10"  # with a custom message
 - Any other condition gives `assertion failed: <msg>`, or `assertion failed` without a `msg`.
 - `assert` works anywhere, not only in tests.
 
-**`test fn`** marks a test. A free `test fn` is an independent test (no parameters, returns nothing);
-a `test fn name(self)` method makes its struct a **suite**:
+**`test "name" { }`** is a test. At the top level of a file its name is a plain string. A test can hold
+other tests, directly in its body, also inside an `if`, a `for` or a `match` there. A nested name may
+hold `{x}`:
 
 ```chezzi
-# math_test.chz — independent tests
-test fn parses_int() {
-    assert to_int("42") == 42
+import cleanup, skip from std.testing
+
+fn fresh_db() -> List[str] {
+    db := ["bob"]
+    cleanup(fn(): print("closed"))
+    return db
 }
 
-# a suite — a struct with test methods, optional lifecycle hooks, and a shared fixture
-struct DbTests {
-    db: Db = connect()              # built ONCE for the suite (a default field expr)
-    fn before_each(self): self.db.begin()
-    fn after_each(self): self.db.rollback()
-    fn after_all(self): self.db.close()
-
-    test fn empty(self) {
-        assert self.db.count() == 0
+test "users" {
+    db := fresh_db()
+    test "finds a user" { assert "bob" in db }
+    parallel {
+        for id in [1, 2, 3] {
+            test "user {id}" { assert id != 2, "wrong id" }
+        }
     }
-    test fn insert(self) {
-        self.db.insert("x")
-        assert self.db.count() == 1
-    }
+    test "backup" { skip("needs docker") }
 }
 ```
 
-The lifecycle hooks `before_all`, `after_all`, `before_each`, `after_each` are found by name and are
-optional. Each must be `fn name(self)` returning nothing. The shared fixture is a default-initialized
-field, mutated through `self`.
+```
+FAIL users (users_test.chz) 1 nested test did not pass
+    closed
+  PASS finds a user (users_test.chz)
+  PASS user 1 (users_test.chz)
+  FAIL user 2 (users_test.chz:14:32) assertion failed: wrong id (2 != 2)
+  PASS user 3 (users_test.chz)
+  SKIP backup (users_test.chz) needs docker
 
-**`chezzi test [path]`** runs every `test fn` in `*_test.chz` files.
+6 test(s): 3 passed, 2 failed, 0 errored, 1 skipped
+```
+
+- **Setup is a function.** It makes what the test needs and registers its own `cleanup`. There are no
+  suite structs and no hooks such as `before_each`.
+- **A nested test runs where it stands.** It reads and changes the variables around it. A failed
+  `assert` or a fault ends that test alone: the body around it goes on, and at its end the outer test
+  is `FAIL` with the count of nested tests that did not pass. A test has no caller, so `?` is a compile
+  error in its body: write `.unwrap()`.
+- **Tests directly in a `parallel` block run at the same time**, also in a `for`, `if` or `match`
+  there. The block ends when every test in it has ended, and a failed test does not affect the others.
+  The report has the order of the source, each test with its own output. A `test` inside `spawn { }` is a
+  compile error, and so is a `parallel` with tests at the top level of a file.
+- **Names.** The same name twice at one level is a compile error. For a name built at run time the
+  second test fails and says why. A filter and `--errors=json` join the names: `users > user 2`.
+- `std.testing` has `cleanup(f)`, `skip(reason)` and `make_temp_dir()`:
+  - `cleanup(f)` runs `f` when the test ends, however it ended, after the test's own `defer`s. The last
+    registered one runs first. A cleanup that faults fails the test: `cleanup failed: …`.
+  - `skip(reason)` ends the test as `SKIP`. A skipped test does not fail the run.
+  - Both act on the test whose body calls them, directly or through a function. A task belongs to the
+    test that spawned it. Outside a test both fault.
+- `test fn` and `test` in a `struct` or an `enum` are compile errors.
+
+**`chezzi test [path]`** runs every test in `*_test.chz` files.
 
 - `path` defaults to the current directory. A `*_test.chz` file runs that file; a directory is walked
   recursively.
-- Each test runs in isolation (one failure does not stop the rest). The report is
-  `PASS/FAIL name (file:line:col) msg` plus a summary; the exit code is non-zero if a test failed.
+- One failed test does not stop the rest. The report is `PASS/FAIL name (file:line:col) msg` with
+  nested tests indented below their outer test, plus a summary; the exit code is non-zero if a test failed.
   A test's first fault is its verdict; each later fault is listed under it, once, as
-  `  also <STATUS> (file:line:col) msg` with its frames (an `after_each` that fails after the body
+  `  also <STATUS> (file:line:col) msg` with its frames (a cleanup that fails after the body
   did, a daemon that faults after the test failed), and `--errors=json` lists them in the test's
   `"also"` array. The counts stay one per test. The rule per source:
   [05-blocking-tasks.md](../concurrency/05-blocking-tasks.md#daemons-under-chezzi-test).
   A test that does not pass (`FAIL`, `ERROR`, `TIMED-OUT`, `OVER-MEMORY`) shows its captured stdout
   indented under its line and its stderr on fd 2, as `cargo test` does; `--show-output` also shows
-  a passing test's output. Output from shared setup (module top-level code, a suite's fields,
-  `before_all`) goes with the first test that runs after it, as pytest does; when that setup fails,
-  it goes on the failure's row (the file's `ERROR` line, or the suite's first `ERROR` row).
+  a passing test's output. Output from the module's top level goes with the first test that runs after
+  it, as pytest does; when the top level fails, it goes on the file's `ERROR` line.
   A test cut by `--timeout` or `--max-heap` has its open `parallel` tasks and its daemons (a pool's
   workers included) stopped and joined before the next test starts, so their `defer`s run and a later test
   never sees them. A task inside a blocking host call delays the next test until that call returns.
-- A suite runs `before_all? → [before_each? → test → after_each? (always, even on failure)]* →
-  after_all?` and builds the suite instance once.
+- `--filter=text` runs the tests whose joined name has `text` in it, and the tests around them.
+- `--timeout` counts one test alone: its clock stands still while a nested test runs, and a nested
+  test that passes it does not stop the others. `--max-heap` counts the whole file, so it ends the top-level test.
+  A nested test that ends because the test around it ended is `CANCELLED`.
 - Tests run on the M:N scheduler like `chezzi run`; `CHEZZI_THREADS` sets the worker count.
 - A test reads the real process env (`os.env`, `os.environ`), as under `chezzi run`. `os.args()` is
   empty and stdin is at EOF, so a test never waits on the terminal.
 
 The repo's own Chezzi test suite is in `tests/chz/` (`spec/` for language behaviour, `stdlib/` for
-modules, `suites/` for lifecycle suites), separate from `examples/` (golden-output demos). `cargo test`
+modules, `suites/` for nested tests and test grids), separate from `examples/` (golden-output demos). `cargo test`
 runs it through `tests/chz_suite.rs`, and `tests/chezzi_threads_cli.rs` runs it again at
 `CHEZZI_THREADS=2`. You can test a fault's message in Chezzi: `r := recover: <expr>` then
 `match r { !e { assert e.error().contains(...) } … }`. Only checker diagnostics and engine internals stay in Rust.
@@ -116,7 +144,7 @@ entrypoint = "src.main:main"   # run src/main.chz's top-level, then call its `ma
 
 **`chezzi init [dir]`** creates a new project (`dir` defaults to the current directory and is created
 if missing): a `chezzi.toml`, `src/main.chz` (a `fn main()` with no trailing call, since the
-entrypoint is `"src.main:main"`), and an example `src/main_test.chz` with `test fn`s.
+entrypoint is `"src.main:main"`), and an example `src/main_test.chz` with two tests.
 It never overwrites a file that is already there.
 
 - An existing `chezzi.toml` stops it: nothing is written, exit 1.

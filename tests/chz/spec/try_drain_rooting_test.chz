@@ -30,7 +30,7 @@ fn err_text(r: int!str) -> str {
 }
 
 # A `?` error out of a `parallel`, caught by `recover`: the nursery cancel + wait (do_try).
-test fn a_caught_err_survives_the_escaped_nursery_wait() {
+test "a caught err survives the escaped nursery wait" {
     r := recover {
         parallel {
             spawn {
@@ -47,7 +47,7 @@ test fn a_caught_err_survives_the_escaped_nursery_wait() {
 }
 
 # A `?` success inside a `parallel`: the unwrapped payload, no drain.
-test fn an_ok_unwraps_inside_a_parallel_body() {
+test "an ok unwraps inside a parallel body" {
     got := 0
     r := recover {
         parallel {
@@ -65,7 +65,7 @@ test fn an_ok_unwraps_inside_a_parallel_body() {
 }
 
 # A `?` error out of a `parallel` with a body defer: the body defer drain, then the wait.
-test fn a_caught_err_survives_the_escaped_body_defers() {
+test "a caught err survives the escaped body defers" {
     r := recover {
         parallel {
             defer churn()
@@ -83,7 +83,7 @@ test fn a_caught_err_survives_the_escaped_body_defers() {
 }
 
 # A `?` error with a recover-block defer and no nursery: the recover-block defer drain.
-test fn a_caught_err_survives_the_recover_block_defers() {
+test "a caught err survives the recover block defers" {
     r := recover {
         defer churn()
         x := bad()?
@@ -96,7 +96,7 @@ test fn a_caught_err_survives_the_recover_block_defers() {
 }
 
 # A `?` error with both defers and a nursery: every drain of the catch in one row.
-test fn a_caught_err_survives_every_drain_of_the_catch() {
+test "a caught err survives every drain of the catch" {
     r := recover {
         defer churn()
         parallel {
@@ -128,7 +128,7 @@ fn propagate() -> int!str {
 }
 
 # A function-scoped `?` out of a `parallel`: the frame return path (do_return).
-test fn a_propagated_err_survives_the_return_drains() {
+test "a propagated err survives the return drains" {
     assert err_text(propagate()) == "q boom"
 }
 
@@ -145,6 +145,6 @@ fn give_list() -> List[int] {
 }
 
 # `return` of a heap value out of a `parallel`, with defers: the frame return path.
-test fn a_returned_list_survives_the_return_drains() {
+test "a returned list survives the return drains" {
     assert give_list() == [1, 2]
 }

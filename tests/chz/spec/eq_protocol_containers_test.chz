@@ -34,7 +34,7 @@ struct K(Eq, Hashable) {
     }
 }
 
-test fn operator_membership_and_map_lookup_agree() {
+test "operator membership and map lookup agree" {
     x := K(1, "x")
     y := K(1, "y")
     assert (x == y) == true
@@ -60,7 +60,7 @@ struct CI(Eq, Hashable) {
     }
 }
 
-test fn ci_map_probes_dispatch_eq() {
+test "ci map probes dispatch eq" {
     m: Map[CI, int] = {}
     m[CI("ab")] = 1
     assert m[CI("aB")] == 1, "index"
@@ -75,7 +75,7 @@ test fn ci_map_probes_dispatch_eq() {
     assert m.len() == 0
 }
 
-test fn ci_set_probes_dispatch_eq() {
+test "ci set probes dispatch eq" {
     s: Set[CI] = {CI("ab")}
     assert s.contains(CI("AB")) == true
     assert (CI("Ab") in s) == true
@@ -85,7 +85,7 @@ test fn ci_set_probes_dispatch_eq() {
     assert s.len() == 0
 }
 
-test fn ci_list_probes_dispatch_eq() {
+test "ci list probes dispatch eq" {
     xs := [CI("ab"), CI("cd")]
     assert (CI("AB") in xs) == true
     assert xs.contains(CI("Cd")) == true
@@ -94,14 +94,14 @@ test fn ci_list_probes_dispatch_eq() {
     assert xs.index_of(CI("zz")) == -1
 }
 
-test fn ci_unique_and_dedup_collapse_equal_elements() {
+test "ci unique and dedup collapse equal elements" {
     xs := [CI("ab"), CI("AB"), CI("cd"), CI("Ab")]
     assert xs.unique().len() == 2, "unique removes ALL duplicates"
     assert xs.dedup().len() == 3, "dedup collapses only CONSECUTIVE runs"
     assert xs.unique()[0].s == "ab", "first occurrence wins"
 }
 
-test fn ci_set_algebra_dispatches_eq() {
+test "ci set algebra dispatches eq" {
     a: Set[CI] = {CI("ab"), CI("cd")}
     b: Set[CI] = {CI("AB")}
     assert (a | b).len() == 2
@@ -113,7 +113,7 @@ test fn ci_set_algebra_dispatches_eq() {
     assert a.difference(b).len() == 1
 }
 
-test fn ci_map_literal_and_ctor_dedup_on_eq() {
+test "ci map literal and ctor dedup on eq" {
     m := {CI("ab"): 1, CI("AB"): 2}
     assert m.len() == 1, "a map literal upserts last-wins on an EQUAL key"
     assert m[CI("Ab")] == 2
@@ -123,7 +123,7 @@ test fn ci_map_literal_and_ctor_dedup_on_eq() {
     assert Map.from_iter([(CI("ab"), 1), (CI("AB"), 2)]).len() == 1
 }
 
-test fn ci_map_merge_and_update_dedup_on_eq() {
+test "ci map merge and update dedup on eq" {
     a: Map[CI, int] = {CI("ab"): 1}
     b: Map[CI, int] = {CI("AB"): 2}
     merged := a.merge(b)
@@ -136,7 +136,7 @@ test fn ci_map_merge_and_update_dedup_on_eq() {
 
 # ---- the recursion: a user `eq` nested inside a container ----
 
-test fn a_user_eq_recurses_through_containers() {
+test "a user eq recurses through containers" {
     assert [K(1, "x")] == [K(1, "y")], "list elements"
     assert (K(1, "x"), 9) == (K(1, "y"), 9), "tuple elements"
     assert {"k": K(1, "x")} == {"k": K(1, "y")}, "map VALUES"
@@ -152,7 +152,7 @@ struct Wrap {
     inner: K
 }
 
-test fn a_user_eq_recurses_through_struct_fields() {
+test "a user eq recurses through struct fields" {
     assert Wrap(K(1, "x")) == Wrap(K(1, "y")), "the FIELD's `eq` decides, Wrap has none of its own"
     assert (Wrap(K(1, "x")) == Wrap(K(2, "x"))) == false
 }
@@ -174,7 +174,7 @@ struct Never(Eq, Hashable) {
     }
 }
 
-test fn containers_keep_the_identity_short_circuit() {
+test "containers keep the identity short circuit" {
     x := Never(1)
     assert (x == x) == false, "the OPERATOR always calls `eq` (CPython `do_richcompare`)"
     assert ([x] == [x]) == true, "…but a container short-circuits on identity FIRST"
@@ -193,7 +193,7 @@ struct Boom2(Eq, Hashable) {
     }
 }
 
-test fn a_faulting_eq_propagates_from_container_probes() {
+test "a faulting eq propagates from container probes" {
     r1 := recover: Boom2(1) in [Boom2(2)]
     assert msg_of(r1, "`in` on a list") == "division by zero"
     r2 := recover: [Boom2(1)] == [Boom2(2)]
@@ -222,7 +222,7 @@ struct Alloc(Eq, Hashable) {
     }
 }
 
-test fn an_allocating_eq_survives_the_probe() {
+test "an allocating eq survives the probe" {
     xs: List[Alloc] = []
     for i in 0..200 {
         xs.push(Alloc(i % 7))
@@ -290,7 +290,7 @@ fn mut_reset(n: int) {
     mut_armed.push(1)
 }
 
-test fn a_probe_whose_eq_removes_an_earlier_entry_answers_the_new_container() {
+test "a probe whose eq removes an earlier entry answers the new container" {
     # two entries: pre-fix this was `index out of bounds` (VM panic)
     mut_reset(2)
     assert mut_map.get(Mut(1)) == ?11, "the surviving entry's own value, not a stale slot"
@@ -312,7 +312,7 @@ test fn a_probe_whose_eq_removes_an_earlier_entry_answers_the_new_container() {
     assert mut_map.contains(Mut(1)) == false
 }
 
-test fn a_set_probe_whose_eq_removes_an_earlier_entry_answers_the_new_container() {
+test "a set probe whose eq removes an earlier entry answers the new container" {
     mut_reset(2)
     assert mut_set.contains(Mut(1)) == true
     mut_reset(4)
@@ -364,7 +364,7 @@ fn cond(v: int) -> Cond[int] {
     return Cond(v, 0)
 }
 
-test fn a_satisfied_conditional_eq_dispatches_from_the_list_builtins() {
+test "a satisfied conditional eq dispatches from the list builtins" {
     assert [cond(1)].contains(cond(1)) == true
     assert [cond(1)].contains(cond(2)) == false
     assert [cond(1), cond(2)].index_of(cond(2)) == 1
@@ -374,7 +374,7 @@ test fn a_satisfied_conditional_eq_dispatches_from_the_list_builtins() {
     assert (cond(3) in [cond(1), cond(2)]) == false
 }
 
-test fn a_satisfied_conditional_eq_dispatches_from_set_and_map_on_a_collision() {
+test "a satisfied conditional eq dispatches from set and map on a collision" {
     # every element collides (`hash` is 7), so the container MUST ask `eq` to tell them apart
     s := Set.from_iter([cond(1), cond(2), cond(1)])
     assert s.len() == 2, "eq is what deduped the colliding elements"
@@ -433,7 +433,7 @@ fn deep_chain(k: int, l: DeepLeaf) -> DeepNode {
     return n
 }
 
-test fn nested_eq_hooks_share_one_structural_depth_budget() {
+test "nested eq hooks share one structural depth budget" {
     x := deep_chain(100, DeepLeaf(200))
     y := deep_chain(100, DeepLeaf(200))
     r := recover: x == y
@@ -456,7 +456,7 @@ fn plain_chain(k: int) -> PlainNode {
     return n
 }
 
-test fn a_single_deep_walk_still_fits_the_whole_budget() {
+test "a single deep walk still fits the whole budget" {
     # Two independently-built ~9 000-level-deep nested values, no protocol hook anywhere, so
     # `walk_base == 0` for the whole walk — the shared budget must not have SHRUNK a single
     # un-nested walk. 4 500 links, and a link costs 2 structural levels (the struct and its
@@ -465,7 +465,7 @@ test fn a_single_deep_walk_still_fits_the_whole_budget() {
     assert plain_chain(4500) == plain_chain(4500)
 }
 
-test fn legal_hook_nesting_still_returns_a_value() {
+test "legal hook nesting still returns a value" {
     # Nesting per se is NOT banned — only nesting x depth past the shared budget is. A `DeepNode`
     # link costs 2 structural levels (the struct and its `T?`) and each hook level re-walks a
     # whole chain, so 3 levels over N links spends ~6N of the 10 000. Measured on this build: 1 240
@@ -530,7 +530,7 @@ fn key_chain(d: int) -> KeyLink {
     return n
 }
 
-test fn key_inserted_from_a_deep_eq_hook_is_still_snapshotted() {
+test "key inserted from a deep eq hook is still snapshotted" {
     assert key_chain(4998) == key_chain(4998), "shallow map key aliased at hook depth 9998"
     assert key_chain(4999) == key_chain(4999), "shallow map key aliased at hook depth 10000"
 }
@@ -549,7 +549,7 @@ struct Waits(Eq) {
     }
 }
 
-test fn a_waiting_element_eq_answers_every_walk_and_scan() {
+test "a waiting element eq answers every walk and scan" {
     parallel {
         spawn {
             for _ in 0..3 {
@@ -582,7 +582,7 @@ struct Shrinks(Eq) {
     }
 }
 
-test fn an_eq_that_empties_the_list_mid_walk_compares_the_snapshot() {
+test "an eq that empties the list mid walk compares the snapshot" {
     for n in [1, 2, 3] {
         shrink.push(Shrinks(n))
     }
@@ -623,7 +623,7 @@ fn tower(n: int) -> Tower {
     return t
 }
 
-test fn a_fault_in_a_nested_eq_frame_gives_the_budget_back() {
+test "a fault in a nested eq frame gives the budget back" {
     # the hook runs 3 000 levels down and walks 6 000 more: within the shared budget
     assert tower(3000) == tower(3000)
     r := recover: tower(5000) == tower(5000)

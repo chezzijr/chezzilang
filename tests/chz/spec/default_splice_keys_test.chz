@@ -43,7 +43,7 @@ fn opt_default(x: int? = geto()?.len()) -> int {
     }
 }
 
-test fn the_same_default_omitted_at_two_call_sites() {
+test "the same default omitted at two call sites" {
     # Two splices of one default → the same key, the same permutation. Benign, and the case a
     # presence-checking backstop would have rejected.
     assert kw_default() == 709, "got {kw_default()}"
@@ -52,7 +52,7 @@ test fn the_same_default_omitted_at_two_call_sites() {
     assert kw_default(1) == 1, "got {kw_default(1)}"
 }
 
-test fn a_keyword_call_inside_a_default_binds_by_label_not_position() {
+test "a keyword call inside a default binds by label not position" {
     # `g(a=7, b=9)` through a fn VALUE is lowered by the checker-recorded PERMUTATION. If the
     # permutation were dropped (the old missing-entry fall-through) the args would go in source
     # order — which is the same order here, so pin the reversed spelling too, where they differ.
@@ -61,7 +61,7 @@ test fn a_keyword_call_inside_a_default_binds_by_label_not_position() {
     assert r == 709, "reversed labels must still fill a=7, b=9 — got {r}"
 }
 
-test fn a_carrier_inside_a_default_over_both_kinds() {
+test "a carrier inside a default over both kinds" {
     # a `T?` value mode: `geto()?.len()` is `?3`.
     assert opt_default() == 3, "got {opt_default()}"
     assert opt_default(?9) == 9, "an explicit argument bypasses the splice"
@@ -74,7 +74,7 @@ test fn a_carrier_inside_a_default_over_both_kinds() {
     # above is unaffected, which is the whole distinction.
 }
 
-test fn print_keyword_arguments_still_compile() {
+test "print keyword arguments still compile" {
     # The keyword-miss guard must NOT fire here: desugar deliberately leaves `named` populated for
     # `print` and the checker records NO permutation, so a presence-blind guard would break every
     # `print(sep=…)` in the corpus. Empty strings keep the suite's own output clean — the guard

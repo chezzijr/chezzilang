@@ -17,7 +17,7 @@ fn opt(n: int) -> int? {
     return ?n
 }
 
-test fn some_arm_after_a_nested_match_arm_runs() {
+test "some arm after a nested match arm runs" {
     fn f(n: int, m: int) -> int {
         r: int? = match opt(n) {
             None: match m {
@@ -33,7 +33,7 @@ test fn some_arm_after_a_nested_match_arm_runs() {
     assert f(7, 2) == 1
 }
 
-test fn some_arm_after_a_nested_recover_arm_runs() {
+test "some arm after a nested recover arm runs" {
     fn f(n: int, m: int) -> str {
         q := 0
         r := match opt(n) {
@@ -54,7 +54,7 @@ test fn some_arm_after_a_nested_recover_arm_runs() {
     assert f(3, 5) == "ok 77"
 }
 
-test fn parenthesized_line_after_a_match_value_is_a_statement() {
+test "parenthesized line after a match value is a statement" {
     c := Ctr(0)
     n := 1
     k := match n {
@@ -66,7 +66,7 @@ test fn parenthesized_line_after_a_match_value_is_a_statement() {
     assert k == 2
 }
 
-test fn tuple_and_negative_arms_after_a_nested_match_arm() {
+test "tuple and negative arms after a nested match arm" {
     fn f(t: (int, int)) -> str {
         r := match t {
             (0, y): match y {
@@ -97,7 +97,7 @@ test fn tuple_and_negative_arms_after_a_nested_match_arm() {
     assert g(7, 0) == 40
 }
 
-test fn negative_arm_after_an_inline_statement_arm() {
+test "negative arm after an inline statement arm" {
     fn f(n: int, m: int) -> int {
         match n {
             0 {
@@ -116,7 +116,7 @@ test fn negative_arm_after_an_inline_statement_arm() {
     assert f(5, 0) == 40
 }
 
-test fn negative_literal_line_after_a_nested_recover() {
+test "negative literal line after a nested recover" {
     fn f() -> int {
         n := 0
         r := recover {
@@ -134,7 +134,7 @@ test fn negative_literal_line_after_a_nested_recover() {
     assert f() == 2
 }
 
-test fn else_after_an_inline_wait_arm_block_is_the_waits() {
+test "else after an inline wait arm block is the waits" {
     fn drain(ch: Channel[int]) -> int {
         n := 0
         q := 0
@@ -159,7 +159,7 @@ test fn else_after_an_inline_wait_arm_block_is_the_waits() {
     assert drain(ch) == 3
 }
 
-test fn else_after_an_inline_if_return_block_is_the_ifs() {
+test "else after an inline if return block is the ifs" {
     fn f(n: int) -> int {
         if n > 0 {
             return match n {
@@ -176,7 +176,7 @@ test fn else_after_an_inline_if_return_block_is_the_ifs() {
     assert f(0) == 3
 }
 
-test fn else_after_an_inline_if_let_block_is_the_ifs() {
+test "else after an inline if let block is the ifs" {
     fn h(n: int) -> int {
         if n > 0 {
             _x := match n {

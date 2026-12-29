@@ -98,15 +98,15 @@ fn as_value[T: B](x: T) -> int {
     return f(x)
 }
 
-test fn a_method_of_the_bound_as_a_value_gives_the_same_answer() {
+test "a method of the bound as a value gives the same answer" {
     assert [as_value(Plain()), as_value(Over()), as_value(Other()), as_value(EOther.Z)] == [100, 1002, 300, 900]
 }
 
-test fn a_protocol_value_runs_the_override_or_the_default() {
+test "a protocol value runs the override or the default" {
     assert [x.a() for x in types()] == WANT
 }
 
-test fn a_bound_runs_the_override_or_the_default() {
+test "a bound runs the override or the default" {
     got := [by_bound(Plain()), by_bound(Over()), by_bound(Other()), by_bound(FnField(fn(): "field")),
         by_bound(DataField("data")), by_bound(EPlain.X), by_bound(EOver.Y), by_bound(GOver("g")),
         by_bound(EOther.Z)]
@@ -116,7 +116,7 @@ test fn a_bound_runs_the_override_or_the_default() {
     assert by_bound_closure(Other()) == 300
 }
 
-test fn a_protocol_that_builds_on_it_gives_the_same_answer() {
+test "a protocol that builds on it gives the same answer" {
     got := [by_wide(Plain()), by_wide(Over()), by_wide(Other()), by_wide(FnField(fn(): "field")),
         by_wide(DataField("data")), by_wide(EPlain.X), by_wide(EOver.Y), by_wide(GOver("g")),
         by_wide(EOther.Z)]
@@ -126,11 +126,11 @@ test fn a_protocol_that_builds_on_it_gives_the_same_answer() {
     assert bound == [100, 1002, 300, 1007, 900]
 }
 
-test fn the_protocol_name_always_runs_its_own_body() {
+test "the protocol name always runs its own body" {
     assert [B.a(x) for x in types()] == [b * 100 for b in 1..=9]
 }
 
-test fn a_direct_call_runs_the_types_own_member() {
+test "a direct call runs the types own member" {
     assert Plain().a() == 100
     assert Over().a() == 1002
     assert Other().a(2) == "own2"
@@ -168,7 +168,7 @@ fn defer_bound[T: Log](l: T) { defer l.note() }
 fn spawn_value(l: Log) { parallel { spawn l.note() } }
 fn spawn_bound[T: Log](l: T) { parallel { spawn l.note() } }
 
-test fn defer_and_spawn_run_the_override_or_the_default() {
+test "defer and spawn run the override or the default" {
     a := LogPlain([])
     b := LogOver([])
     c := LogOther([])
@@ -214,7 +214,7 @@ fn differ[T: Eq](x: T, y: T) -> bool { return x.ne(y) }
 fn empty[T: Sized](x: T) -> bool { return x.is_empty() }
 fn empty_value(x: Sized) -> bool { return x.is_empty() }
 
-test fn the_std_defaults_follow_the_same_rule() {
+test "the std defaults follow the same rule" {
     assert [differ(1, 1), differ(1, 2), differ("a", "b"), differ([1], [1])] == [false, true, true, false]
     assert [differ(Free(1), Free(1)), differ(Free(1), Free(2))] == [false, true]
     assert differ(FreeNe(1), FreeNe(1)), "`Eq` is free, so an own `ne` overrides with nothing listed"
@@ -251,7 +251,7 @@ struct CondErr[T](Error) {
 
 fn raise_cond() -> int! { return !CondErr(1) }
 
-test fn a_conditional_method_is_no_override() {
+test "a conditional method is no override" {
     xs: List[B] = [Cond("abc"), Cond(5), Always("abc")]
     assert [x.a() for x in xs] == [100, 100, 3]
     assert [by_bound(Cond("ab")), by_bound(Cond(5)), by_bound(Always("ab"))] == [100, 100, 2]
@@ -278,7 +278,7 @@ struct TwoListings(P[int], P[str]) {
     fn tag(self) -> str { return "own" }
 }
 
-test fn an_override_matches_every_listing_of_its_protocol() {
+test "an override matches every listing of its protocol" {
     i: P[int] = TwoListings()
     s: P[str] = TwoListings()
     assert [i.show(1), s.show("a"), TwoListings().show(1)] == ["default", "default", "own2"]
@@ -295,7 +295,7 @@ struct Extra(P[int]) {
 
 fn show_bound[T: P[int]](x: T) -> str { return x.show(1) + x.tag() }
 
-test fn an_extra_parameter_is_another_signature() {
+test "an extra parameter is another signature" {
     x: P[int] = Extra()
     assert x.show(1) == "own1"
     assert x.show(x=2) == "own2"
@@ -332,7 +332,7 @@ struct KidGen[T](B, P[T], KidOf[T]) {
 
 fn kid_bound[T: Kid](x: T) -> int { return x.k() + x.a() }
 
-test fn a_child_with_only_defaults_gives_them() {
+test "a child with only defaults gives them" {
     xs: List[Kid] = [KidPlain(), KidOver.V]
     assert [x.k() for x in xs] == [51, 7]
     assert [x.a() for x in xs] == [100, 200]

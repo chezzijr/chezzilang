@@ -5,7 +5,7 @@
 import std.flag as flag
 import std.encoding as encoding
 
-test fn flag_int_accepts_go_prefixed_bases() {
+test "flag int accepts go prefixed bases" {
     fs := flag.new()
     n := fs.int("n", 0, "count")
     match fs.parse(["-n", "0x10"]) {
@@ -15,7 +15,7 @@ test fn flag_int_accepts_go_prefixed_bases() {
     assert n.value == 16, "{n.value}"
 }
 
-test fn flag_int_leading_zero_is_octal() {
+test "flag int leading zero is octal" {
     fs := flag.new()
     n := fs.int("n", 0, "count")
     match fs.parse(["-n", "010"]) {
@@ -25,7 +25,7 @@ test fn flag_int_leading_zero_is_octal() {
     assert n.value == 8, "{n.value}"
 }
 
-test fn base64_decode_ignores_newlines() {
+test "base64 decode ignores newlines" {
     match encoding.base64_decode("Zm9v\r\nYmFy\n") {
         ?s { assert s == "foobar", s }
         !e { assert false, "unexpected Err(" + e.error() + ")" }
@@ -57,7 +57,7 @@ fn expect_bad_n(val: str) {
 }
 
 # Go `strconv.ParseInt(s, 0, 64)` rejects these (measured Go 1.27.0).
-test fn flag_int_rejects_what_go_rejects() {
+test "flag int rejects what go rejects" {
     expect_bad_n(" 3")
     expect_bad_n("3 ")
     expect_bad_n("08")
@@ -73,7 +73,7 @@ test fn flag_int_rejects_what_go_rejects() {
 }
 
 # Go accepts base prefixes 0x/0o/0b (any case), a leading-0 octal, and `_` between digits.
-test fn flag_int_accepts_go_underscores() {
+test "flag int accepts go underscores" {
     expect_n("0_10", 8)
     expect_n("0x_1f", 31)
     expect_n("1_000", 1000)
@@ -86,7 +86,7 @@ test fn flag_int_accepts_go_underscores() {
 }
 
 # The i64 boundary: MIN parses, one past either end is an error.
-test fn flag_int_i64_boundary() {
+test "flag int i64 boundary" {
     expect_n("9223372036854775807", 9223372036854775807)
     expect_n("-9223372036854775808", -9223372036854775807 - 1)
     expect_n("-0x8000000000000000", -9223372036854775807 - 1)
@@ -105,14 +105,14 @@ fn bad_syntax(args: List[str]) -> str {
     }
 }
 
-test fn flag_bad_syntax_like_go() {
+test "flag bad syntax like go" {
     assert bad_syntax(["---name", "x"]).contains("bad flag syntax: ---name"), bad_syntax(["---name", "x"])
     assert bad_syntax(["-=x"]).contains("bad flag syntax: -=x"), bad_syntax(["-=x"])
     assert bad_syntax(["--=x"]).contains("bad flag syntax: --=x"), bad_syntax(["--=x"])
 }
 
 # One and two dashes, and a lone `-` positional, still work.
-test fn flag_dash_forms_still_parse() {
+test "flag dash forms still parse" {
     assert bad_syntax(["-name", "x"]) == "OK"
     assert bad_syntax(["--name", "x"]) == "OK"
     assert bad_syntax(["--name=x", "-"]) == "OK"
@@ -134,7 +134,7 @@ fn b64u(s: str) -> str {
 
 # Go `Std/URLEncoding.DecodeString` drops every \r and \n anywhere (measured Go 1.27.0) and Errs on
 # space/tab and on padding split by a newline.
-test fn base64_newline_rules_match_go() {
+test "base64 newline rules match go" {
     assert b64u("Zm\n9v") == "Ok(foo)", b64u("Zm\n9v")
     assert b64("Zm8=\n") == "Ok(fo)", b64("Zm8=\n")
     assert b64("Zm9v\rYmFy") == "Ok(foobar)", b64("Zm9v\rYmFy")

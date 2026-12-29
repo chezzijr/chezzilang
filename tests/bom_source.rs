@@ -108,7 +108,7 @@ fn chezzi_test_runs_a_bom_prefixed_test_file() {
     let t = TmpDir::new();
     t.write(
         "x_test.chz",
-        "\u{feff}test fn passes() {\n    assert 1 == 1\n}\n",
+        "\u{feff}test \"passes\" {\n    assert 1 == 1\n}\n",
     );
     let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .args(["test", t.0.to_str().unwrap()])

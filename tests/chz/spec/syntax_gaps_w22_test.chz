@@ -19,15 +19,15 @@ fn pick(n: int) -> fn(int) -> int {
     }
 }
 
-test fn expr_body_fn_returns_a_closure_literal() {
+test "expr body fn returns a closure literal" {
     assert adder(1)(2) == 3
 }
 
-test fn expr_body_method_returns_a_closure_literal() {
+test "expr body method returns a closure literal" {
     assert Scale(k=3).by()(2) == 6
 }
 
-test fn match_arm_holds_a_closure_literal() {
+test "match arm holds a closure literal" {
     assert pick(0)(5) == 5
     assert pick(4)(1) == 5
 }
@@ -38,7 +38,7 @@ struct Fused {
 
 fn fused_default(a: int!=?5) -> int!: a
 
-test fn fused_bang_eq_after_a_let_type() {
+test "fused bang eq after a let type" {
     y: int!= ?6
     match y {
         ?v { assert v == 6 }
@@ -51,14 +51,14 @@ test fn fused_bang_eq_after_a_let_type() {
     }
 }
 
-test fn fused_bang_eq_after_a_param_type() {
+test "fused bang eq after a param type" {
     match fused_default() {
         ?v { assert v == 5 }
         !e { assert false, "default is an error: {e.error()}" }
     }
 }
 
-test fn fused_bang_eq_after_a_field_type() {
+test "fused bang eq after a field type" {
     match Fused().a {
         ?v { assert v == 5 }
         !e { assert false, "field is an error: {e.error()}" }
@@ -94,19 +94,19 @@ fn sum_o(n: int) -> int {
     return a + b
 }
 
-test fn else_guard_on_a_destructuring_of_a_result() {
+test "else guard on a destructuring of a result" {
     assert sum_r(1) == 3
     assert sum_r(-1) == -1
 }
 
-test fn else_guard_on_a_destructuring_of_an_optional() {
+test "else guard on a destructuring of an optional" {
     assert sum_o(1) == 3
     assert sum_o(-1) == -1
 }
 
 fn put(c: Channel[int], n: int): c.send(n)
 
-test fn inline_spawn_call_inside_parallel() {
+test "inline spawn call inside parallel" {
     c := Channel[int](3)
     on := true
     parallel {
@@ -119,7 +119,7 @@ test fn inline_spawn_call_inside_parallel() {
     assert a + b + d == 6
 }
 
-test fn inline_spawn_call_in_a_match_arm() {
+test "inline spawn call in a match arm" {
     c := Channel[int](1)
     parallel {
         match 1 {
@@ -130,14 +130,14 @@ test fn inline_spawn_call_in_a_match_arm() {
     assert c.recv() == ?7
 }
 
-test fn inline_spawn_call_outside_parallel() {
+test "inline spawn call outside parallel" {
     c := Channel[int](1)
     on := true
     if on { spawn put(c, 9) }
     assert c.recv() == ?9
 }
 
-test fn inline_parallel_body_is_a_spawn_call() {
+test "inline parallel body is a spawn call" {
     c := Channel[int](1)
     parallel { spawn put(c, 4) }
     assert c.recv() == ?4
@@ -150,7 +150,7 @@ fn sum_blank(n: int) -> int {
     return a + b
 }
 
-test fn else_guard_with_a_blank_binder_binds_nothing() {
+test "else guard with a blank binder binds nothing" {
     assert sum_blank(1) == 3
     assert sum_blank(-1) == -1
 }
@@ -163,7 +163,7 @@ fn first_or(xs: List[int], d: int) -> int {
 }
 
 # `else _` binds nothing, like `else`, so it also guards an optional (which has no error to bind).
-test fn else_guard_with_a_blank_binder_on_an_optional() {
+test "else guard with a blank binder on an optional" {
     assert first_or([4, 5], 0) == 4
     assert first_or([], 7) == 7
 }

@@ -100,7 +100,7 @@ fn run_in[A, R](f: fn(A) -> R, a: A) {
     }
 }
 
-test fn grid_call() {
+test "grid call" {
     bad: List[str] = []
     a := plain
     cell(bad, "plain", a(2) == 2)
@@ -121,7 +121,7 @@ test fn grid_call() {
     assert bad.len() == 0, ", ".join(bad)
 }
 
-test fn grid_spawn_direct_callee() {
+test "grid spawn direct callee" {
     bad: List[str] = []
     a := plain
     r := recover: run_in(a, 2)
@@ -144,7 +144,7 @@ test fn grid_spawn_direct_callee() {
     assert bad.len() == 0, ", ".join(bad)
 }
 
-test fn grid_spawn_argument() {
+test "grid spawn argument" {
     bad: List[str] = []
     ci := Channel[int](9)
     cp := Channel[P](1)
@@ -181,7 +181,7 @@ test fn grid_spawn_argument() {
     assert bad.len() == 0, ", ".join(bad)
 }
 
-test fn grid_executor_submit() {
+test "grid executor submit" {
     bad: List[str] = []
     k := 1
     r := recover: Executor.new(1).submit(fn(_): plain0())
@@ -197,7 +197,7 @@ test fn grid_executor_submit() {
     assert bad.len() == 0, ", ".join(bad)
 }
 
-test fn grid_submit_value() {
+test "grid submit value" {
     bad: List[str] = []
     ex := Executor.new(1)
     k := 1
@@ -210,7 +210,7 @@ test fn grid_submit_value() {
     assert bad.len() == 0, ", ".join(bad)
 }
 
-test fn grid_channel_round_trip() {
+test "grid channel round trip" {
     bad: List[str] = []
     c1 := Channel[fn(int) -> int](1)
     c1.send(plain)
@@ -243,7 +243,7 @@ test fn grid_channel_round_trip() {
     assert bad.len() == 0, ", ".join(bad)
 }
 
-test fn grid_eq_same_site() {
+test "grid eq same site" {
     bad: List[str] = []
     cell(bad, "plain", plain == plain)
     cell(bad, "method path", P.mk == P.mk)
@@ -259,7 +259,7 @@ test fn grid_eq_same_site() {
     assert bad.len() == 0, ", ".join(bad)
 }
 
-test fn grid_eq_two_sites() {
+test "grid eq two sites" {
     bad: List[str] = []
     a := plain
     cell(bad, "plain", a == plain)
@@ -276,14 +276,14 @@ test fn grid_eq_two_sites() {
     assert bad.len() == 0, ", ".join(bad)
 }
 
-test fn grid_eq_two_modules() {
+test "grid eq two modules" {
     bad: List[str] = []
     cell(bad, "json.decode[T]", fn_value_grid_lib.read_decode() == json.decode[int])
     cell(bad, "native", fn_value_grid_lib.read_sqrt() == math.sqrt)
     assert bad.len() == 0, ", ".join(bad)
 }
 
-test fn grid_eq_across_a_spawn() {
+test "grid eq across a spawn" {
     bad: List[str] = []
     c1 := Channel[fn(int) -> int](1)
     c2 := Channel[fn(int) -> P](1)
@@ -315,7 +315,7 @@ test fn grid_eq_across_a_spawn() {
     assert bad.len() == 0, ", ".join(bad)
 }
 
-test fn grid_repr() {
+test "grid repr" {
     bad: List[str] = []
     cell(bad, "plain", "{plain}" == "<fn plain>")
     cell(bad, "json.decode[T]", "{json.decode[int]}" == "<fn json.decode>")
@@ -327,7 +327,7 @@ test fn grid_repr() {
     assert bad.len() == 0, ", ".join(bad)
 }
 
-test fn grid_global_snapshot() {
+test "grid global snapshot" {
     out := Channel[List[str]](1)
     parallel {
         spawn {

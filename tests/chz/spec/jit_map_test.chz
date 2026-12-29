@@ -1,6 +1,6 @@
 # tests/chz/spec/jit_map_test.chz — JIT wave 2, Task 2: `NewMap`, `SetIndex` and map
 # `GetIndex` compile as one body. Every helper below is a plain fn, so its body is a compiled
-# proto under the parity gate; the interpreter runs the `assert`s of the `test fn` bodies.
+# proto under the parity gate; the interpreter runs the `assert`s of the test bodies.
 # The missing-key cell proves a helper fault deopts to the interpreter's identical error.
 
 fn sum_int_map(n: int) -> int {
@@ -19,7 +19,7 @@ fn sum_int_map(n: int) -> int {
     return total
 }
 
-test fn int_key_inserts_and_lookups() {
+test "int key inserts and lookups" {
     assert sum_int_map(1000) == 999000
     assert sum_int_map(0) == 0
 }
@@ -31,7 +31,7 @@ fn str_key_upsert() -> int {
     return m["a"] + m["b"]
 }
 
-test fn str_key_get_and_set() {
+test "str key get and set" {
     assert str_key_upsert() == 13
 }
 
@@ -42,7 +42,7 @@ fn map_inside_a_list() -> int {
     return ms[0][1]
 }
 
-test fn a_map_stored_in_a_list() {
+test "a map stored in a list" {
     assert map_inside_a_list() == 15
 }
 
@@ -50,7 +50,7 @@ fn lookup(m: Map[int, int], k: int) -> int {
     return m[k]
 }
 
-test fn a_missing_key_faults() {
+test "a missing key faults" {
     r := recover {
         lookup({1: 2}, 9)
     }
@@ -83,6 +83,6 @@ fn struct_key_set() -> int {
     return m[Key(1)]
 }
 
-test fn a_struct_key_falls_back_to_the_interpreter() {
+test "a struct key falls back to the interpreter" {
     assert struct_key_set() == 15
 }

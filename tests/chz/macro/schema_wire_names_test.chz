@@ -33,11 +33,11 @@ struct Acronym(Schema, Shaped) {
     http_url: str
 }
 
-test fn shape_uses_the_policy_and_the_field_override() {
+test "shape uses the policy and the field override" {
     assert User.shape().to_source() == "User(userName: str, id: int)"
 }
 
-test fn write_uses_the_policy_and_the_field_override() {
+test "write uses the policy and the field override" {
     match json.parse(User("ann", 7).to_json()) {
         ?written {
             match json.parse(r"""{"userName": "ann", "id": 7}""") {
@@ -55,7 +55,7 @@ test fn write_uses_the_policy_and_the_field_override() {
     }
 }
 
-test fn read_uses_the_policy_names() {
+test "read uses the policy names" {
     match json.parse(r"""{"userName": "bob", "id": 9}""") {
         ?j {
             match User.read(json_decoder(j)) {
@@ -74,7 +74,7 @@ test fn read_uses_the_policy_names() {
     }
 }
 
-test fn to_json_and_read_round_trip_under_the_policy_names() {
+test "to json and read round trip under the policy names" {
     text := User("ann", 7).to_json()
     assert text.contains("userName")
     assert text.contains("\"id\"")
@@ -96,7 +96,7 @@ test fn to_json_and_read_round_trip_under_the_policy_names() {
     }
 }
 
-test fn every_style_and_word_boundary() {
+test "every style and word boundary" {
     assert Snake.shape().to_source() == "Snake(user_name: str)"
     assert Pascal.shape().to_source() == "Pascal(UserName: str)"
     assert Kebab.shape().to_source() == "Kebab(user-name: str)"

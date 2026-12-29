@@ -4,7 +4,7 @@
 import qualified_path_pkg.deep
 import qualified_path_alt.deep
 
-test fn both_full_paths_reach_their_own_module() {
+test "both full paths reach their own module" {
     assert qualified_path_pkg.deep.double(1) == 2
     assert qualified_path_alt.deep.double(1) == 10
 }

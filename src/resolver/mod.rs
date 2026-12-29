@@ -1235,7 +1235,7 @@ pub(super) fn resolve_graph(
     // `pos != len-1`, so the normal case (entry is a user file, already last) is a strict no-op — zero
     // behavior change. If `graph.entry` is somehow absent, leave the order untouched (no panic).
     // Output stays byte-identical ONLY because the always-linked stub emits no top-level output /
-    // declares no test fns — re-evaluate if a side-effecting always-linked stub is ever added.
+    // declares no tests — re-evaluate if a side-effecting always-linked stub is ever added.
     if let Some(pos) = graph.modules.iter().position(|m| m.id == graph.entry)
         && pos != graph.modules.len() - 1
     {

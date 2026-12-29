@@ -24,7 +24,7 @@ fn m24_reader(sh: concurrency.RwShared[Iterator[int]]) -> int {
     return bad
 }
 
-test fn concurrent_reads_of_a_shared_generator_never_fault() {
+test "concurrent reads of a shared generator never fault" {
     g := m24_gen()
     _ := g.next()
     sh := concurrency.RwShared[Iterator[int]](g)

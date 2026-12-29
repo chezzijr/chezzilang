@@ -977,7 +977,6 @@ fn item_declarations_are_top_level_only_grid() {
         ("enum", "enum E {\n    A\n}\n"),
         ("protocol", "protocol P {\n    fn m(self) -> int\n}\n"),
         ("type", "type T = int\n"),
-        ("test fn", "test fn t() {}\n"),
         ("import", "import lib.x\n"),
         (
             "extern block",
@@ -1118,19 +1117,6 @@ fn native_struct_nested_rejected() {
     assert!(
         e.message
             .contains("native declaration must be a top-level declaration"),
-        "unexpected error: {}",
-        e.message
-    );
-}
-
-#[test]
-fn native_struct_test_fn_rejected() {
-    // Phase 4c-followup — a BODIED `fn` is now admitted (compiled to bytecode, `native_methods`),
-    // but a `test fn` inside a native-struct body is still a parse error (a native handle is not a
-    // test suite).
-    let e = parse_err("native struct M {\n    a: int\n    test fn m(self) {}\n}\n");
-    assert!(
-        e.message.contains("cannot carry a `test fn`"),
         "unexpected error: {}",
         e.message
     );
@@ -1305,8 +1291,8 @@ fn native_enum_method_requires_self() {
 
 #[test]
 fn native_enum_takes_bodied_methods() {
-    // A bodied `fn` is a Chezzi method (`Option.unwrap`); it takes `self`, and a `test fn` or a
-    // bodyless plain `fn` is still a parse error.
+    // A bodied `fn` is a Chezzi method (`Option.unwrap`); it takes `self`, and a bodyless
+    // plain `fn` is still a parse error.
     let StmtKind::NativeEnum {
         methods,
         bodied_methods,
@@ -1323,10 +1309,6 @@ fn native_enum_takes_bodied_methods() {
         (
             "native enum E {\n    A\n    fn m() -> int {\n        return 1\n    }\n}\n",
             "a native enum method must declare `self` as its first parameter",
-        ),
-        (
-            "native enum E {\n    A\n    test fn m(self) {}\n}\n",
-            "a native enum cannot carry a `test fn`",
         ),
         (
             "native enum E {\n    A\n    fn m(self) -> int {\n        return 1\n    }\n    B\n}\n",
@@ -1539,11 +1521,11 @@ fn assert_with_msg_parses() {
 }
 
 #[test]
-fn free_test_fn_parses_with_is_test() {
-    match only("test fn t() {\n    assert true\n}\n") {
+fn a_test_parses_with_is_test() {
+    match only("test \"t\" {\n    assert true\n}\n") {
         StmtKind::Fn(decl) => {
-            assert!(decl.is_test, "free `test fn` should set is_test");
-            assert_eq!(decl.name, "t");
+            assert!(decl.is_test, "a test should set is_test");
+            assert_eq!(crate::ast::test_block_name(&decl.name), Some("t"));
         }
         other => panic!("{other:?}"),
     }
@@ -1553,21 +1535,6 @@ fn free_test_fn_parses_with_is_test() {
 fn plain_fn_is_not_test() {
     match only("fn t() {\n    assert true\n}\n") {
         StmtKind::Fn(decl) => assert!(!decl.is_test),
-        other => panic!("{other:?}"),
-    }
-}
-
-#[test]
-fn struct_test_method_parses_with_is_test() {
-    match only(
-        "struct S {\n    test fn t(self) {\n        assert true\n    }\n    fn helper(self) {\n        return\n    }\n}\n",
-    ) {
-        StmtKind::Struct { methods, .. } => {
-            let t = methods.iter().find(|m| m.name == "t").unwrap();
-            assert!(t.is_test, "struct `test fn` should set is_test");
-            let h = methods.iter().find(|m| m.name == "helper").unwrap();
-            assert!(!h.is_test);
-        }
         other => panic!("{other:?}"),
     }
 }
@@ -1605,21 +1572,53 @@ fn enum_variant_after_method_rejected() {
     );
 }
 
+/// `test fn` is no form of a test: wherever a `test` may stand or not, it gives the one text that
+/// says how to write one. A `test "name" { }` stands at the top level or in a block, never in the
+/// body of a type.
 #[test]
-fn enum_test_method_rejected() {
-    // Enum test suites are not wired (compiler/runner build discovery for structs only), so a
-    // `test fn` in an enum body would silently never run. The parser rejects it outright.
-    let toks = crate::lexer::tokenize(
-        "enum E {\n    A\n    test fn t(self) {\n        assert true\n    }\n}\n",
-    )
-    .expect("lex");
-    let err = parse(toks).expect_err("enum `test fn` should be rejected");
-    assert!(
-        err.message
-            .contains("test methods are not supported on enums"),
-        "got: {}",
-        err.message
-    );
+fn a_test_fn_and_a_test_in_a_type_body_are_rejected() {
+    let places = [
+        ("", ""),
+        ("test \"outer\" {\n", "}\n"),
+        ("fn f() {\n    if true {\n", "    }\n}\n"),
+        ("struct S {\n    a: int\n", "}\n"),
+        ("enum E {\n    A\n", "}\n"),
+        ("native struct S {\n    a: int\n", "}\n"),
+        ("native enum E {\n    A\n", "}\n"),
+    ];
+    for (head, tail) in places {
+        for test in [
+            "test fn f() {}\n",
+            "test fn f(self) {\n    assert true\n}\n",
+        ] {
+            let src = format!("{head}{test}{tail}");
+            let e = parse_err(&src);
+            let line = 1 + head.matches('\n').count();
+            assert_eq!(
+                (e.message.as_str(), e.span.line as usize),
+                (
+                    "a test needs a name in quotes: write `test \"name\" { }`",
+                    line
+                ),
+                "{src:?}"
+            );
+        }
+        let src = format!("{head}test \"x\" {{\n    assert true\n}}\n{tail}");
+        if head.starts_with("struct") || head.starts_with("enum") || head.starts_with("native") {
+            let e = parse_err(&src);
+            assert_eq!(
+                (e.message.as_str(), e.span.line, e.span.col),
+                (
+                    "a type body holds no `test`: write it at the top level of the file",
+                    3,
+                    1
+                ),
+                "{src:?}"
+            );
+        } else {
+            parse_ok(&src);
+        }
+    }
 }
 
 #[test]
@@ -1737,7 +1736,7 @@ fn a_name_is_bound_once_per_target_and_parameter_list() {
 fn enum_without_variant_is_rejected_for_every_body() {
     let msg = "empty enums are not supported; an enum needs at least one variant";
     let f = "    fn f(self) -> int {\n        return 1\n    }\n";
-    let t = "    test fn t(self) {\n        assert true\n    }\n";
+    let t = "    test \"t\" {\n        assert true\n    }\n";
     for src in [
         format!("enum Z {{\n{f}\n}}"),
         "enum Z {}\n".to_string(),
@@ -1762,7 +1761,6 @@ fn enum_without_variant_is_rejected_for_every_body() {
 fn from_member_name_grid() {
     let accept = [
         "struct Q {\n    n: int\n    fn from(x: int) -> Q {\n        return Q(x)\n    }\n}\n",
-        "struct Q {\n    n: int\n    test fn from(self) {}\n}\n",
         "enum E {\n    A\n    fn from(x: int) -> E {\n        return E.A\n    }\n}\n",
         "native struct S {\n    native fn from(x: int) -> S\n}\n",
         "native struct S {\n    fn from(x: int) -> int {\n        return x\n    }\n}\n",
@@ -1778,7 +1776,6 @@ fn from_member_name_grid() {
     }
     let reject = [
         "fn from(x: int) {}\n",
-        "test fn from() {}\n",
         "native fn from(x: int) -> int\n",
         "fn f() {\n    fn from(x: int) {}\n}\n",
     ];

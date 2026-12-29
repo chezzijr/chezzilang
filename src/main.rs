@@ -36,7 +36,7 @@ USAGE:
 COMMANDS:
     init    [dir]    Scaffold a new Chezzi project (manifest + src; never overwrites)
     run     [file]   Type-check, then run on the bytecode VM (no file → manifest entrypoint)
-    test    [path]   Run every `test fn` in *_test.chz files
+    test    [path]   Run every test in *_test.chz files
     check   <file>   Type-check only; report errors
     add     <spec>   Add a dependency (`../dir`, `https://…`, `URL@v1.2.3`); flags: --as <name>
     fetch            Download dependencies and write chezzi.lock; flags: --locked, --force
@@ -60,10 +60,10 @@ FLAGS:
 
 `chezzi test` SELECTION + OUTPUT (all opt-in). A failing test's captured stdout is shown under its
 line and its stderr on fd 2:
-    -k, --filter S   Run only tests whose name (`fn` or `Suite::method`) contains substring S; the
+    -k, --filter S   Run only tests whose name (`outer > inner` for a nested one) contains S; the
                      summary notes how many were filtered out. Zero matches = clear failure.
     --fail-fast      Stop at the first non-pass verdict (deterministic order: sorted files, then each
-                     file's free tests, then each suite's methods, all in declaration order).
+                     file's tests in declaration order).
     --show-output    Also show a PASSING test's captured output (a failing test's is always shown,
                      as in `cargo test`). Stdout is byte-exact, indented under the test's line; stderr
                      goes to fd 2, as one block per test.
@@ -619,7 +619,7 @@ fn resolve_entrypoint() -> Result<(String, Option<String>, std::path::PathBuf), 
     ))
 }
 
-/// `chezzi test [path]` — discover + run every `test fn` in `*_test.chz` files under `path` (default
+/// `chezzi test [path]` — discover + run every test in `*_test.chz` files under `path` (default
 /// cwd; a single `*_test.chz` file runs that file; a directory is walked recursively). Reports
 /// `PASS/FAIL name (file:line) msg` per test, a summary, and a non-zero exit if anything failed.
 /// Runs on the M:N engine, sized by `CHEZZI_THREADS` like `chezzi run` (no `--threads` flag here).
@@ -1065,14 +1065,14 @@ fn scaffold_project(dir: &std::path::Path) -> Result<ScaffoldReport, String> {
 
     let test_chz = "# src/main_test.chz — example test.\n\
         #\n\
-        # `chezzi test` discovers every `test fn` in *_test.chz files (see docs/reference/syntax/ \"9c\").\n\
+        # `chezzi test` discovers every test in *_test.chz files (see docs/reference/syntax/ \"9c\").\n\
         # Run it with:  chezzi test .\n\
         \n\
-        test fn arithmetic() {\n\
+        test \"arithmetic\" {\n\
         \x20   assert 1 + 1 == 2\n\
         }\n\
         \n\
-        test fn strings() {\n\
+        test \"strings\" {\n\
         \x20   assert \"a\" + \"b\" == \"ab\", \"string concat\"\n\
         }\n";
     let test_path = src.join("main_test.chz");

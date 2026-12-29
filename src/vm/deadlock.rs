@@ -150,7 +150,7 @@ pub(crate) enum Step {
 }
 
 impl Default for TaskPath {
-    /// The run's root task (`main`, a `test fn`).
+    /// The run's root task (`main`, a test).
     fn default() -> Self {
         TaskPath {
             path: vec![RUN],

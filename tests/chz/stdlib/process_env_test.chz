@@ -46,7 +46,7 @@ fn code(r: int!) -> int {
     }
 }
 
-test fn every_call_sees_setenv_and_unsetenv() {
+test "every call sees setenv and unsetenv" {
     args := ["-c", "printf %s \"${{CHZ_PE1-unset}}\""]
     line := args[1]
     for want in ["one", "two", "unset"] {
@@ -65,7 +65,7 @@ test fn every_call_sees_setenv_and_unsetenv() {
     }
 }
 
-test fn unsetenv_hides_an_inherited_variable() {
+test "unsetenv hides an inherited variable" {
     home := os.env("HOME") ?? ""
     os.unsetenv("HOME")
     assert out(process.run("printf %s \"${{HOME-unset}}\"")) == "unset"
@@ -73,7 +73,7 @@ test fn unsetenv_hides_an_inherited_variable() {
     assert out(process.run("printf %s \"$HOME\"")) == home
 }
 
-test fn a_task_sees_and_sets_the_same_environment() {
+test "a task sees and sets the same environment" {
     parallel {
         spawn {
             os.setenv("CHZ_PE2", "task")
@@ -83,7 +83,7 @@ test fn a_task_sees_and_sets_the_same_environment() {
     assert out(process.run("printf %s \"$CHZ_PE2\"")) == "task"
 }
 
-test fn extra_env_adds_to_the_inherited_environment() {
+test "extra env adds to the inherited environment" {
     home := os.env("HOME") ?? ""
     extra := {"CHZ_PE3": "1"}
     line := "printf %s \"$CHZ_PE3,$HOME\""
@@ -94,7 +94,7 @@ test fn extra_env_adds_to_the_inherited_environment() {
     assert os.env("CHZ_PE3") == None, "extra_env must not change the parent"
 }
 
-test fn extra_env_wins_over_env_and_setenv() {
+test "extra env wins over env and setenv" {
     os.setenv("CHZ_PE4", "set")
     line := "printf %s \"${{CHZ_PE4-unset}},${{CHZ_PE5-unset}}\""
     assert out(process.run(line, extra_env={"CHZ_PE4": "extra"})) == "extra,unset"
@@ -103,7 +103,7 @@ test fn extra_env_wins_over_env_and_setenv() {
     assert out(process.run(line, env={"CHZ_PE5": "env"}, extra_env={"CHZ_PE5": "extra"})) == "unset,extra"
 }
 
-test fn a_bad_variable_is_an_error_that_names_it() {
+test "a bad variable is an error that names it" {
     for bad in ["", "CHZ=PE", "CHZ\0PE"] {
         want := "invalid environment variable name"
         assert want in out(process.run("true", extra_env={bad: "v"}))
@@ -120,7 +120,7 @@ test fn a_bad_variable_is_an_error_that_names_it() {
     assert "CHZ_PE6" in out(process.run("true", extra_env={"CHZ_PE6": "a\0b"}))
 }
 
-test fn call_returns_the_exit_code() {
+test "call returns the exit code" {
     assert code(process.call("true")) == 0
     assert code(process.call("sh", ["-c", "exit 3"])) == 3
     assert code(process.call("sh", ["-c", "kill -9 $$"])) == -1

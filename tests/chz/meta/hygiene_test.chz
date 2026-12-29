@@ -17,7 +17,7 @@ fn params_named_like_imports(
     return @quote: 1 + 2
 }
 
-test fn a_param_named_like_a_meta_import_does_not_shadow_a_quote() {
+test "a param named like a meta import does not shadow a quote" {
     assert @params_named_like_imports(10, 20, 30) == 3
 }
 
@@ -26,7 +26,7 @@ fn hole_only(e: Expr, Span: std.meta.Expr) -> Expr {
     return @quote: $(e)
 }
 
-test fn a_hole_only_quote_with_a_shadowing_param() {
+test "a hole only quote with a shadowing param" {
     assert @hole_only(5, 1) == 5
 }
 
@@ -38,7 +38,7 @@ fn nested_fn() -> Expr {
     return inner(1)
 }
 
-test fn a_nested_fn_param_named_like_a_meta_import_does_not_shadow_a_quote() {
+test "a nested fn param named like a meta import does not shadow a quote" {
     assert @nested_fn() == 5
 }
 
@@ -48,7 +48,7 @@ fn closure_param() -> Expr {
     return @quote: 1 + $(int_expr(f(1)))
 }
 
-test fn a_closure_param_named_like_a_meta_import_does_not_shadow_a_quote() {
+test "a closure param named like a meta import does not shadow a quote" {
     assert @closure_param() == 3
 }
 
@@ -87,7 +87,7 @@ fn probe_match(scrut: Expr, hole: Expr) -> Expr {
     return Expr(Span(0, 0), ExprKind.Match(scrut, arms))
 }
 
-test fn a_gensym_match_binder_does_not_capture_a_hole() {
+test "a gensym match binder does not capture a hole" {
     value := 100
     assert @probe_match(ProbeChoice.Some(1), value) == 101
     assert @probe_match(ProbeChoice.Empty, value) == 0
@@ -114,7 +114,7 @@ fn probe_nested(outer: Expr, inner: Expr, hole: Expr) -> Expr {
 
 # Pins nested BINDER SCOPE: each arm's binder renames only inside that arm. The two names differ
 # from one VM's counter alone, so this is a correctness pin, not proof of the freshen pass.
-test fn nested_gensym_match_binders_stay_distinct() {
+test "nested gensym match binders stay distinct" {
     value := 100
     # inner payload 1 + the caller's value 100 + outer payload 10
     assert @probe_nested(ProbeChoice.Some(10), ProbeChoice.Some(1), value) == 111
@@ -122,7 +122,7 @@ test fn nested_gensym_match_binders_stay_distinct() {
 
 # Item 5: the gensym counter is per-run and task-safe. Successive names never repeat, and neither
 # do names minted by tasks running concurrently (the counter is an AtomicInt, not load/add/store).
-test fn successive_gensym_names_never_repeat() {
+test "successive gensym names never repeat" {
     names: List[str] = []
     for _ in 0..50 {
         names.push(gensym_name("w"))
@@ -138,7 +138,7 @@ fn gensym_worker(box: Shared[List[str]]) {
     box.update(fn(xs: List[str]) -> List[str]: xs + mine)
 }
 
-test fn concurrent_gensym_names_never_repeat() {
+test "concurrent gensym names never repeat" {
     box := Shared[List[str]]([])
     parallel {
         for _ in 0..4 {
@@ -294,7 +294,7 @@ fn own_defer(e: Expr) -> Expr {
         return seen[0] })()
 }
 
-test fn a_hole_never_sees_a_local_of_the_quote() {
+test "a hole never sees a local of the quote" {
     t := 7
     assert @own_param(t) == 2007
     assert @own_let(t) == 2007
@@ -333,7 +333,7 @@ fn before_and_after(e: Expr) -> Expr {
         return out })()
 }
 
-test fn a_name_is_the_callers_until_the_quote_binds_it() {
+test "a name is the callers until the quote binds it" {
     t := 7
     assert @before_and_after(t) == [7, 8, 9, 0, 87]
 }
@@ -345,7 +345,7 @@ fn assigns() -> Expr {
         return 0 })()
 }
 
-test fn an_assignment_to_a_name_the_quote_does_not_bind_is_the_callers() {
+test "an assignment to a name the quote does not bind is the callers" {
     t := 7
     assert @assigns() + t == 8
 }
@@ -363,7 +363,7 @@ fn labels_and_fields(e: Expr) -> Expr {
     return @quote: (fn(t: int) -> int: Labels(t=t).put(t=$(e)) + Labels(t).t)(2)
 }
 
-test fn a_label_and_a_field_are_no_use_of_a_local() {
+test "a label and a field are no use of a local" {
     t := 7
     assert @labels_and_fields(t) == 29
 }
@@ -374,7 +374,7 @@ fn brackets(e: Expr) -> Expr {
         return xs[t] + fs[t](xs[t]) + "{xs[t]:>{t}}".len() + $(e) })(1, [10, 20], [fn(x: int) -> int: x, fn(x: int) -> int: x])
 }
 
-test fn a_local_in_a_bracket_follows() {
+test "a local in a bracket follows" {
     t := 7
     assert @brackets(t) == 49
 }
@@ -390,7 +390,7 @@ fn layered(e: Expr) -> Expr {
     return out
 }
 
-test fn copies_of_one_quote_stay_apart() {
+test "copies of one quote stay apart" {
     t := 7
     u := 1000
     assert @layered(t + u) == 1067
@@ -401,7 +401,7 @@ fn asks_caller() -> Expr {
     return @quote: (fn(t: int) -> int: t * 1000 + $(std.meta.ident("t")))(2)
 }
 
-test fn ident_names_the_callers_name() {
+test "ident names the callers name" {
     t := 7
     assert @asks_caller() == 2007
 }
@@ -411,7 +411,7 @@ fn argument_as_written(e: Expr) -> Expr {
     return e
 }
 
-test fn a_local_of_an_argument_is_not_renamed() {
+test "a local of an argument is not renamed" {
     t := 7
     assert @argument_as_written([t + 1 for t in [t]]) == [8]
     assert @argument_as_written((fn(t: int) -> int: t)(t)) == 7
@@ -423,7 +423,7 @@ fn shown() -> Expr {
     return Expr(e.span, ExprKind.Str(e.to_source()))
 }
 
-test fn a_quote_prints_its_locals_as_written() {
+test "a quote prints its locals as written" {
     assert @shown() == "(fn(t: int) -> int: t)(1)"
     block := @quote {
         t := 1
@@ -468,7 +468,7 @@ struct Sums(Summed) {
     x: int
 }
 
-test fn copies_of_one_block_in_one_scope_stay_apart() {
+test "copies of one block in one scope stay apart" {
     out: List[int] = []
     Sums(1).sum(out)
     # Copy i pushes g(10i) + i + 10i + 100 = 22i + 100.
@@ -502,7 +502,7 @@ struct Scales(Scaled) {
     x: int
 }
 
-test fn a_quoted_member_keeps_its_signature() {
+test "a quoted member keeps its signature" {
     assert Scales(3).scaled(t=1) == 1026
     assert Scales(3).scaled(1, by=1) == 1013
 }
@@ -535,6 +535,6 @@ struct Sharer(Shares) {
     x: int
 }
 
-test fn a_gensym_name_joins_two_quotes() {
+test "a gensym name joins two quotes" {
     assert Sharer(0).shared() == 5
 }

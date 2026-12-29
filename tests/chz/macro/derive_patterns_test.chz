@@ -97,7 +97,7 @@ fn derive_as_str(sig: std.meta.Member, item: Item) -> std.meta.Expr {
 
 # ----- tests ---------------------------------------------------------------------------------
 
-test fn default_derive_builds_the_struct() {
+test "default derive builds the struct" {
     c := Config.default()
     assert c.retries == 0
     assert c.name == ""
@@ -105,7 +105,7 @@ test fn default_derive_builds_the_struct() {
     assert c.ratio == 0.0
 }
 
-test fn as_str_derive_names_each_variant() {
+test "as str derive names each variant" {
     assert Color.Red.as_str() == "Red"
     assert Color.Green.as_str() == "Green"
     assert Color.Blue.as_str() == "Blue"

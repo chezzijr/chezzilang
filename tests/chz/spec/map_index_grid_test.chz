@@ -37,7 +37,7 @@ fn sk(i: int) -> str {
 
 # ---- Map: index store, read, contains, get, update, remove, comprehension, equality ----
 
-test fn map_int_keys() {
+test "map int keys" {
     n := 1000
     m: Map[int, int] = {}
     for i in 0..n {
@@ -74,7 +74,7 @@ test fn map_int_keys() {
     assert c != d
 }
 
-test fn map_str_keys() {
+test "map str keys" {
     n := 1000
     m: Map[str, int] = {}
     for i in 0..n {
@@ -93,7 +93,7 @@ test fn map_str_keys() {
     assert {sk(i): i for i in 0..n} == {sk(i): i for i in 0..n}
 }
 
-test fn map_constant_hash_keys() {
+test "map constant hash keys" {
     n := 150
     m: Map[C, int] = {}
     for i in 0..n {
@@ -112,7 +112,7 @@ test fn map_constant_hash_keys() {
     assert m[C(n - 1)] == n - 1
 }
 
-test fn map_seven_hash_keys() {
+test "map seven hash keys" {
     n := 500
     m: Map[M, int] = {}
     for i in 0..n {
@@ -128,7 +128,7 @@ test fn map_seven_hash_keys() {
 
 # ---- Set: Set.from_iter(list), literal, insert, contains, remove, algebra, comprehension, unique ----
 
-test fn set_int_keys() {
+test "set int keys" {
     n := 1000
     xs: List[int] = []
     for i in 0..n {
@@ -167,7 +167,7 @@ test fn set_int_keys() {
     assert {1, 2, 2, 3} == Set.from_iter([3, 2, 1])
 }
 
-test fn set_str_keys() {
+test "set str keys" {
     n := 1000
     s: Set[str] = {sk(i) for i in 0..n}
     assert s.len() == n
@@ -180,7 +180,7 @@ test fn set_str_keys() {
     assert not (sk(0) in s)
 }
 
-test fn set_constant_hash_keys() {
+test "set constant hash keys" {
     n := 150
     s: Set[C] = Set.from_iter([])
     for i in 0..n {
@@ -200,7 +200,7 @@ test fn set_constant_hash_keys() {
     assert s.intersection(half) == half
 }
 
-test fn set_seven_hash_keys() {
+test "set seven hash keys" {
     n := 500
     xs: List[M] = []
     for i in 0..n {

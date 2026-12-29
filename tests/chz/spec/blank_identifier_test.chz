@@ -17,12 +17,12 @@ fn g() -> str? {
 _ = f()
 _ = g()
 
-test fn blank_assign_in_fn_without_decl() {
+test "blank assign in fn without decl" {
     _ = g()
     assert true
 }
 
-test fn blank_in_nested_fn() {
+test "blank in nested fn" {
     fn inner() -> int {
         _ = g()
         return 1
@@ -30,21 +30,21 @@ test fn blank_in_nested_fn() {
     assert inner() == 1
 }
 
-test fn blank_in_destructure() {
+test "blank in destructure" {
     a, _ := (1, "x")
     b, _ := ("y", 2)
     assert a == 1
     assert b == "y"
 }
 
-test fn blank_let_twice_in_fn() {
+test "blank let twice in fn" {
     _ := f()
     _ := g()
     assert true
 }
 
 # A `_` element of a multi-target `=` discards its element, as in Python and Go (`a, _ = 1, 2`).
-test fn blank_element_in_tuple_assign() {
+test "blank element in tuple assign" {
     a := 0
     b := [0]
     a, _ = (1, 2)
@@ -54,7 +54,7 @@ test fn blank_element_in_tuple_assign() {
     assert b == [4]
 }
 
-test fn blank_element_in_tuple_assign_inside_nested_fn() {
+test "blank element in tuple assign inside nested fn" {
     fn inner() -> int {
         x := 0
         x, _ = (7, 8)

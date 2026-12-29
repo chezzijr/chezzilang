@@ -11,14 +11,14 @@ fn run_s(f: fn(str) -> str = generic_fn_turbofish_import_lib.idt[str]) -> str {
     return f("s")
 }
 
-test fn a_from_import_turbofish_value_returns_its_argument() {
+test "a from import turbofish value returns its argument" {
     i := idt[int]
     assert i(4) == 4, "got {i(4)}"
     assert [1, 2].map(idt[int]) == [1, 2], "got {[1, 2].map(idt[int])}"
     assert run_i() == 9, "got {run_i()}"
 }
 
-test fn a_module_member_turbofish_value_returns_its_argument() {
+test "a module member turbofish value returns its argument" {
     j := generic_fn_turbofish_import_lib.idt[str]
     assert j("x") == "x", "got {j("x")}"
     m := [1, 2].map(generic_fn_turbofish_import_lib.idt[int])

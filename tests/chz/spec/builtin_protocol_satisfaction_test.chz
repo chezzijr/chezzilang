@@ -52,20 +52,20 @@ fn total_b[T: Sized](x: T) -> int {
     return x.len()
 }
 
-test fn a_user_type_lists_sized() {
+test "a user type lists sized" {
     assert total(Bag([1, 2, 3])) == 3
 }
 
-test fn a_generic_bound_accepts_a_listed_type() {
+test "a generic bound accepts a listed type" {
     assert total_b(Bag([1, 2, 3, 4])) == 4
 }
 
-test fn a_listed_sort_hook_sorts() {
+test "a listed sort hook sorts" {
     b := Bag([3, 1, 2])
     srt(b)
     assert b.xs == [1, 2, 3]
 }
 
-test fn a_listed_contains_hook_runs() {
+test "a listed contains hook runs" {
     assert has_it(Bag([1, 2, 3]), 2)
 }

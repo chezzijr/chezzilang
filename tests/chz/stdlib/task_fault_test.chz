@@ -13,7 +13,7 @@ fn bad() -> int {
     panic("job failed")
 }
 
-test fn task_get_on_a_faulted_job_reports_the_job_error_not_deadlock() {
+test "task get on a faulted job reports the job error not deadlock" {
     ex := Executor.new(1)
     t0 := ex.submit(fn(_): bad())
     ex.shutdown()
@@ -28,7 +28,7 @@ fn ok_job() -> int {
     return 42
 }
 
-test fn raw_submit_get_on_a_faulted_job_does_not_report_deadlock() {
+test "raw submit get on a faulted job does not report deadlock" {
     ex := Executor.new(1)
     c := ex.submit(fn(_): bad())
     ex.shutdown()
@@ -38,7 +38,7 @@ test fn raw_submit_get_on_a_faulted_job_does_not_report_deadlock() {
     }
 }
 
-test fn a_successful_task_is_unchanged_by_the_fault_path() {
+test "a successful task is unchanged by the fault path" {
     ex := Executor.new(1)
     t := ex.submit(fn(_): ok_job())
     ex.shutdown()
@@ -52,7 +52,7 @@ test fn a_successful_task_is_unchanged_by_the_fault_path() {
     assert (ch.get() ?? 0) == 7, "get() must return the value"
 }
 
-test fn a_faulted_tasks_error_is_memoized() {
+test "a faulted tasks error is memoized" {
     ex := Executor.new(1)
     t := ex.submit(fn(_): bad())
     ex.shutdown()
@@ -77,7 +77,7 @@ test fn a_faulted_tasks_error_is_memoized() {
 # M3.2: the Task holds the job's own error, so it keeps the origin a local `recover: bad()` gives
 # (CPython: `future.exception()` is the job's exception, its traceback at `bad`'s raise; M3.2
 # report `future_origin.py`: `ValueError job failed bad 6`).
-test fn a_faulted_tasks_error_carries_the_jobs_origin() {
+test "a faulted tasks error carries the jobs origin" {
     ex := Executor.new(1)
     t0 := ex.submit(fn(_): bad())
     ex.shutdown()

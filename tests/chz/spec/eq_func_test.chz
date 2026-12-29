@@ -12,7 +12,7 @@
 # spellings. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 #
 # A first-class universe builtin value (`ord`/`chr`/`panic`/`print`) is a `Ty::Func` like any fn
-# value, so the same rows cover it (`two_loads_of_one_builtin_fn_are_equal` etc.) — CPython:
+# value, so the same rows cover it (`two loads of one builtin fn are equal` etc.) — CPython:
 # `ord == ord` -> `True`, matching.
 #
 # The `.eq()` method spelling is exercised through `eqm`'s ERASED `[T: Eq]` bound, not called bare on
@@ -34,14 +34,14 @@ fn eqm[T: Eq](a: T, b: T) -> bool {
     return a.eq(b)
 }
 
-test fn two_loads_of_one_toplevel_fn_are_equal() {
+test "two loads of one toplevel fn are equal" {
     a := g
     b := g
     assert (a == b) == true
     assert eqm(a, b) == true, "the method spelling now agrees with the operator"
 }
 
-test fn two_different_toplevel_fns_are_unequal() {
+test "two different toplevel fns are unequal" {
     assert (g == h) == false
     assert eqm(g, h) == false
 }
@@ -53,7 +53,7 @@ fn mk() -> fn(int) -> int {
     return inner
 }
 
-test fn two_calls_to_a_factory_are_unequal() {
+test "two calls to a factory are unequal" {
     assert (mk() == mk()) == false, "each call mints its own nested fn"
     assert eqm(mk(), mk()) == false
 }
@@ -62,14 +62,14 @@ fn mklam(n: int) -> fn() -> int {
     return fn() -> int: n
 }
 
-test fn two_closures_with_equal_captures_are_unequal() {
+test "two closures with equal captures are unequal" {
     a := mklam(1)
     b := mklam(1)
     assert (a == b) == false, "equal captures, but distinct closure instances"
     assert eqm(a, b) == false
 }
 
-test fn a_closure_equals_itself() {
+test "a closure equals itself" {
     r := mklam(1)
     assert (r == r) == true
     assert eqm(r, r) == true
@@ -90,7 +90,7 @@ struct Box[T](Eq) {
     }
 }
 
-test fn box_over_a_function_payload_satisfies_eq() {
+test "box over a function payload satisfies eq" {
     assert (Box(g) == Box(g)) == true
     assert (Box(g) == Box(h)) == false, "different functions, so the dispatched eq must say false"
 }
@@ -100,14 +100,14 @@ test fn box_over_a_function_payload_satisfies_eq() {
 # A builtin fn value is a `Ty::Func` and has the `"func"` kind, so `==`, the erased `[T: Eq]`
 # `.eq()` spelling, and `Box[T]` all agree.
 
-test fn two_loads_of_one_builtin_fn_are_equal() {
+test "two loads of one builtin fn are equal" {
     a := ord
     b := ord
     assert (a == b) == true
     assert eqm(a, b) == true, "the method spelling now agrees with the operator for a builtin too"
 }
 
-test fn chr_loads_are_equal_too() {
+test "chr loads are equal too" {
     # `chr` has a different signature from `ord` (so the two can't be compared to EACH OTHER — Chezzi
     # is statically typed and they're different `fn(...)` types), but the same identity relation
     # holds for it independently, proving the fix isn't `ord`-specific.
@@ -121,7 +121,7 @@ fn u(s: str) -> int {
     return s.len()
 }
 
-test fn a_user_fn_and_a_builtin_of_the_same_type_are_unequal() {
+test "a user fn and a builtin of the same type are unequal" {
     # The only FALSE-direction row available for a builtin: `u` (a user fn) and `ord` (a builtin)
     # have the same type `fn(str) -> int`. Before the follow-up these DISAGREED — `u == ord` was `false` while
     # `eqm(u, ord)` was a type error. CPython agrees they are unequal: a user `def` vs `ord` -> False.
@@ -129,12 +129,12 @@ test fn a_user_fn_and_a_builtin_of_the_same_type_are_unequal() {
     assert eqm(u, ord) == false
 }
 
-test fn a_builtin_fn_equals_itself() {
+test "a builtin fn equals itself" {
     r := ord
     assert (r == r) == true
     assert eqm(r, r) == true
 }
 
-test fn box_over_a_builtin_fn_payload_satisfies_eq() {
+test "box over a builtin fn payload satisfies eq" {
     assert (Box(ord) == Box(ord)) == true
 }

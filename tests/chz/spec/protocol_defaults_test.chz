@@ -19,7 +19,7 @@ struct Sq(Shape) {
     }
 }
 
-test fn a_listing_struct_inherits_the_default() {
+test "a listing struct inherits the default" {
     assert Sq(2.0).describe() == "shape of area 4.0"
 }
 
@@ -34,7 +34,7 @@ struct Tri(Shape) {
     }
 }
 
-test fn an_override_wins() {
+test "an override wins" {
     assert Tri(2.0).describe() == "tri"
 }
 
@@ -48,7 +48,7 @@ enum E(Shape) {
     }
 }
 
-test fn an_enum_inherits_the_default() {
+test "an enum inherits the default" {
     assert E.A(3.0).describe() == "shape of area 3.0"
 }
 
@@ -60,7 +60,7 @@ struct Box[T](Shape) {
     }
 }
 
-test fn a_generic_struct_inherits_the_default() {
+test "a generic struct inherits the default" {
     b: Box[int] = Box(5)
     assert b.describe() == "shape of area 1.0"
 }
@@ -74,12 +74,12 @@ fn describe_value(s: Shape) -> str {
     return s.describe()
 }
 
-test fn the_default_is_callable_through_a_bound_and_a_protocol_value() {
+test "the default is callable through a bound and a protocol value" {
     assert describe_bound(Sq(2.0)) == "shape of area 4.0"
     assert describe_value(Sq(2.0)) == "shape of area 4.0"
 }
 
-test fn the_default_is_named_through_its_type_receiver_first() {
+test "the default is named through its type receiver first" {
     assert Sq.describe(Sq(2.0)) == "shape of area 4.0"
 }
 
@@ -100,7 +100,7 @@ struct C(Chain) {
     }
 }
 
-test fn a_default_calls_required_methods_and_other_defaults() {
+test "a default calls required methods and other defaults" {
     assert C().top() == 3
 }
 
@@ -119,7 +119,7 @@ fn zero_via[T: Zero]() -> int {
     return T.zero()
 }
 
-test fn a_static_default_runs_through_its_type_and_a_bound() {
+test "a static default runs through its type and a bound" {
     assert Z.zero() == 0
     assert zero_via[Z]() == 0
 }
@@ -139,7 +139,7 @@ fn keep_via[T: Keep](x: T) -> T {
     return T.keep(x)
 }
 
-test fn a_static_default_takes_and_returns_self() {
+test "a static default takes and returns self" {
     k := K(7)
     assert K.keep(k).n == 7
     assert keep_via[K](k).n == 7
@@ -164,7 +164,7 @@ struct Both(A, B) {
     }
 }
 
-test fn a_written_method_resolves_two_defaults() {
+test "a written method resolves two defaults" {
     assert Both().pick() == "both"
 }
 
@@ -176,7 +176,7 @@ struct Person(Named) {
     }
 }
 
-test fn a_cross_module_default_reads_its_own_module_globals() {
+test "a cross module default reads its own module globals" {
     assert Person("Ada").greet() == "hello Ada!"
 }
 
@@ -185,7 +185,7 @@ struct TaggedS(Tagged) {
     n: int
 }
 
-test fn a_cross_module_static_default_reads_its_own_module_globals() {
+test "a cross module static default reads its own module globals" {
     assert TaggedS.tag() == "tag!"
     g := TaggedS.tag
     assert g() == "tag!"
@@ -202,6 +202,6 @@ struct Sh(Shout) {
     n: int
 }
 
-test fn an_inherited_default_shadows_an_intrinsic() {
+test "an inherited default shadows an intrinsic" {
     assert Sh(1).str() == "shout"
 }

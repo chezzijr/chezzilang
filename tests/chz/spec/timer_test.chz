@@ -3,7 +3,7 @@
 import std.cancel
 import std.time
 
-test fn every_recv_after_the_deadline_is_ready() {
+test "every recv after the deadline is ready" {
     t := time.timer(20)
     assert t.try_recv() == None
     start := time.monotonic()
@@ -13,17 +13,17 @@ test fn every_recv_after_the_deadline_is_ready() {
     assert t.try_recv() == ?()
 }
 
-test fn a_timer_of_zero_or_less_is_ready_at_once() {
+test "a timer of zero or less is ready at once" {
     assert time.timer(0).try_recv() == ?()
     assert time.timer(-5).recv() == ?()
     assert time.timer(-9223372036854775808).try_recv() == ?()
 }
 
-test fn a_very_long_timer_does_not_overflow() {
+test "a very long timer does not overflow" {
     assert time.timer(9223372036854775807).try_recv() == None
 }
 
-test fn the_timer_arm_of_a_wait_runs() {
+test "the timer arm of a wait runs" {
     data := Channel[int]()
     got := ""
     wait {
@@ -33,7 +33,7 @@ test fn the_timer_arm_of_a_wait_runs() {
     assert got == "timer ()"
 }
 
-test fn a_value_beats_a_pending_timer() {
+test "a value beats a pending timer" {
     data := Channel[int](1)
     data.send(7)
     got := 0
@@ -49,7 +49,7 @@ fn hold(t: Channel[()], out: Channel[int], n: int) {
     out.send(n)
 }
 
-test fn one_timer_wakes_many_tasks() {
+test "one timer wakes many tasks" {
     t := time.timer(20)
     out := Channel[int](4)
     parallel {
@@ -60,7 +60,7 @@ test fn one_timer_wakes_many_tasks() {
     assert out.len() == 4
 }
 
-test fn nobody_waits_for_an_unread_timer() {
+test "nobody waits for an unread timer" {
     start := time.monotonic()
     parallel {
         spawn { _ := time.timer(5000) }
@@ -72,7 +72,7 @@ fn is_ready(c: Channel[()]) -> bool {
     return c.try_recv() == ?()
 }
 
-test fn a_timer_and_done_have_one_type() {
+test "a timer and done have one type" {
     tok := cancel.manual()
     assert not is_ready(tok.done())
     tok.cancel()
@@ -81,7 +81,7 @@ test fn a_timer_and_done_have_one_type() {
     assert is_ready(time.timer(0))
 }
 
-test fn a_tripped_channel_gives_unit() {
+test "a tripped channel gives unit" {
     c := Channel[()]()
     c.trip()
     c.trip()
@@ -93,6 +93,6 @@ fn is_unit[T](x: T, u: ()) -> bool where T: () {
     return x == u
 }
 
-test fn a_where_bound_may_be_unit() {
+test "a where bound may be unit" {
     assert is_unit((), ())
 }

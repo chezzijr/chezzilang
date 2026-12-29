@@ -336,7 +336,7 @@ with a name and a statement body.
   is silent (the element is shared with `xs`). Silent too: a user struct method on a temporary, a store
   through a user `set_index` hook, a user `slice` hook, and a builtin constructor call (`List[int]().push(1)`).
 
-`fn` is the only declaration allowed inside a block. `struct`, `enum`, `protocol`, `type`, `test fn`, `import`, `extern` and `native` are top-level only; inside any block each is a parse error (`struct must be a top-level declaration`).
+`fn` is the only declaration allowed inside a block. `struct`, `enum`, `protocol`, `type`, `import`, `extern` and `native` are top-level only; inside any block each is a parse error (`struct must be a top-level declaration`).
 
 ```chezzi
 fn main() {
@@ -361,7 +361,7 @@ main()
 
 **Limits.**
 
-- `fn` declarations nest at most **100** deep (a top-level `fn`, `test fn` or method is level 1). The
+- `fn` declarations nest at most **100** deep (a top-level `fn`, a test or a method is level 1). The
   101st level is a resolve error: `fn 'f100' is nested 101 deep; fn declarations nest at most 100 deep
   (declare it at an outer level)`, the same bound as CPython's indentation limit. Check time is not
   exponential in depth (a 30-deep chain checks in 0.04 s; see

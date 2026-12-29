@@ -678,10 +678,10 @@ fn nest(xs: List[int]) -> @HT@ {
     xs.push(2)
     @RET@
 }
-test fn holds() {
+test \"holds\" {
     @USE@@HOLD@(@FN@)
 }
-test fn after() {
+test \"after\" {
     print(\"after\", s.get())
 }
 ",
@@ -694,7 +694,7 @@ test fn after() {
     .replace("@FN@", h.closure())
 }
 
-/// A holder that `holds`'s per-test verdict drops releases its guard `CUT`, so a later test fn
+/// A holder that `holds`'s per-test verdict drops releases its guard `CUT`, so a later test
 /// cannot take the box (owner answer 1(a)): `after` blocks at the box and gets its own per-test
 /// verdict (Go twin: a `Lock` of a `Mutex` nobody unlocks is fatal, all asleep).
 #[test]
@@ -746,7 +746,7 @@ fn a_later_test_cannot_take_a_box_a_fatal_holder_left() {
     );
 }
 
-/// One row per `recover` shape of the `.chz` test fns that used to pin a re-entry or a lock
+/// One row per `recover` shape of the `.chz` tests that used to pin a re-entry or a lock
 /// cycle as a recoverable fault: (row name, program, stderr fragment). Each program is that test
 /// fn's body with its helper fns, the `recover` kept and every `assert` removed. A re-lock or a
 /// cycle blocks (owner, 2026-11-16), so the fragment is the guard wait the report lists; the old

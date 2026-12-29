@@ -1501,7 +1501,7 @@ fn a_test_timeout_ends_a_parked_recv() {
         let path = dir.join("main_test.chz");
         std::fs::write(
             &path,
-            format!("import std._fd\nimport std._fdio\nimport std.ffi\nextern \"libc\" {{ fn eventfd(v: ffi.int32, flags: ffi.int32) -> ffi.int32 }}\ntest fn waits() {{\n    {setup}\n    {call}\n    print(\"on\")\n}}\n"),
+            format!("import std._fd\nimport std._fdio\nimport std.ffi\nextern \"libc\" {{ fn eventfd(v: ffi.int32, flags: ffi.int32) -> ffi.int32 }}\ntest \"waits\" {{\n    {setup}\n    {call}\n    print(\"on\")\n}}\n"),
         )
         .expect("write program");
         let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))

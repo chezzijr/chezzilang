@@ -1,5 +1,5 @@
 # W14-1
-test fn a_bare_match_binding_can_be_captured_by_a_closure() {
+test "a bare match binding can be captured by a closure" {
     e := 5
     r := 0
     match e {
@@ -9,7 +9,7 @@ test fn a_bare_match_binding_can_be_captured_by_a_closure() {
     assert r == 5, "got {r}"
 }
 
-test fn a_bare_binding_over_an_option_can_be_captured() {
+test "a bare binding over an option can be captured" {
     o: int? = ?3
     r: int? = None
     match o {
@@ -19,7 +19,7 @@ test fn a_bare_binding_over_an_option_can_be_captured() {
     assert r == ?3, "got {r}"
 }
 
-test fn each_match_of_a_bare_binding_gets_its_own_cell() {
+test "each match of a bare binding gets its own cell" {
     fs: List[fn() -> int] = []
     for i in 0..3 {
         match i {
@@ -31,7 +31,7 @@ test fn each_match_of_a_bare_binding_gets_its_own_cell() {
     assert got == [100, 1, 2], "got {got}"
 }
 
-test fn a_bare_binding_can_be_captured_in_a_guard_and_a_defer() {
+test "a bare binding can be captured in a guard and a defer" {
     seen: List[int] = []
     match 7 {
         q if (fn() -> bool: q > 1)(): seen.push(q)

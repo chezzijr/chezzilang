@@ -70,8 +70,8 @@ impl Parser {
     /// Is the cursor on a RUN of attributes that decorates a module-level declaration? At module
     /// level an `@name(…)` line can also be a macro-call statement, so the token after the last
     /// attribute line must start a declaration. The declaration set is [`Self::item_keyword`]'s
-    /// (the one owner of "top-level declaration"), plus `fn`: a nested `fn` is a statement, but at
-    /// module level it is also an item with attributes.
+    /// (the one owner of "top-level declaration"), plus `fn` and `test`: a nested one is a statement,
+    /// but at module level it is also an item (which takes attributes only as a `fn`).
     pub(super) fn at_item_attribute(&self) -> bool {
         let mut i = self.pos;
         while let Some(end) = self.attribute_end_at(i) {
@@ -83,9 +83,9 @@ impl Parser {
         if i == self.pos {
             return false;
         }
-        self.toks
-            .get(i)
-            .is_some_and(|t| t.kind == Token::Fn || Self::item_keyword(&t.kind).is_some())
+        self.toks.get(i).is_some_and(|t| {
+            matches!(t.kind, Token::Fn | Token::Test) || Self::item_keyword(&t.kind).is_some()
+        })
     }
 
     /// Parse the run of attributes at the cursor. Each is `@name` or `@name(args…)` followed by a

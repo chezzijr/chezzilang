@@ -12,7 +12,7 @@ fn call_bump() -> int {
     return bump_then_wide(5)
 }
 
-test fn a_mutated_parameter_is_restored_when_the_callee_deopts() {
+test "a mutated parameter is restored when the callee deopts" {
     assert call_bump() == 4611686018427388009
 }
 
@@ -25,6 +25,6 @@ fn call_print_then_wide() -> int {
     return print_then_wide(5)
 }
 
-test fn a_printing_callee_does_not_replay_its_output() {
+test "a printing callee does not replay its output" {
     assert call_print_then_wide() == 4611686018427387909
 }

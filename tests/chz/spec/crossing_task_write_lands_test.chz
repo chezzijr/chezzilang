@@ -16,7 +16,7 @@ fn d4_invoke(g: fn()) {
     g()
 }
 
-test fn captured_scalar_write_inside_spawn_lands() {
+test "captured scalar write inside spawn lands" {
     n := 1
     r := Channel[str](1)
     parallel {
@@ -39,7 +39,7 @@ test fn captured_scalar_write_inside_spawn_lands() {
     assert n == 5
 }
 
-test fn captured_list_push_inside_spawn_lands() {
+test "captured list push inside spawn lands" {
     xs := [1]
     r := Channel[str](1)
     parallel {
@@ -71,7 +71,7 @@ fn d4_bump(c: Counter) {
     c.bump()
 }
 
-test fn struct_method_write_on_a_spawned_struct_lands() {
+test "struct method write on a spawned struct lands" {
     c := Counter(1)
     r := Channel[str](1)
     parallel {
@@ -97,7 +97,7 @@ fn r3_bump() {
     r3_n = 5
 }
 
-test fn module_global_slot_store_in_a_task_lands() {
+test "module global slot store in a task lands" {
     r := Channel[str](1)
     parallel {
         spawn {
@@ -122,7 +122,7 @@ fn r4_bump() {
     r4_xs.push(2)
 }
 
-test fn module_global_list_push_in_a_task_lands() {
+test "module global list push in a task lands" {
     r := Channel[str](1)
     parallel {
         spawn {
@@ -147,7 +147,7 @@ fn d4_set_r1_g() {
     r1_g = 5
 }
 
-test fn a_top_level_binding_written_in_spawn_lands() {
+test "a top level binding written in spawn lands" {
     r := Channel[str](1)
     parallel {
         spawn {
@@ -166,7 +166,7 @@ test fn a_top_level_binding_written_in_spawn_lands() {
     assert r1_g == 5, "the task's write is lost: {r1_g}"
 }
 
-test fn a_captured_closure_that_pushes_lands() {
+test "a captured closure that pushes lands" {
     xs := [1]
     f := fn(): xs.push(2)
     r := Channel[str](1)
@@ -190,7 +190,7 @@ gl5 := [[1]]
 
 # M3.2: a channel moves the closure itself, so its push lands on the global's list (Go
 # `rewrites.go`, M3.2 report: `channel capture alias: 2 2`).
-test fn a_channel_sent_closure_pushing_a_captured_alias_lands() {
+test "a channel sent closure pushing a captured alias lands" {
     c := Channel[fn() -> str](1)
     done := Channel[str](1)
     inner := gl5[0]
@@ -215,7 +215,7 @@ test fn a_channel_sent_closure_pushing_a_captured_alias_lands() {
     assert gl5[0] == [1, 2]
 }
 
-test fn a_nested_element_push_lands() {
+test "a nested element push lands" {
     xs := [[1]]
     r := Channel[str](1)
     parallel {
@@ -251,7 +251,7 @@ fn counter_field_set(c: Counter) {
     c.n = 2
 }
 
-test fn every_mutating_native_lands_on_the_parents_value() {
+test "every mutating native lands on the parents value" {
     xs := [1, 2, 3]
     m := {"a": 1}
     s := Set.from_iter([1, 2])
@@ -298,7 +298,7 @@ fn push_arg(ys: List[int], r: Channel[str]) {
     }
 }
 
-test fn a_spawn_arg_written_by_the_callee_lands() {
+test "a spawn arg written by the callee lands" {
     xs := [1]
     r := Channel[str](1)
     parallel {
@@ -317,7 +317,7 @@ fn d4_bump_holder(h: Holder) {
     h.c.bump()
 }
 
-test fn a_nested_struct_method_write_lands() {
+test "a nested struct method write lands" {
     h := Holder(Counter(1))
     r := Channel[str](1)
     parallel {
@@ -347,7 +347,7 @@ fn executor_job(xs: List[int], r: Channel[str]) {
     }
 }
 
-test fn an_executor_job_writing_a_capture_lands() {
+test "an executor job writing a capture lands" {
     xs := [1]
     r := Channel[str](1)
     ex := Executor.new(1)
@@ -358,7 +358,7 @@ test fn an_executor_job_writing_a_capture_lands() {
     assert xs == [1, 2]
 }
 
-test fn a_nested_nursery_inner_task_write_to_a_parent_task_object_lands() {
+test "a nested nursery inner task write to a parent task object lands" {
     r := Channel[str](2)
     parallel {
         spawn {
@@ -389,7 +389,7 @@ fn r_hl_bump() {
     r_hl.push(Channel[int](1))
 }
 
-test fn a_handle_holding_global_list_push_in_a_task_lands() {
+test "a handle holding global list push in a task lands" {
     r := Channel[str](1)
     parallel {
         spawn {
@@ -419,7 +419,7 @@ fn r_hs_bump() {
     r_hs.n = 2
 }
 
-test fn a_handle_holding_global_struct_field_write_in_a_task_lands() {
+test "a handle holding global struct field write in a task lands" {
     r := Channel[str](1)
     parallel {
         spawn {
@@ -441,7 +441,7 @@ test fn a_handle_holding_global_struct_field_write_in_a_task_lands() {
 # A tuple (f, xs), f capturing xs, sent over a Channel: M3.2 moves the tuple itself, so both
 # f()'s push and the direct write to the tuple's own xs land on the one list (Go `tuple.go`, M3.2
 # report: `f_first 3`). The mirror order (xs, f) is in crossing_no_fault_test.chz.
-test fn a_closure_visited_first_in_one_channel_send_shares_the_capture() {
+test "a closure visited first in one channel send shares the capture" {
     xs := [1]
     f := fn(): xs.push(2)
     ch := Channel[(fn(), List[int])](1)

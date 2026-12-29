@@ -299,43 +299,43 @@ fn _memo_grid[K: Hashable + Eq](keys: List[K]) -> str {
 }
 
 # ---- the map grid ----------------------------------------------------------------------------------
-test fn shared_map_grid_int_keys() {
+test "shared map grid int keys" {
     r := _grid([0, 1, 2, 3, 4, 5])
     assert r == "", r
 }
 
-test fn shared_map_grid_str_keys() {
+test "shared map grid str keys" {
     r := _grid(["a", "b", "c", "d", "e", "f"])
     assert r == "", r
 }
 
-test fn shared_map_grid_struct_keys_with_colliding_hash() {
+test "shared map grid struct keys with colliding hash" {
     r := _grid([P(0), P(1), P(2), P(3), P(4), P(5)])
     assert r == "", r
 }
 
-test fn shared_map_grid_enum_keys() {
+test "shared map grid enum keys" {
     r := _grid([Tag.A, Tag.B(1), Tag.B(2), Tag.B(3), Tag.B(4), Tag.B(5)])
     assert r == "", r
 }
 
 # ---- the memoize grid ------------------------------------------------------------------------------
-test fn memoize_grid_int_keys() {
+test "memoize grid int keys" {
     r := _memo_grid([0, 1, 2, 3, 4, 5])
     assert r == "", r
 }
 
-test fn memoize_grid_str_keys() {
+test "memoize grid str keys" {
     r := _memo_grid(["a", "b", "c", "d", "e", "f"])
     assert r == "", r
 }
 
-test fn memoize_grid_struct_keys_with_colliding_hash() {
+test "memoize grid struct keys with colliding hash" {
     r := _memo_grid([P(0), P(1), P(2), P(3), P(4), P(5)])
     assert r == "", r
 }
 
-test fn memoize_grid_enum_keys() {
+test "memoize grid enum keys" {
     r := _memo_grid([Tag.A, Tag.B(1), Tag.B(2), Tag.B(3), Tag.B(4), Tag.B(5)])
     assert r == "", r
 }
@@ -343,7 +343,7 @@ test fn memoize_grid_enum_keys() {
 # ---- alias identity under single-entry writes ------------------------------------------------------
 # Each single-entry write stores one entry by handle (M3.3), so a whole `get()` must not tie entry b's
 # inner list to entry a's.
-test fn single_entry_writes_keep_their_own_aliases() {
+test "single entry writes keep their own aliases" {
     b: concurrency.RwShared[Map[str, List[List[int]]]] = concurrency.RwShared({})
     xs := [1]
     _rw_put(b, "a", [xs, xs])
@@ -371,7 +371,7 @@ fn _counter(start: int) -> fn() -> int {
     return get
 }
 
-test fn single_entry_writes_keep_their_own_cells() {
+test "single entry writes keep their own cells" {
     b: concurrency.RwShared[Map[str, fn() -> int]] = concurrency.RwShared({})
     _rw_put(b, "a", _counter(0))
     _rw_put(b, "b", _counter(100))
@@ -383,7 +383,7 @@ test fn single_entry_writes_keep_their_own_cells() {
 
 # A store whose entries alias one list across entries is not piece-self-contained: removing or
 # overwriting the entry that defines the list must not leave the other entry's back-reference dangling.
-test fn remove_and_overwrite_keep_a_cross_entry_alias_alive() {
+test "remove and overwrite keep a cross entry alias alive" {
     xs := [1, 2]
     m: Map[str, List[int]] = {}
     m["a"] = xs
@@ -439,7 +439,7 @@ fn _look(b: concurrency.RwShared[Map[P, int]], stop: concurrency.AtomicInt, ch: 
     ch.send(misses)
 }
 
-test fn colliding_key_lookup_never_misses_under_concurrent_churn() {
+test "colliding key lookup never misses under concurrent churn" {
     b: concurrency.RwShared[Map[P, int]] = concurrency.RwShared({})
     for i in 0..8 {
         _rw_put(b, P(2 * i), 2 * i)

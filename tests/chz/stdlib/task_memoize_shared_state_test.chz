@@ -87,7 +87,7 @@ fn _mutate_then_get(t: Task[List[int]]) -> str {
     }
 }
 
-test fn task_get_in_spawned_task_then_parent_get_sees_same_result() {
+test "task get in spawned task then parent get sees same result" {
     ex := Executor.new(1)
     t := ex.submit(fn(_): forty_two())
     ex.shutdown()
@@ -104,7 +104,7 @@ test fn task_get_in_spawned_task_then_parent_get_sees_same_result() {
     }
 }
 
-test fn task_pending_parent_get_waits() {
+test "task pending parent get waits" {
     ex := Executor.new(1)
     gate := Channel[int](1)
     t := ex.submit(fn(_) -> int: gated(gate))
@@ -115,7 +115,7 @@ test fn task_pending_parent_get_waits() {
     ex.shutdown()
 }
 
-test fn task_pending_spawned_and_two_at_once() {
+test "task pending spawned and two at once" {
     ex := Executor.new(1)
     gate := Channel[int](1)
     t := ex.submit(fn(_) -> int: gated(gate))
@@ -132,7 +132,7 @@ test fn task_pending_spawned_and_two_at_once() {
     ex.shutdown()
 }
 
-test fn task_pending_executor_job_caller() {
+test "task pending executor job caller" {
     ex := Executor.new(1)
     gate := Channel[int](1)
     t := ex.submit(fn(_) -> int: gated(gate))
@@ -145,7 +145,7 @@ test fn task_pending_executor_job_caller() {
     assert show(t) == "42"
 }
 
-test fn task_done_ok_every_caller() {
+test "task done ok every caller" {
     ex := Executor.new(1)
     t := ex.submit(fn(_) -> int: 42)
     ex.shutdown()
@@ -164,7 +164,7 @@ test fn task_done_ok_every_caller() {
     assert show(t) == "42"
 }
 
-test fn task_done_faulted_every_caller() {
+test "task done faulted every caller" {
     ex := Executor.new(1)
     t := ex.submit(fn(_): boom())
     ex.shutdown()
@@ -184,7 +184,7 @@ test fn task_done_faulted_every_caller() {
     assert t.done()
 }
 
-test fn task_mutable_result_parent_get_returns_the_same_object() {
+test "task mutable result parent get returns the same object" {
     ex := Executor.new(1)
     t := ex.submit(fn(_): mk_list())
     ex.shutdown()
@@ -196,7 +196,7 @@ test fn task_mutable_result_parent_get_returns_the_same_object() {
     assert "{a}" == "[1, 2, 3, 4]", "{a}"
 }
 
-test fn task_mutable_result_spawned_copy_writes_the_one_object() {
+test "task mutable result spawned copy writes the one object" {
     ex := Executor.new(1)
     t := ex.submit(fn(_): mk_list())
     ex.shutdown()
@@ -211,7 +211,7 @@ test fn task_mutable_result_spawned_copy_writes_the_one_object() {
     assert "{must(t.get())}" == "[1, 2, 3, 9]", "{must(t.get())}"
 }
 
-test fn task_mutable_result_executor_job_copy_writes_the_one_object() {
+test "task mutable result executor job copy writes the one object" {
     ex := Executor.new(1)
     t := ex.submit(fn(_): mk_list())
     ex.shutdown()
@@ -226,7 +226,7 @@ test fn task_mutable_result_executor_job_copy_writes_the_one_object() {
     assert "{must(t.get())}" == "[1, 2, 3, 9]", "{must(t.get())}"
 }
 
-test fn task_faulted_first_observer_is_a_spawned_task() {
+test "task faulted first observer is a spawned task" {
     ex := Executor.new(1)
     t := ex.submit(fn(_): boom())
     ex.shutdown()
@@ -240,7 +240,7 @@ test fn task_faulted_first_observer_is_a_spawned_task() {
     assert t.done()
 }
 
-test fn task_faulted_first_observer_is_an_executor_job() {
+test "task faulted first observer is an executor job" {
     ex := Executor.new(1)
     t := ex.submit(fn(_): boom())
     ex.shutdown()
@@ -254,7 +254,7 @@ test fn task_faulted_first_observer_is_an_executor_job() {
     assert t.done()
 }
 
-test fn task_faulted_first_observers_are_two_tasks_at_once() {
+test "task faulted first observers are two tasks at once" {
     ex := Executor.new(1)
     t := ex.submit(fn(_): boom())
     ex.shutdown()
@@ -271,7 +271,7 @@ test fn task_faulted_first_observers_are_two_tasks_at_once() {
     assert t.done()
 }
 
-test fn task_pending_then_faulted_spawned_waiter_sees_the_fault() {
+test "task pending then faulted spawned waiter sees the fault" {
     ex := Executor.new(1)
     gate := Channel[int](1)
     t := ex.submit(fn(_) -> int: gated_boom(gate))
@@ -287,7 +287,7 @@ test fn task_pending_then_faulted_spawned_waiter_sees_the_fault() {
     assert t.done()
 }
 
-test fn task_done_from_a_spawned_task_in_every_state() {
+test "task done from a spawned task in every state" {
     ex_ok := Executor.new(1)
     ok := ex_ok.submit(fn(_): forty_two())
     ex_ok.shutdown()
@@ -310,7 +310,7 @@ test fn task_done_from_a_spawned_task_in_every_state() {
     assert show(bad) == "boom", show(bad)
 }
 
-test fn task_done_from_an_executor_job_in_every_state() {
+test "task done from an executor job in every state" {
     ex_ok := Executor.new(1)
     ok := ex_ok.submit(fn(_): forty_two())
     ex_ok.shutdown()

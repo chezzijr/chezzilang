@@ -77,17 +77,17 @@ fn derive_defaults(sig: std.meta.Member, item: Item) -> std.meta.Expr {
     }
 }
 
-test fn a_default_reaches_the_macro_as_syntax_and_a_missing_one_as_none() {
+test "a default reaches the macro as syntax and a missing one as none" {
     assert Config.defaults() == [
         "-", "40 + 2", "\"a\\\"b\"", "BASE", "twice(BASE)", "-1", "[\"x\", \"y\"]", "None"
     ]
 }
 
-test fn a_default_spliced_into_generated_code_evaluates_like_the_written_one() {
+test "a default spliced into generated code evaluates like the written one" {
     assert Config.blank() == Config(0)
 }
 
-test fn a_default_a_quotation_cannot_hold_arrives_as_other() {
+test "a default a quotation cannot hold arrives as other" {
     assert Opaque.defaults() == ["1", "other", "other"]
     assert Opaque.blank().squares == [0, 1, 4]
 }

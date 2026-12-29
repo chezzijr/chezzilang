@@ -13,19 +13,19 @@ extern "libc" {
     fn snprintf(buf: ffi.ptr, n: int, fmt: str, ...) -> int32
 }
 
-test fn float32_return_is_the_c_float_value() {
+test "float32 return is the c float value" {
     assert sqrtf(2.0) == 1.4142135381698608
     assert fabsf(-2.5) == 2.5
 }
 
-test fn snprintf_formats_mixed_varargs() {
+test "snprintf formats mixed varargs" {
     buf := ffi.alloc(64)
     defer ffi.free(buf)
     assert snprintf(buf, 64, "%s-%ld-%.2f", "x", 42, 3.14159) == 9
     assert ffi.load_str(buf) == "x-42-3.14"
 }
 
-test fn a_variadic_call_with_only_the_fixed_args() {
+test "a variadic call with only the fixed args" {
     buf := ffi.alloc(16)
     defer ffi.free(buf)
     assert snprintf(buf, 16, "plain") == 5

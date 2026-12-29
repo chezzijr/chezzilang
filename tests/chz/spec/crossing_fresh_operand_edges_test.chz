@@ -21,7 +21,7 @@ fn t179e_nested(ys: List[List[int]], out: Channel[str]) {
     out.send("{t179e_outcome(a)},{t179e_outcome(b)}")
 }
 
-test fn fresh_literal_holding_a_parent_list_writes_the_parents_list() {
+test "fresh literal holding a parent list writes the parents list" {
     xs := [1]
     out := Channel[str](1)
     parallel {
@@ -38,7 +38,7 @@ fn t179e_kw(xs: List[int], out: Channel[str]) {
     out.send(t179e_outcome(r))
 }
 
-test fn keyword_spawn_passes_by_handle() {
+test "keyword spawn passes by handle" {
     named := [1]
     out := Channel[str](1)
     f := t179e_kw
@@ -57,7 +57,7 @@ fn t179e_wide30(a0: int, a1: int, a2: int, a3: int, a4: int, a5: int, a6: int, a
     t179e_kw(xs, out)
 }
 
-test fn a_fresh_arg_at_bit_31_is_writable() {
+test "a fresh arg at bit 31 is writable" {
     out := Channel[str](1)
     parallel {
         spawn t179e_wide30(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, [1], out)
@@ -73,7 +73,7 @@ fn t179e_gen() -> Iterator[int] {
     }
 }
 
-test fn started_generator_captured_by_a_spawn_block_runs() {
+test "started generator captured by a spawn block runs" {
     g := t179e_gen()
     _ := g.next()
     out := Channel[int](1)
@@ -109,7 +109,7 @@ struct T179eSink {
     }
 }
 
-test fn started_generator_arg_of_a_method_spawn_runs() {
+test "started generator arg of a method spawn runs" {
     g := t179e_gen()
     _ := g.next()
     out := Channel[str](1)

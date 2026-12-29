@@ -567,9 +567,7 @@ pub struct FnDecl {
     /// True if the body contains a `yield` (computed by the parser). A generator function is not
     /// run on call — it allocates a suspendable generator object. Experimental, VM-only.
     pub is_generator: bool,
-    /// True if declared with a `test` modifier (`test fn …`). A free `test fn` is an independent
-    /// test; a `test fn name(self)` method makes its struct a test suite. `chezzi test` discovers
-    /// these by this compiler-set tag (no name-prefix scan). Default `false` everywhere else.
+    /// True for a top-level `test "name" { }`, which `chezzi test` runs.
     pub is_test: bool,
     /// True iff the body is the INLINE form (`: <expr>`). Such a body IMPLICITLY RETURNS the expression's value — exactly like a
     /// closure `fn(x): expr` — instead of evaluating it and falling through to nil. Computed by the

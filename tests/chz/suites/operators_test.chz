@@ -21,21 +21,21 @@ struct Vec2(Add, Eq, Mul, Sub) {
     }
 }
 
-test fn vec_add() {
+test "vec add" {
     a := Vec2(1, 2)
     b := Vec2(3, 4)
     sum := a + b
     assert sum.x == 4 and sum.y == 6, "componentwise add"
 }
 
-test fn vec_sub() {
+test "vec sub" {
     a := Vec2(5, 7)
     b := Vec2(1, 2)
     d := a - b
     assert d.x == 4 and d.y == 5
 }
 
-test fn vec_mul() {
+test "vec mul" {
     a := Vec2(2, 3)
     b := Vec2(4, 5)
     p := a * b

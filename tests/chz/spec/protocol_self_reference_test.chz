@@ -31,7 +31,7 @@ struct Rat(Early, Item, Late) {
     }
 }
 
-test fn a_protocol_method_names_its_own_protocol() {
+test "a protocol method names its own protocol" {
     ch := Channel[Item](1)
     ch.send(Rat(1, 2))
     x := ch.recv() else: panic("ch closed")
@@ -39,7 +39,7 @@ test fn a_protocol_method_names_its_own_protocol() {
     assert not x.same(Rat(1, 3))
 }
 
-test fn a_protocol_method_names_a_later_protocol() {
+test "a protocol method names a later protocol" {
     e: Early = Rat(3, 4)
     assert e.later().pr() == "3/4"
 }

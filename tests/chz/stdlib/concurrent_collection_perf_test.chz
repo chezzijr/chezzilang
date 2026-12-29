@@ -10,7 +10,7 @@ import std.concurrency
 import std.time
 import ConcurrentList, ConcurrentSet from std.concurrency.collection
 
-test fn push_and_add_on_a_100k_container_do_not_copy_it() {
+test "push and add on a 100k container do not copy it" {
     xs: List[int] = []
     st: Set[int] = Set[int]()
     i := 0

@@ -7,7 +7,7 @@
 # so a subscript that reads and writes the same collection via side-effecting index expressions
 # gets the wrong value.
 
-test fn index_assign_evaluates_rhs_before_target() {
+test "index assign evaluates rhs before target" {
     xs := [1, 2, 3]
     i := 0
     fn bump() -> int {
@@ -22,7 +22,7 @@ struct Box {
     v: int
 }
 
-test fn index_assign_evaluates_the_rhs_before_the_index() {
+test "index assign evaluates the rhs before the index" {
     log: List[str] = []
     xs := [0, 0]
     fn k() -> int {
@@ -38,7 +38,7 @@ test fn index_assign_evaluates_the_rhs_before_the_index() {
     assert xs == [5, 0]
 }
 
-test fn field_assign_evaluates_the_rhs_before_the_object() {
+test "field assign evaluates the rhs before the object" {
     log: List[str] = []
     b := Box(0)
     fn obj() -> Box {
@@ -54,7 +54,7 @@ test fn field_assign_evaluates_the_rhs_before_the_object() {
     assert b.v == 7
 }
 
-test fn map_key_assign_evaluates_the_rhs_before_the_key() {
+test "map key assign evaluates the rhs before the key" {
     log: List[str] = []
     m: Map[str, int] = {}
     fn key() -> str {
@@ -70,7 +70,7 @@ test fn map_key_assign_evaluates_the_rhs_before_the_key() {
     assert m["a"] == 1
 }
 
-test fn compound_index_assign_keeps_the_index_before_the_rhs() {
+test "compound index assign keeps the index before the rhs" {
     log: List[str] = []
     xs := [1, 2]
     fn k() -> int {
@@ -86,7 +86,7 @@ test fn compound_index_assign_keeps_the_index_before_the_rhs() {
     assert xs == [6, 2]
 }
 
-test fn tuple_assign_keeps_the_whole_rhs_before_every_target() {
+test "tuple assign keeps the whole rhs before every target" {
     log: List[str] = []
     xs := [1, 2]
     fn k() -> int {

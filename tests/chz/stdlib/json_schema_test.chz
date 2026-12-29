@@ -106,7 +106,7 @@ fn same[T: Eq](direct: T!, decode: fn(str) -> T!, v: T, text: str) {
     assert b == v
 }
 
-test fn a_derived_struct_at_every_place() {
+test "a derived struct at every place" {
     v := User(1, "ann")
     s := r"""{"userId":1,"name":"ann"}"""
     f := r"""{"n":3,"x":""" + s + r""","last":"z"}"""
@@ -119,7 +119,7 @@ test fn a_derived_struct_at_every_place() {
     same(json.decode[User?](s), json.decode[User?], ?v, s)
 }
 
-test fn an_enum_at_every_place() {
+test "an enum at every place" {
     v := Event.Stopped(4)
     s := r"""{"halt":4}"""
     f := r"""{"n":3,"x":""" + s + r""","last":"z"}"""
@@ -134,7 +134,7 @@ test fn an_enum_at_every_place() {
     same(json.decode[Event?](s), json.decode[Event?], ?v, s)
 }
 
-test fn a_recursive_struct_at_every_place() {
+test "a recursive struct at every place" {
     v := Node(1, [Node(2)], ?Node(3))
     s := r"""{"val":1,"kids":[{"val":2,"kids":[],"next":null}],"next":{"val":3,"kids":[],"next":null}}"""
     f := r"""{"n":3,"x":""" + s + r""","last":"z"}"""
@@ -147,7 +147,7 @@ test fn a_recursive_struct_at_every_place() {
     same(json.decode[Node?](s), json.decode[Node?], ?v, s)
 }
 
-test fn a_hand_written_pair_at_every_place() {
+test "a hand written pair at every place" {
     v := Pair(1, 2)
     s := "[1,2]"
     f := r"""{"n":3,"x":[1,2],"last":"z"}"""
@@ -169,13 +169,13 @@ struct Deep {
     lead: User? = None
 }
 
-test fn mixed_nesting_goes_both_ways() {
+test "mixed nesting goes both ways" {
     v := Deep([?User(1, "a"), None], (Pair(1, 2), Event.Started), {"t": [User(2, "b")]}, ?User(3, "c"))
     s := r"""{"users":[{"userId":1,"name":"a"},null],"pair":[[1,2],"Started"],"by":{"t":[{"userId":2,"name":"b"}]},"lead":{"userId":3,"name":"c"}}"""
     same(json.decode[Deep](s), json.decode[Deep], v, s)
 }
 
-test fn a_null_or_missing_optional_is_none() {
+test "a null or missing optional is none" {
     none: User? = None
     same(json.decode[User?]("null"), json.decode[User?], none, "null")
     d := json.decode[Deep](r"""{"users":[],"pair":[[1,2],"Started"]}""") else {
@@ -188,7 +188,7 @@ test fn a_null_or_missing_optional_is_none() {
     assert u == User(5, "anon")
 }
 
-test fn a_json_tree_beside_a_schema_value() {
+test "a json tree beside a schema value" {
     assert json.encode([json.Json.Arr([json.Json.Int(1)])]) == "[[1]]"
     mixed := {"a": User(1, "x")}
     assert json.encode((json.Json.Null, mixed, 2)) == r"""[null,{"a":{"userId":1,"name":"x"}},2]"""
@@ -196,7 +196,7 @@ test fn a_json_tree_beside_a_schema_value() {
 
 # ----- error paths -------------------------------------------------------------------------------
 
-test fn an_error_names_the_whole_path() {
+test "an error names the whole path" {
     one := r"""{"userId":1}"""
     bad := r"""{"userId":"x"}"""
     want := "expected int, found string at $"
@@ -213,7 +213,7 @@ test fn an_error_names_the_whole_path() {
     assert err_of(json.decode[UserIn](r"""{"n":1}""")) == "decode: missing key 'x' at $"
 }
 
-test fn an_error_ends_the_decode_and_the_next_one_works() {
+test "an error ends the decode and the next one works" {
     for _ in 0..50 {
         assert err_of(json.decode[List[User]]("[{{}},{{}}]")) == "missing key 'userId' at $[0]"
         assert json.decode[List[User]]("[]") == ?[]
@@ -238,7 +238,7 @@ struct Fake(Schema) {
     }
 }
 
-test fn a_protocol_of_ones_own_named_schema_changes_nothing() {
+test "a protocol of ones own named schema changes nothing" {
     same(json.decode[Fake](r"""{"id":1}"""), json.decode[Fake], Fake(1), r"""{"id":1}""")
     assert err_of(json.decode[Fake](r"""{"id":"x"}""")) == "decode: expected int at $.id, found string"
 }
@@ -261,7 +261,7 @@ struct SchemaFloat(Codec) {
     x: float
 }
 
-test fn plain_and_schema_targets_take_the_same_scalars() {
+test "plain and schema targets take the same scalars" {
     for text in ["1", "1.0", "1.5", "\"1\"", "null", "-0", "1e19", "9223372036854775807"] {
         doc := r"""{"x":""" + text + "}}"
         ints := (json.decode[PlainInt](doc), json.decode[SchemaInt](doc))
@@ -285,7 +285,7 @@ struct Holder {
     node: Node
 }
 
-test fn a_value_cycle_is_a_recoverable_fault() {
+test "a value cycle is a recoverable fault" {
     n := Node(1)
     n.kids.push(n)
     for _ in 0..3 {
@@ -307,13 +307,13 @@ struct Panics(Codec) {
     }
 }
 
-test fn a_fault_in_read_or_write_is_a_fault() {
+test "a fault in read or write is a fault" {
     r := recover: err_of(json.decode[List[Panics]]("[1]"))
     assert fault_of(r) == "read fault"
     assert fault_of(recover: json.encode([Panics(1)])) == "write fault"
 }
 
-test fn a_part_that_cannot_be_encoded_wins_over_a_schema_value() {
+test "a part that cannot be encoded wins over a schema value" {
     f := fn(x: int) -> int: x
     message := fault_of(recover: json.encode((Panics(1), f)))
     assert message.contains("json.encode: cannot encode")
@@ -333,14 +333,14 @@ struct Wrapped(Codec) {
     }
 }
 
-test fn a_read_may_decode_and_a_write_may_encode() {
+test "a read may decode and a write may encode" {
     s := r"""["{\"userId\":1,\"name\":\"a\"}"]"""
     same(json.decode[List[Wrapped]](s), json.decode[List[Wrapped]], [Wrapped(User(1, "a"))], s)
 }
 
 # ----- a node costs nothing for the keys above it ------------------------------------------------
 
-test fn a_long_key_is_not_copied_for_each_value_under_it() {
+test "a long key is not copied for each value under it" {
     key := "k".repeat(1000000)
     items := ",".join([r"""{"userId":1}""" for _ in 0..20000])
     doc := "{{\"" + key + "\":[" + items + "]}}"
@@ -376,7 +376,7 @@ struct Hands {
     more: Map[str, (int, ByHand)]
 }
 
-test fn a_hand_written_read_sees_the_whole_path() {
+test "a hand written read sees the whole path" {
     assert json.decode[ByHand]("1") == ?ByHand("$")
     assert json.decode[List[ByHand?]]("[1,null,2]") == ?[?ByHand("$[0]"), None, ?ByHand("$[2]")]
     got := json.decode[Hands](r"""{"one":1,"more":{"é.k":[7,8]}}""")
@@ -403,7 +403,7 @@ fn wrapped(plain: int, schema: int) -> Wrap {
     return w
 }
 
-test fn the_nesting_cap_counts_the_plain_part_and_the_schema_part() {
+test "the nesting cap counts the plain part and the schema part" {
     # A `Node`'s empty `kids` list is one level deeper than its object.
     text := json.encode(wrapped(1000, 999))
     assert err_of(json.parse(text)) == "ok"

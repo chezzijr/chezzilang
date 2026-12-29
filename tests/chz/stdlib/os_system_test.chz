@@ -7,11 +7,11 @@ import std.os
 import std.fs
 import std.io
 
-test fn cpu_count_is_positive() {
+test "cpu count is positive" {
     assert os.cpu_count() >= 1, "{os.cpu_count()}"
 }
 
-test fn which_finds_sh_and_misses_an_unknown_name() {
+test "which finds sh and misses an unknown name" {
     match os.which("sh") {
         ?p { assert p.str().len() > 0, "which('sh') returned an empty path" }
         None { assert false, "which('sh') must find the shell" }
@@ -22,20 +22,20 @@ test fn which_finds_sh_and_misses_an_unknown_name() {
     }
 }
 
-test fn ids_and_parent_are_non_negative() {
+test "ids and parent are non negative" {
     assert os.uid() >= 0
     assert os.gid() >= 0
     assert os.getppid() > 0, "{os.getppid()}"
 }
 
-test fn username_is_an_option() {
+test "username is an option" {
     match os.username() {
         ?_ {}
         None {}
     }
 }
 
-test fn which_requires_a_real_execute_permission() {
+test "which requires a real execute permission" {
     match fs.make_temp_dir("chz-which-") {
         ?d {
             defer fs.remove_dir_all(d)
@@ -65,7 +65,7 @@ test fn which_requires_a_real_execute_permission() {
     }
 }
 
-test fn setenv_and_unsetenv_use_the_same_map() {
+test "setenv and unsetenv use the same map" {
     os.setenv("CHZ_P1_ENV", "yes")
     match os.env("CHZ_P1_ENV") {
         ?v { assert v == "yes", v }

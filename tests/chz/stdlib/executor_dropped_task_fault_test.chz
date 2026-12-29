@@ -11,7 +11,7 @@ fn bad() {
     panic("boom")
 }
 
-test fn a_dropped_jobs_fault_is_caught_by_recover_around_shutdown() {
+test "a dropped jobs fault is caught by recover around shutdown" {
     ex := Executor.new(1)
     ex.submit(fn(_): bad())
     res := recover: ex.shutdown()

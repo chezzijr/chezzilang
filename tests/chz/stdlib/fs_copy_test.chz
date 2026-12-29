@@ -37,7 +37,7 @@ fn contents(p: str) -> str {
     }
 }
 
-test fn copy_same_path_errs_and_preserves() {
+test "copy same path errs and preserves" {
     p := scratch("same")
     defer fs.remove_file(p)
     seed(p, "important-data")
@@ -48,7 +48,7 @@ test fn copy_same_path_errs_and_preserves() {
     assert contents(p) == "important-data", "the file must be byte-identical after a refused copy"
 }
 
-test fn copy_through_symlink_errs_and_preserves() {
+test "copy through symlink errs and preserves" {
     # A path-string compare would MISS this: two different names, one inode.
     src := scratch("symsrc")
     link := scratch("symlink")
@@ -66,7 +66,7 @@ test fn copy_through_symlink_errs_and_preserves() {
     assert contents(src) == "important-data", "the file must be byte-identical after a refused copy"
 }
 
-test fn copy_distinct_files_still_works() {
+test "copy distinct files still works" {
     a := scratch("dista")
     b := scratch("distb")
     defer fs.remove_file(a)
@@ -79,7 +79,7 @@ test fn copy_distinct_files_still_works() {
     assert contents(b) == "payload-a"
 }
 
-test fn copy_onto_existing_different_dest_overwrites() {
+test "copy onto existing different dest overwrites" {
     a := scratch("ovra")
     b := scratch("ovrb")
     defer fs.remove_file(a)

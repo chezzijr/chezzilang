@@ -10,7 +10,7 @@ fn d4_push_nested(xs: List[List[int]]) {
     xs[0].push(99)
 }
 
-test fn container_alias_write_through_one_alias_lands() {
+test "container alias write through one alias lands" {
     inner := [1]
     outer := [inner, inner]
     r := Channel[str](1)
@@ -40,7 +40,7 @@ fn d4_set_box(pair: List[Box]) {
     pair[0].n = 9
 }
 
-test fn struct_alias_write_through_one_alias_lands() {
+test "struct alias write through one alias lands" {
     box := Box(1)
     pair := [box, box]
     r := Channel[str](1)

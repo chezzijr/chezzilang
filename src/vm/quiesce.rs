@@ -146,9 +146,9 @@ pub(super) struct QuiesceState {
     /// **`Mutex<Option<i32>>`, not an `AtomicI32`**: this struct derives `Default`, and an atomic
     /// would default to `0` — i.e. "exit code 0 is pending" on every fresh run.
     ///
-    /// **The cell is per-RUN, and `chezzi test` treats each `test fn` as its own run** — one `Vm` is
+    /// **The cell is per-RUN, and `chezzi test` treats each test as its own run** — one `Vm` is
     /// built per test FILE and reused across every test in it (`invoke_all`), so without a reset a
-    /// `test fn` that calls `os.exit` would latch the cell and halt every LATER test that blocks.
+    /// test that calls `os.exit` would latch the cell and halt every LATER test that blocks.
     /// [`Vm::invoke_test`] clears it, beside the other per-test resets.
     exit: Mutex<Option<i32>>,
     /// TICKET-270, TICKET-284 — the exit output in flight ([`ExitOrigins`]). A flush of finished
@@ -247,19 +247,19 @@ struct RunFaultCell {
     halting: bool,
 }
 
-/// A `chezzi test` file's daemon groups: the file's (module top level, `before_all`, `after_all`,
-/// a suite constructor) and the running test's.
+/// A `chezzi test` file's daemon groups: the file's (its module top level) and the
+/// running test's.
 pub(super) struct TestGroups {
     pub(super) file: super::DaemonGroup,
     pub(super) test: Option<OpenTest>,
 }
 
 /// The running test: the daemon group a new `spawn` joins NOW, the groups it owned before a
-/// cleanup phase began, and whether it is ending: its `after_each` or its reap began, so no fault
+/// cleanup phase began, and whether it is ending: its cleanups or its reap began, so no fault
 /// cuts the cleanup or the reap's joins. The fault still waits for the test's ranker
 /// (`Vm::rank_sourced`).
 pub(super) struct OpenTest {
-    /// The body's group, then (from `mark_test_ending`) the `after_each`'s fresh group. A body
+    /// The body's group, then (from `mark_test_ending`) the cleanups' fresh group. A body
     /// daemon's fault trips ITS group's cancel, so a cleanup that spawns new daemons needs one
     /// whose scope is not already cancelled (owner, 2026-12-02).
     pub(super) group: super::DaemonGroup,
@@ -781,7 +781,7 @@ impl QuiesceState {
 
     /// The daemon group a cleanup spawns into after a `--max-heap` trip, when its own is a group the
     /// running test retired or a nested test's: a cleanup's daemons (an Executor's
-    /// workers) must still start, as in an `after_each`.
+    /// workers) must still start.
     pub(super) fn cleanup_group(&self, own: &super::DaemonGroup) -> Option<super::DaemonGroup> {
         let groups = self.file_daemons.lock().unwrap_or_else(|e| e.into_inner());
         let test = groups.as_ref()?.test.as_ref()?;

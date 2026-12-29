@@ -1,5 +1,5 @@
-# rule: testFnDecl
-# expect: test fn must be a top-level declaration
+# rule: testDecl
+# expect: write `test "name" { }`
 fn f() {
     test fn t() {}
 }

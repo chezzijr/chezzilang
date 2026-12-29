@@ -4,7 +4,7 @@
 # user `!...`: where it was first made an error, kept through `?`. `error()` stays byte-identical
 # in both cases. The full grid is `error_origin_grid_test.chz`.
 
-test fn a_runtime_fault_carries_its_origin() {
+test "a runtime fault carries its origin" {
     xs := [1]
     r := recover: xs[9]
     match r {
@@ -16,7 +16,7 @@ test fn a_runtime_fault_carries_its_origin() {
     }
 }
 
-test fn a_user_err_through_question_mark_carries_its_origin() {
+test "a user err through question mark carries its origin" {
     fn inner() -> int! {
         return !"boom"
     }
@@ -38,7 +38,7 @@ test fn a_user_err_through_question_mark_carries_its_origin() {
     }
 }
 
-test fn a_fault_inside_a_helper_names_this_file() {
+test "a fault inside a helper names this file" {
     fn helper() {
         xs := [1]
         print(xs[9])
@@ -63,7 +63,7 @@ struct MyErr(Error) {
     }
 }
 
-test fn a_struct_error_with_only_message_carries_its_origin() {
+test "a struct error with only message carries its origin" {
     fn boom() -> int! {
         return !MyErr(7)
     }

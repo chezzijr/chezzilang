@@ -107,7 +107,7 @@ fn by_value(a: ffi.ptr, b: ffi.ptr) -> int {
     return 0
 }
 
-test fn a_demoted_recv_on_a_fresh_handle_gets_its_list() {
+test "a demoted recv on a fresh handle gets its list" {
     ch := Channel[List[int]](1)
     box := Shared(ch)
     out := Shared([0])
@@ -120,7 +120,7 @@ test fn a_demoted_recv_on_a_fresh_handle_gets_its_list() {
     assert out.get() == [11, 22, 33]
 }
 
-test fn a_demoted_send_on_a_fresh_handle_delivers_its_list() {
+test "a demoted send on a fresh handle delivers its list" {
     ch := Channel[List[int]](0)
     box := Shared(ch)
     got := Shared([0])
@@ -135,7 +135,7 @@ test fn a_demoted_send_on_a_fresh_handle_delivers_its_list() {
     assert got.get() == [60]
 }
 
-test fn main_recv_in_place_on_a_fresh_handle_gets_its_list() {
+test "main recv in place on a fresh handle gets its list" {
     ch := Channel[List[int]](1)
     box := Shared(ch)
     ex := Executor.new(1)
@@ -145,7 +145,7 @@ test fn main_recv_in_place_on_a_fresh_handle_gets_its_list() {
     ex.shutdown()
 }
 
-test fn a_demoted_wait_with_arms_gets_its_list() {
+test "a demoted wait with arms gets its list" {
     ch := Channel[List[int]](1)
     other := Channel[List[int]](1)
     box := Shared(ch)
@@ -159,7 +159,7 @@ test fn a_demoted_wait_with_arms_gets_its_list() {
     assert out.get() == [11, 22]
 }
 
-test fn a_guard_wait_on_a_fresh_box_handle_updates_its_list() {
+test "a guard wait on a fresh box handle updates its list" {
     inner := Shared([0])
     outer := Shared(inner)
     parallel {
@@ -176,7 +176,7 @@ test fn a_guard_wait_on_a_fresh_box_handle_updates_its_list() {
     assert got.contains(1) and got.contains(2)
 }
 
-test fn a_guard_wait_holds_the_only_handle_of_its_box() {
+test "a guard wait holds the only handle of its box" {
     ch := Channel[Shared[List[int]]](2)
     post_twice(ch)
     out := Shared([0])
@@ -195,7 +195,7 @@ test fn a_guard_wait_holds_the_only_handle_of_its_box() {
     assert got == [0] or got == [0, 1], "out was {got}"
 }
 
-test fn main_send_in_place_on_a_fresh_handle_delivers_its_list() {
+test "main send in place on a fresh handle delivers its list" {
     ch := Channel[List[int]](0)
     box := Shared(ch)
     ex := Executor.new(1)
@@ -206,7 +206,7 @@ test fn main_send_in_place_on_a_fresh_handle_delivers_its_list() {
     assert must(t.get()) == 30
 }
 
-test fn an_executor_join_returns_a_fresh_list() {
+test "an executor join returns a fresh list" {
     ex := Executor.new(1)
     t := ex.submit(fn(_): make_strs())
     u := ex.submit(fn(_) -> List[int]: [busy(2), 7])
@@ -215,7 +215,7 @@ test fn an_executor_join_returns_a_fresh_list() {
     assert must(u.get()) == [39800, 7]
 }
 
-test fn a_socket_read_over_loopback_gets_its_text() {
+test "a socket read over loopback gets its text" {
     ln := must(net.listen("127.0.0.1:0"))
     addr := must(ln.addr())
     box := Shared(ln)
@@ -235,7 +235,7 @@ test fn a_socket_read_over_loopback_gets_its_text() {
     assert out.get() == ["hello"]
 }
 
-test fn main_accept_in_place_on_a_fresh_listener_gets_its_peer() {
+test "main accept in place on a fresh listener gets its peer" {
     ln := must(net.listen("127.0.0.1:0"))
     addr := must(ln.addr())
     box := Shared(ln)
@@ -249,7 +249,7 @@ test fn main_accept_in_place_on_a_fresh_listener_gets_its_peer() {
 
 # `main` joins its `parallel` in the Help mode: it waits detached and runs the fibers on a
 # joiner shell. Its own values are in the roots it published.
-test fn a_helping_join_keeps_the_joiners_values() {
+test "a helping join keeps the joiners values" {
     keep := ["{busy(1)}", "k"]
     out := Channel[List[str]](2)
     parallel {
@@ -265,7 +265,7 @@ test fn a_helping_join_keeps_the_joiners_values() {
     assert got.contains("39800") and got.contains("59700")
 }
 
-test fn an_extern_callback_that_allocates_sorts_its_buffer() {
+test "an extern callback that allocates sorts its buffer" {
     data := [5, 2, 9, 1, 7]
     n := data.len()
     buf := ffi.alloc(n * 8)
@@ -286,7 +286,7 @@ test fn an_extern_callback_that_allocates_sorts_its_buffer() {
     assert out == [1, 2, 5, 7, 9]
 }
 
-test fn a_print_of_a_writer_in_use_reads_open() {
+test "a print of a writer in use reads open" {
     w := Shared(io.stdout())
     out := Shared([""])
     parallel {

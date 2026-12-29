@@ -23,7 +23,7 @@ fn save(n: int) -> !str {
     return !"full"
 }
 
-test fn a_guard_continues_a_loop_inside_a_task() {
+test "a guard continues a loop inside a task" {
     log: List[str] = []
     parallel {
         spawn {
@@ -39,7 +39,7 @@ test fn a_guard_continues_a_loop_inside_a_task() {
     assert log == ["v 1", "skip 0", "v 2"], "got: {log}"
 }
 
-test fn a_guard_that_panics_in_a_task_is_caught_by_an_outer_recover() {
+test "a guard that panics in a task is caught by an outer recover" {
     log: List[str] = []
     res := recover {
         parallel {
@@ -68,7 +68,7 @@ test fn a_guard_that_panics_in_a_task_is_caught_by_an_outer_recover() {
     assert log == ["v 3", "caught no w"], "got: {log}"
 }
 
-test fn an_expression_guard_continues_a_loop_inside_a_task() {
+test "an expression guard continues a loop inside a task" {
     log: List[str] = []
     parallel {
         spawn {
@@ -101,7 +101,7 @@ fn defer_guards(log: List[str]) {
     log.push("body")
 }
 
-test fn guards_in_a_defer_block_run_at_scope_exit() {
+test "guards in a defer block run at scope exit" {
     log: List[str] = []
     defer_guards(log)
     assert log == ["body", "v 1", "err bad", "v 2", "a 7"], "got: {log}"
@@ -119,7 +119,7 @@ fn defer_break(log: List[str]) {
     log.push("body")
 }
 
-test fn a_guard_breaks_a_loop_inside_a_defer_block() {
+test "a guard breaks a loop inside a defer block" {
     log: List[str] = []
     defer_break(log)
     assert log == ["body", "v 1"], "got: {log}"

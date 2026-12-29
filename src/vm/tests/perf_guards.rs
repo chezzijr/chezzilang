@@ -598,13 +598,13 @@ fn typeid_guard_struct_round_trips_through_channel() {
 // These guard the gotchas.
 
 #[test]
-fn free_test_fn_is_tagged_and_recorded() {
-    // A free `test fn` is recorded in `program.tests` and its proto is tagged `is_test`; an
+fn a_test_is_tagged_and_recorded() {
+    // A top-level test is recorded in `program.tests` and its proto is tagged `is_test`; an
     // ordinary `fn` is neither.
-    let src = "test fn t() {\n    assert true\n}\nfn helper() {\n    return\n}\n";
+    let src = "test \"t\" {\n    assert true\n}\nfn helper() {\n    return\n}\n";
     let module = parser::parse(lexer::tokenize(src).unwrap()).unwrap();
     let program = crate::compiler::compile_module_standalone(&module).unwrap();
-    assert_eq!(program.tests.len(), 1, "exactly one free test recorded");
+    assert_eq!(program.tests.len(), 1, "exactly one test recorded");
     let (name, pid) = &program.tests[0];
     assert_eq!(name, "t");
     assert!(
@@ -614,33 +614,7 @@ fn free_test_fn_is_tagged_and_recorded() {
     // The `helper` proto is not a test.
     assert!(
         program.protos.iter().filter(|p| p.is_test).count() == 1,
-        "only the test fn is tagged"
-    );
-}
-
-#[test]
-fn suite_is_discovered_with_thunk_and_methods() {
-    // A struct with a `test fn` method is a suite with a `$new_` thunk + recorded test methods.
-    let src = "struct S {\n    n: int = 7\n    test fn a(self) {\n        assert self.n == 7\n    }\n    fn before_each(self) {\n        return\n    }\n}\n";
-    let module = parser::parse(lexer::tokenize(src).unwrap()).unwrap();
-    let program = crate::compiler::compile_module_standalone(&module).unwrap();
-    assert_eq!(program.suites.len(), 1, "one suite discovered");
-    let s = &program.suites[0];
-    assert_eq!(s.name, "S");
-    assert_eq!(
-        s.tests.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(),
-        vec!["a"]
-    );
-    assert!(
-        s.hooks.contains_key("before_each"),
-        "before_each hook recorded"
-    );
-    // The thunk proto exists and the struct records its test methods. ROOT REDESIGN — the struct
-    // table is keyed by the qualified IDENTITY KEY (`<main>::S` on the standalone path).
-    assert!(s.new_thunk < program.protos.len());
-    assert_eq!(
-        program.structs["<main>::S"].test_methods,
-        vec!["a".to_string()]
+        "only the test is tagged"
     );
 }
 

@@ -590,8 +590,7 @@ fn witness_member_is_a_spawn_or_defer_target_ok() {
 /// THE HUNTED CLASS — a member that takes a hidden witness may not be reached by any dispatch that
 /// pushes a FIXED argument count by name: a protocol requirement (protocol methods cannot declare
 /// type params, so no requirement can ever carry the witness), the structural `next`/`iter`/`index`/
-/// `set_index`/`contains`/`slice` protocols, the `eq` hook `==` dispatches to, and the test runner's
-/// `test fn` / lifecycle hooks. Each of these used to be check-OK-then-runtime-fault ("expects 2
+/// `set_index`/`contains`/`slice` protocols, and the `eq` hook `==` dispatches to. Each of these used to be check-OK-then-runtime-fault ("expects 2
 /// argument(s), got 1", or a witness slot read off an operand).
 #[test]
 fn witness_member_not_reachable_by_fixed_arity_dispatch_rejected() {
@@ -634,23 +633,6 @@ fn witness_member_not_reachable_by_fixed_arity_dispatch_rejected() {
     entry_ok(&format!(
         "{head}struct S {{\n    n: int\n    fn eq[T: Default](self, o: S) -> bool {{\n        c := T.default()\n        return true\n    }}\n}}\nfn main() {{\n    print(S(1) == S(2))\n}}\nmain()\n"
     ));
-    // the test runner (a free `test fn`, a suite `test fn`, and a lifecycle hook)
-    entry_rejects(
-        &format!("{head}test fn t[T: Default]() {{\n    c := T.default()\n    assert true\n}}\n"),
-        "invoked by the test runner",
-    );
-    entry_rejects(
-        &format!(
-            "{head}struct Suite {{\n    v: int = 0\n    test fn t[T: Default](self) {{\n        c := T.default()\n        assert true\n    }}\n}}\n"
-        ),
-        "invoked by the test runner",
-    );
-    entry_rejects(
-        &format!(
-            "{head}struct Suite {{\n    v: int = 0\n    fn before_each[T: Default](self) {{\n        c := T.default()\n    }}\n    test fn t(self) {{\n        assert true\n    }}\n}}\n"
-        ),
-        "invoked by the test runner",
-    );
 }
 
 // ===== M24 slice 2 — witness FORWARDING: a generic fn passes its OWN still-abstract type param's
@@ -868,7 +850,7 @@ fn witness_member_forward_on_a_builtin_receiver_does_not_charge_ok() {
 /// under the fragment-relative span it still had. Result: `chezzi check` said ok and the run died
 /// with `internal: no static-type witness recorded`. Present since slice A (no forwarding needed to
 /// reproduce); this pins BOTH halves — the key must agree, and the runtime value must be right (the
-/// RUNNING half is `an_interpolation_fragment_root_is_a_real_call_site` in the `.chz` suite).
+/// RUNNING half is `an interpolation fragment root is a real call site` in the `.chz` suite).
 #[test]
 fn witness_call_at_an_interpolation_fragment_root_ok() {
     // the CONCRETE witness (the pre-existing hole)…
@@ -969,7 +951,7 @@ fn witness_forwarding_into_an_imported_callee_ok() {
 /// Shape (a) — a forwarding call whose arguments are ALL concrete forwards nothing of the caller's
 /// own `T`, so it costs nothing. Pre-fix `g := concrete` was refused ("its bound on T requires a
 /// static protocol method"). Its RUNNING half — the value is really callable, so the compiled
-/// proto's arity agrees — is `a_forward_with_only_concrete_arguments_stays_a_function_value` in
+/// proto's arity agrees — is `a forward with only concrete arguments stays a function value` in
 /// `tests/chz/spec/static_witness_test.chz`.
 #[test]
 fn witness_forwarding_with_only_concrete_arguments_does_not_charge_ok() {

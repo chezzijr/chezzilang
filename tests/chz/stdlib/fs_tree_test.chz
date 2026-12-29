@@ -45,7 +45,7 @@ fn hits(d: path.Path, pattern: str) -> List[str] {
     return below(d, fs.glob(d.str() + "/" + pattern).unwrap()).sorted()
 }
 
-test fn a_double_star_is_zero_or_more_directories() {
+test "a double star is zero or more directories" {
     d := tree()
     defer drop_tree(d)
     all := [".hid/h.chz", "a.chz", "sub/b.chz", "sub/deep/c.chz"]
@@ -57,13 +57,13 @@ test fn a_double_star_is_zero_or_more_directories() {
     assert hits(d, "a.chz/**/*") == []
 }
 
-test fn a_final_double_star_lists_everything_below() {
+test "a final double star lists everything below" {
     d := tree()
     defer drop_tree(d)
     assert hits(d, "sub/**") == ["sub/b.chz", "sub/deep", "sub/deep/c.chz", "sub/up"]
 }
 
-test fn two_double_stars_list_a_path_once() {
+test "two double stars list a path once" {
     d := fs.make_temp_dir("chz-twice-").unwrap()
     defer drop_tree(d)
     fs.mkdir(d.join("b/b/b")).unwrap()
@@ -72,14 +72,14 @@ test fn two_double_stars_list_a_path_once() {
     assert hits(d, "**/b/**") == ["b/b", "b/b/b", "b/b/b/c"]
 }
 
-test fn a_double_star_inside_a_part_is_a_star() {
+test "a double star inside a part is a star" {
     d := tree()
     defer drop_tree(d)
     assert hits(d, "s**/b.chz") == ["sub/b.chz"]
     assert hits(d, "**.txt") == ["note.txt"]
 }
 
-test fn walk_skips_what_it_cannot_read() {
+test "walk skips what it cannot read" {
     d := tree()
     defer drop_tree(d)
     locked := d.join("sub/deep")
@@ -97,7 +97,7 @@ test fn walk_skips_what_it_cannot_read() {
     }
 }
 
-test fn copy_dir_copies_files_modes_and_links() {
+test "copy dir copies files modes and links" {
     d := tree()
     defer drop_tree(d)
     out := fs.make_temp_dir("chz-copy-").unwrap()
@@ -120,7 +120,7 @@ test fn copy_dir_copies_files_modes_and_links() {
     assert fs.readlink(e.join("sub/up")).unwrap().str() == ".."
 }
 
-test fn copy_dir_refuses_before_it_creates_anything() {
+test "copy dir refuses before it creates anything" {
     d := tree()
     defer drop_tree(d)
     inside := text(fs.copy_dir(d, d.join("sub/new")))
@@ -136,7 +136,7 @@ test fn copy_dir_refuses_before_it_creates_anything() {
 }
 
 # The mode of a directory is set last, so a copy that stops early must not leave it open to others.
-test fn a_failed_copy_dir_does_not_open_a_private_directory() {
+test "a failed copy dir does not open a private directory" {
     d := tree()
     defer drop_tree(d)
     fs.chmod(d.join("sub/deep"), 0o700).unwrap()

@@ -56,7 +56,7 @@ struct Flags(BitOr) {
     }
 }
 
-test fn bytes_concat_and_order() {
+test "bytes concat and order" {
     assert b"a" + b"b" == b"ab"
     assert bytearray.from_iter(b"a") + b"b" == bytearray.from_iter(b"ab")
     assert b"a" < b"b"
@@ -64,7 +64,7 @@ test fn bytes_concat_and_order() {
     assert not (b"b" < b"a")
 }
 
-test fn bytes_membership_takes_an_int_byte_or_a_subsequence() {
+test "bytes membership takes an int byte or a subsequence" {
     assert 98 in b"abc"
     assert 98 in bytearray.from_iter(b"abc")
     assert b"b" in b"abc"
@@ -75,26 +75,26 @@ test fn bytes_membership_takes_an_int_byte_or_a_subsequence() {
     assert b"" in b"abc"
 }
 
-test fn bytes_membership_bound_forms() {
+test "bytes membership bound forms" {
     assert has_i(b"abc", 98)
     assert has_b(bytearray.from_iter(b"abc"), b"bc")
     assert has_ba(b"abc", bytearray.from_iter(b"b"))
     assert not has_b(b"abc", b"ac")
 }
 
-test fn int_in_a_float_list_follows_equality() {
+test "int in a float list follows equality" {
     assert 1 in [1.0]
     assert [1.0].contains(1)
     assert not (3 in [1.0])
 }
 
-test fn set_and_map_contains() {
+test "set and map contains" {
     assert {1, 2}.contains(1)
     assert {"a": 1}.contains("a")
     assert not {"a": 1}.contains("b")
 }
 
-test fn builtin_types_satisfy_add_and_sub_bounds() {
+test "builtin types satisfy add and sub bounds" {
     assert add("a", "b") == "ab"
     assert add([1], [2]) == [1, 2]
     assert add(b"a", b"b") == b"ab"
@@ -102,14 +102,14 @@ test fn builtin_types_satisfy_add_and_sub_bounds() {
     assert add(1, 2) == 3
 }
 
-test fn bit_operator_protocols() {
+test "bit operator protocols" {
     assert orr({1}, {2}) == {1, 2}
     assert orr(1, 2) == 3
     assert (Flags(1) | Flags(2)).n == 3
     assert orr(Flags(3), Flags(4)).n == 7
 }
 
-test fn handles_and_cursors_are_eq_by_identity() {
+test "handles and cursors are eq by identity" {
     ch := Channel[int](1)
     other := Channel[int](1)
     assert same(ch, ch)
@@ -118,20 +118,20 @@ test fn handles_and_cursors_are_eq_by_identity() {
     assert same(it, it)
 }
 
-test fn every_kind_is_stringable() {
+test "every kind is stringable" {
     assert show([1, 2]) == "[1, 2]"
     assert show({"a": 1}) == "{ {"a": 1} }"
     assert show((1, "x")) == "{(1, "x")}"
     assert show(Flags(1)) == "{Flags(1)}"
 }
 
-test fn bytes_and_str_are_comparable_through_the_bound() {
+test "bytes and str are comparable through the bound" {
     assert lt("a", "b")
     assert lt(b"a", b"b")
     assert lt(bytearray.from_iter(b"a"), bytearray.from_iter(b"b"))
 }
 
-test fn comprehension_over_a_closed_channel() {
+test "comprehension over a closed channel" {
     ch := Channel[int](4)
     ch.send(1)
     ch.send(2)
@@ -139,7 +139,7 @@ test fn comprehension_over_a_closed_channel() {
     assert [v * 10 for v in ch] == [10, 20]
 }
 
-test fn list_of_a_channel_drains_until_it_is_closed() {
+test "list of a channel drains until it is closed" {
     ch := Channel[int](1)
     n := 0
     parallel {
@@ -149,7 +149,7 @@ test fn list_of_a_channel_drains_until_it_is_closed() {
     assert n == 50
 }
 
-test fn set_of_a_rendezvous_channel() {
+test "set of a rendezvous channel" {
     ch := Channel[int](0)
     got := Set.from_iter([9])
     parallel {
@@ -159,13 +159,13 @@ test fn set_of_a_rendezvous_channel() {
     assert got == {0, 1, 2}
 }
 
-test fn list_of_a_closed_empty_channel_is_empty() {
+test "list of a closed empty channel is empty" {
     ch := Channel[int](1)
     ch.close()
     assert List.from_iter(ch) == []
 }
 
-test fn two_names_destructure_a_channel_of_tuples() {
+test "two names destructure a channel of tuples" {
     ch := Channel[(int, str)](2)
     ch.send((1, "x"))
     ch.close()

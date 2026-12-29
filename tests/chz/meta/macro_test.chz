@@ -21,19 +21,19 @@ fn sum3(a: std.meta.Expr, b: std.meta.Expr, c: std.meta.Expr) -> std.meta.Expr {
     return plus(plus(a, b), c)
 }
 
-test fn a_macro_expands_and_runs() {
+test "a macro expands and runs" {
     assert @three() == 3
 }
 
-test fn a_macro_argument_is_captured_as_an_expression() {
+test "a macro argument is captured as an expression" {
     assert @twice(1 + 2) == 6
 }
 
-test fn a_macro_may_call_a_helper_fn() {
+test "a macro may call a helper fn" {
     assert @sum3(1, 2, 3) == 6
 }
 
-test fn a_spliced_argument_keeps_its_shape() {
+test "a spliced argument keeps its shape" {
     # `@twice(2 * 3)` is `(2 * 3) + (2 * 3)`, not `2 * 3 + 2 * 3` re-associated.
     assert @twice(2 * 3) == 12
 }
@@ -46,7 +46,7 @@ struct Holder {
     }
 }
 
-test fn a_macro_call_inside_a_method_expands() {
+test "a macro call inside a method expands" {
     # The method's call expands in the real module; the macro RUNNER must not choke on it while
     # expanding the call in this test.
     assert Holder(10).expanded() == 13
@@ -54,7 +54,7 @@ test fn a_macro_call_inside_a_method_expands() {
 
 BOUND := @three()
 
-test fn a_macro_call_in_a_top_level_binding_expands() {
+test "a macro call in a top level binding expands" {
     assert BOUND == 3
 }
 
@@ -82,10 +82,10 @@ fn via_hole() -> std.meta.Expr {
     return @quote: $(lit4()) + 1
 }
 
-test fn a_macro_may_read_a_module_binding() {
+test "a macro may read a module binding" {
     assert @from_binding() == 3
 }
 
-test fn a_helper_called_only_in_a_hole_is_kept() {
+test "a helper called only in a hole is kept" {
     assert @via_hole() == 5
 }

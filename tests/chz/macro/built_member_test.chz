@@ -34,11 +34,11 @@ fn derive_differs(sig: std.meta.Member, item: Item) -> std.meta.Expr {
     return @quote: $(f)(other)
 }
 
-test fn a_built_force_method_runs() {
+test "a built force method runs" {
     assert Row(?3, 1).forced() == 3
 }
 
-test fn a_built_protocol_default_runs() {
+test "a built protocol default runs" {
     assert Row(?3, 1).differs(2)
     assert not Row(?3, 1).differs(1)
 }

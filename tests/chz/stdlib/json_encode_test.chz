@@ -9,7 +9,7 @@ struct Point {
     y: int
 }
 
-test fn encode_round_trips_through_decode() {
+test "encode round trips through decode" {
     p := Point(1, 2)
     s := json.encode(p)
     match json.decode[Point](s) {
@@ -27,7 +27,7 @@ struct B {
     inner: B?
 }
 
-test fn encode_does_not_charge_a_level_for_option_wrapping() {
+test "encode does not charge a level for option wrapping" {
     b: B = B(None)
     i := 0
     while i < 1000 {
@@ -53,7 +53,7 @@ fn b_chain(k: int) -> B {
 # `b_chain(2000)` is 2001 (rejected). This goes red if `?v` still charges a level (the accepting
 # half would fault the way the 1000-wrap chain does today) and red if the cap is merely raised (the
 # rejecting half would then encode).
-test fn encode_accepts_a_two_thousand_object_chain_and_rejects_one_more() {
+test "encode accepts a two thousand object chain and rejects one more" {
     ok := recover: json.encode(b_chain(1999))
     match ok {
         ?s { assert s.len() > 0 }
@@ -74,7 +74,7 @@ struct E {
     tail: Map[str, int]
 }
 
-test fn encode_charges_a_level_for_an_empty_container() {
+test "encode charges a level for an empty container" {
     e: E = E(None, {})
     i := 0
     while i < 1998 {

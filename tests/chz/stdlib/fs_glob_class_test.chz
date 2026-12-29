@@ -32,7 +32,7 @@ fn cleanup(d: str) {
     _ := fs.remove_dir(d)
 }
 
-test fn glob_class_rejects_what_go_rejects() {
+test "glob class rejects what go rejects" {
     for p in ["[]a]", "[^]a]", "[]-a]", "[-a]", "[a-]", "[^-]", "[a-c-e]", "[a-]x", "[]", "[^]", "x["] {
         match fs.glob("nope_globclass/" + p) {
             ?m { assert false, p + " must be a bad pattern, got {m}" }
@@ -41,7 +41,7 @@ test fn glob_class_rejects_what_go_rejects() {
     }
 }
 
-test fn glob_class_matches_what_go_matches() {
+test "glob class matches what go matches" {
     d := fixture()
     defer cleanup(d)
     cases := [("[a]", ["a"]), ("[a-c]", ["a", "b"]), ("[c-a]", []), ("[!a]", ["!", "a"]),

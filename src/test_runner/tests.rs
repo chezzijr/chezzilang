@@ -34,7 +34,7 @@ fn b4_happy_path_all_pass() {
     let d = TmpDir::new();
     let f = d.write(
             "math_test.chz",
-            "test fn one() {\n    assert 1 + 1 == 2\n}\ntest fn two() {\n    assert \"a\" + \"b\" == \"ab\"\n}\n",
+            "test \"one\" {\n    assert 1 + 1 == 2\n}\ntest \"two\" {\n    assert \"a\" + \"b\" == \"ab\"\n}\n",
         );
     let report = run_tests(&f);
     assert!(
@@ -57,7 +57,7 @@ fn b5_failure_reports_file_and_line() {
     // The failing `assert` is on line 3.
     let f = d.write(
         "fail_test.chz",
-        "test fn boom() {\n    x := 1\n    assert x == 2, \"x must be two\"\n}\n",
+        "test \"boom\" {\n    x := 1\n    assert x == 2, \"x must be two\"\n}\n",
     );
     let report = run_tests(&f);
     assert!(
@@ -85,8 +85,8 @@ fn b5_failure_reports_file_and_line() {
 #[test]
 fn dir_walk_collects_test_files_only() {
     let d = TmpDir::new();
-    d.write("a_test.chz", "test fn a() {\n    assert true\n}\n");
-    d.write("b_test.chz", "test fn b() {\n    assert true\n}\n");
+    d.write("a_test.chz", "test \"a\" {\n    assert true\n}\n");
+    d.write("b_test.chz", "test \"b\" {\n    assert true\n}\n");
     d.write("not_a_test.chz", "print(\"ignored\")\n"); // no `_test.chz` suffix
     let report = run_tests(&d.0);
     assert!(report.passed, "report:\n{}", report.text);
@@ -104,7 +104,7 @@ fn compile_error_in_test_file_reports_once() {
     let d = TmpDir::new();
     // A type error (assert on a non-bool) fails the whole file before any test runs. It must be
     // reported ONCE as ERROR, not as a phantom `FAIL …:0`, and must not inflate the test count.
-    let f = d.write("broken_test.chz", "test fn t() {\n    assert 1\n}\n");
+    let f = d.write("broken_test.chz", "test \"t\" {\n    assert 1\n}\n");
     let report = run_tests(&f);
     assert!(!report.passed, "report:\n{}", report.text);
     assert!(report.text.contains("ERROR"), "report:\n{}", report.text);
@@ -127,7 +127,7 @@ fn compile_error_in_test_file_reports_once() {
 
 #[test]
 fn clean_test_file_with_zero_tests_fails() {
-    // A `*_test.chz` that compiles cleanly but declares no `test fn` (e.g. the `test` keyword was
+    // A `*_test.chz` that compiles cleanly but declares no test (e.g. the `test` keyword was
     // forgotten) must NOT pass with exit 0 — that would be indistinguishable from a green run.
     let d = TmpDir::new();
     let f = d.write(
@@ -152,12 +152,12 @@ fn w8_37_fault_verdict_drops_stack_frames() {
     // `chezzi run` on the same fault prints the callee frame:
     //   runtime error (g.chz:4:12): index 9 out of bounds (len 1)
     //     at boom (called at g.chz:5:5)
-    // `chezzi test` must show the same frame line for a faulting `test fn` — it currently
+    // `chezzi test` must show the same frame line for a faulting test — it currently
     // drops it (docs/contributing/gaps.md W8-37).
     let d = TmpDir::new();
     let f = d.write(
             "f37_test.chz",
-            "fn boom(xs: List[int]) -> int {\n    return xs[9]\n}\n\ntest fn t() {\n    xs := [1]\n    boom(xs)\n}\n",
+            "fn boom(xs: List[int]) -> int {\n    return xs[9]\n}\n\ntest \"t\" {\n    xs := [1]\n    boom(xs)\n}\n",
         );
     let report = run_tests(&f);
     assert!(!report.passed, "report:\n{}", report.text);
@@ -176,7 +176,7 @@ fn w8_37_fault_verdict_carries_line_and_col() {
     let d = TmpDir::new();
     let f = d.write(
             "f37_test.chz",
-            "fn boom(xs: List[int]) -> int {\n    return xs[9]\n}\n\ntest fn t() {\n    xs := [1]\n    boom(xs)\n}\n",
+            "fn boom(xs: List[int]) -> int {\n    return xs[9]\n}\n\ntest \"t\" {\n    xs := [1]\n    boom(xs)\n}\n",
         );
     let report = run_tests(&f);
     assert!(!report.passed, "report:\n{}", report.text);
@@ -197,7 +197,7 @@ fn w8_37_file_type_error_carries_line_and_col() {
     let d = TmpDir::new();
     let f = d.write(
         "h37_test.chz",
-        "test fn t() {\n    x: int = \"s\"\n    assert true\n}\n",
+        "test \"t\" {\n    x: int = \"s\"\n    assert true\n}\n",
     );
     let report = run_tests(&f);
     assert!(!report.passed, "report:\n{}", report.text);
@@ -222,7 +222,7 @@ fn w8_37_failing_assert_renders_no_frame_line() {
     // (`## Digest` gotchas 9 and 10), or every failing test would spuriously render
     // `  at t (called at line 1, col 1)`.
     let d = TmpDir::new();
-    let f = d.write("a_test.chz", "test fn t() {\n    assert 1 == 2\n}\n");
+    let f = d.write("a_test.chz", "test \"t\" {\n    assert 1 == 2\n}\n");
     let report = run_tests(&f);
     assert!(!report.passed, "report:\n{}", report.text);
     assert!(
@@ -246,57 +246,6 @@ fn non_test_file_path_errors() {
     );
 }
 
-#[test]
-fn c3_suite_lifecycle_order_and_shared_fixture() {
-    let d = TmpDir::new();
-    // A suite with a shared `log` fixture (a list) mutated by hooks + tests. Each test asserts
-    // the hook order it should observe, and after_each runs even when a test fails.
-    let src = "\
-struct Suite {
-    log: List[str] = []
-    fn before_all(self) {
-        self.log.push(\"before_all\")
-    }
-    fn after_all(self) {
-        self.log.push(\"after_all\")
-    }
-    fn before_each(self) {
-        self.log.push(\"before_each\")
-    }
-    fn after_each(self) {
-        self.log.push(\"after_each\")
-    }
-
-    test fn first(self) {
-        # before_all once, then before_each for this test
-        assert self.log == [\"before_all\", \"before_each\"], \"first ordering\"
-    }
-
-    test fn second(self) {
-        # first ran: before_all, before_each, (test), after_each, then before_each again
-        assert self.log == [\"before_all\", \"before_each\", \"after_each\", \"before_each\"], \"second ordering\"
-    }
-}
-";
-    let f = d.write("suite_test.chz", src);
-    let report = run_tests(&f);
-    assert!(
-        report.passed,
-        "suite ordering should hold; report:\n{}",
-        report.text
-    );
-    assert!(
-        report.text.contains("PASS Suite::first"),
-        "report:\n{}",
-        report.text
-    );
-    assert!(
-        report.text.contains("PASS Suite::second"),
-        "report:\n{}",
-        report.text
-    );
-}
-
 // `chz_suite_passes` moved to `tests/chz_suite.rs` (Task 7b): `vm::pool` was one process-wide
 // `OnceLock` (since deleted; the worker count and the runner budget `width::RUNNERS` are
 // process-wide the same way), and running the whole `tests/chz` dogfood suite inside this shared
@@ -314,7 +263,7 @@ fn error_bucket_for_non_assert_fault() {
     let d = TmpDir::new();
     let f = d.write(
         "boom_test.chz",
-        "test fn boom() {\n    xs := [1]\n    y := xs[5]\n    print(y)\n}\n",
+        "test \"boom\" {\n    xs := [1]\n    y := xs[5]\n    print(y)\n}\n",
     );
     let report = run_tests(&f);
     assert!(
@@ -345,7 +294,7 @@ fn fail_bucket_for_assert_false() {
     let d = TmpDir::new();
     let f = d.write(
         "af_test.chz",
-        "test fn boom() {\n    assert false, \"nope\"\n}\n",
+        "test \"boom\" {\n    assert false, \"nope\"\n}\n",
     );
     let report = run_tests(&f);
     assert!(!report.passed, "report:\n{}", report.text);
@@ -371,7 +320,7 @@ fn passing_test_is_pass_and_report_passed() {
     let d = TmpDir::new();
     let f = d.write(
         "ok_test.chz",
-        "test fn one() {\n    assert true\n}\ntest fn two() {\n    assert true\n}\n",
+        "test \"one\" {\n    assert true\n}\ntest \"two\" {\n    assert true\n}\n",
     );
     let report = run_tests(&f);
     assert!(report.passed, "report:\n{}", report.text);
@@ -385,37 +334,29 @@ fn passing_test_is_pass_and_report_passed() {
 }
 
 #[test]
-fn hook_fault_is_error_not_fail() {
-    // A fault in a setup hook (here `before_each`) means the fixture crashed — that is ERROR-class
-    // (the test itself never got to run its assertions), regardless of whether the hook used
-    // `assert` or faulted some other way.
+fn a_cleanup_fault_is_error_not_fail() {
+    // An `assert` that fails in a cleanup is ERROR-class, not FAIL: the body of the test passed.
     let d = TmpDir::new();
-    let src = "\
-struct Suite {
-    fn before_each(self) {
-        xs := [1]
-        y := xs[5]
-        print(y)
-    }
-
-    test fn t(self) {
-        assert true
-    }
-}
-";
-    let f = d.write("hook_test.chz", src);
+    let f = d.write(
+        "cleanup_test.chz",
+        "import cleanup from std.testing\n\nfn check() {\n    assert 1 == 2\n}\n\n\
+         test \"t\" {\n    cleanup(check)\n}\n",
+    );
     let report = run_tests(&f);
     assert!(!report.passed, "report:\n{}", report.text);
     assert!(
-        report.text.contains("ERROR Suite::t"),
-        "hook fault is ERROR-class; report:\n{}",
+        report.text.contains("ERROR t ("),
+        "a cleanup's fault is ERROR-class; report:\n{}",
         report.text
     );
     assert!(
-        !report.text.contains("FAIL Suite::t"),
+        report
+            .text
+            .contains("cleanup failed: assertion failed: 1 == 2"),
         "report:\n{}",
         report.text
     );
+    assert!(!report.text.contains("FAIL t"), "report:\n{}", report.text);
 }
 
 #[test]
@@ -428,7 +369,7 @@ fn over_memory_bucket_for_runaway_alloc() {
     // trigger a sweep and so never trip the cap (the documented GC-granularity limit).
     let f = d.write(
             "boom_test.chz",
-            "test fn boom() {\n    xs: List[List[int]] = []\n    for i in 0..1000000 {\n        xs.push([i])\n    }\n}\n",
+            "test \"boom\" {\n    xs: List[List[int]] = []\n    for i in 0..1000000 {\n        xs.push([i])\n    }\n}\n",
         );
     {
         let report = run_tests_capped(&f, 1_000_000);
@@ -466,7 +407,7 @@ fn over_memory_counts_offheap_wire_payload() {
     let d2 = TmpDir::new();
     let backlog = d.write(
         "backlog_test.chz",
-        "test fn backlog() {\n    ch := Channel[List[int]](200000)\n    \
+        "test \"backlog\" {\n    ch := Channel[List[int]](200000)\n    \
              for i in 0..200000 {\n        ch.send([i, i, i, i, i, i, i, i])\n    }\n}\n",
     );
     // The sibling single-value path: data parked in `Shared` boxes. A 150000-item list is 1.2
@@ -484,7 +425,7 @@ fn over_memory_counts_offheap_wire_payload() {
     let parked = d2.write(
         "parked_test.chz",
         &format!(
-            "{BOXES}test fn parked() {{\n    boxes := fill(3)\n    \
+            "{BOXES}test \"parked\" {{\n    boxes := fill(3)\n    \
                  zs: List[int] = []\n    for i in 0..2000 {{\n        zs = [i]\n    }}\n    \
                  assert boxes.len() == 3 and zs.len() == 1\n}}\n"
         ),
@@ -493,7 +434,7 @@ fn over_memory_counts_offheap_wire_payload() {
     let one = d3.write(
         "one_test.chz",
         &format!(
-            "{BOXES}test fn one() {{\n    boxes := fill(1)\n    \
+            "{BOXES}test \"one\" {{\n    boxes := fill(1)\n    \
                  zs: List[int] = []\n    for i in 0..2000 {{\n        zs = [i]\n    }}\n    \
                  assert boxes.len() == 1 and zs.len() == 1\n}}\n"
         ),
@@ -509,7 +450,7 @@ fn over_memory_counts_offheap_wire_payload() {
     for (n, want) in [(3, "OVER-MEMORY rw"), (1, "PASS rw")] {
         let d = TmpDir::new();
         let src = format!(
-            "{BOXES}test fn rw() {{\n    boxes := fill({n})\n    \
+            "{BOXES}test \"rw\" {{\n    boxes := fill({n})\n    \
                  zs: List[int] = []\n    for i in 0..2000 {{\n        zs = [i]\n    }}\n    \
                  assert boxes.len() == {n} and zs.len() == 1\n}}\n"
         )
@@ -568,7 +509,7 @@ fn over_memory_counts_an_executor_result_backlog() {
     // nothing to trigger a GC on; see the W7-26r sampling residual on the gaps.md row).
     let ex = d.write(
         "ex_test.chz",
-        "import Executor from std.concurrency.executor\n\ntest fn execres() {\n    parts: List[str] = []\n    \
+        "import Executor from std.concurrency.executor\n\ntest \"execres\" {\n    parts: List[str] = []\n    \
              for i in 0..10000 {\n        parts.push(\"0123456789\")\n    }\n    \
              blob := \"\".join(parts)\n    ex := Executor.new(1)\n    for i in 0..300 {\n        \
              ex.submit(fn(_): print(blob))\n    }\n    ex.shutdown()\n    assert true\n}\n",
@@ -637,7 +578,7 @@ fn over_memory_trips_while_the_parent_is_blocked_in_a_join() {
     let ex = d.write(
         "join_test.chz",
         &format!(
-            "import Executor from std.concurrency.executor\n\n{noisy}test fn exjoin() {{\n    ex := Executor.new(1)\n    \
+            "import Executor from std.concurrency.executor\n\n{noisy}test \"exjoin\" {{\n    ex := Executor.new(1)\n    \
                  for i in 0..300 {{\n        ex.submit(fn(_): noisy())\n    }}\n    ex.shutdown()\n    assert true\n}}\n"
         ),
     );
@@ -645,7 +586,7 @@ fn over_memory_trips_while_the_parent_is_blocked_in_a_join() {
     let nursery = d2.write(
         "nurs_test.chz",
         &format!(
-            "{noisy}test fn nursjoin() {{\n    parallel {{\n        for i in 0..300 {{\n            \
+            "{noisy}test \"nursjoin\" {{\n    parallel {{\n        for i in 0..300 {{\n            \
                  spawn noisy()\n        }}\n    }}\n    assert true\n}}\n"
         ),
     );
@@ -692,7 +633,7 @@ fn over_memory_counts_a_jobs_live_payload() {
     // the submit loop — hence a body that spins past it.
     let prog = |blob_len: usize, n: usize, body: &str| {
         format!(
-            "import Executor from std.concurrency.executor\nimport std.time\n\ntest fn queued() {{\n    \
+            "import Executor from std.concurrency.executor\nimport std.time\n\ntest \"queued\" {{\n    \
                  parts: List[str] = []\n    \
                  for i in 0..{blob_len} {{\n        parts.push(\"0123456789\")\n    }}\n    \
                  blob := \"\".join(parts)\n    deadline := time.monotonic() + 1.0\n    \
@@ -779,7 +720,7 @@ fn over_memory_counts_a_jobs_live_payload() {
     let d3 = TmpDir::new();
     let shared = d3.write(
         "shared_test.chz",
-        "import Shared from std.concurrency\nimport Executor from std.concurrency.executor\nimport std.time\n\ntest fn queued() {\n    \
+        "import Shared from std.concurrency\nimport Executor from std.concurrency.executor\nimport std.time\n\ntest \"queued\" {\n    \
              parts: List[str] = []\n    for i in 0..100000 {\n        \
              parts.push(\"0123456789\")\n    }\n    box := Shared(\"\".join(parts))\n    \
              deadline := time.monotonic() + 1.0\n    \
@@ -798,7 +739,7 @@ fn over_memory_counts_a_jobs_live_payload() {
     let d4 = TmpDir::new();
     let selfcap = d4.write(
         "selfcap_test.chz",
-        "import Executor from std.concurrency.executor\n\ntest fn queued() {\n    ex := Executor.new(1)\n    \
+        "import Executor from std.concurrency.executor\n\ntest \"queued\" {\n    ex := Executor.new(1)\n    \
              fn job() -> int {\n        mine := ex\n        return 1\n    }\n    \
              ex.submit(fn(_): job())\n    ex.shutdown()\n    assert true\n}\n",
     );
@@ -823,7 +764,7 @@ fn over_memory_counts_a_nested_core_backlog() {
         "nested_test.chz",
         "import Shared from std.concurrency\n\nfn make() -> Shared[Channel[str]] {\n    \
              ch := Channel[str](100000)\n    return Shared(ch)\n}\n\n\
-             test fn nested() {\n    s := make()\n    parts: List[str] = []\n    \
+             test \"nested\" {\n    s := make()\n    parts: List[str] = []\n    \
              for i in 0..100000 {\n        parts.push(\"0123456789\")\n    }\n    \
              blob := \"\".join(parts)\n    for i in 0..300 {\n        \
              s.get().send(blob + \"{i}\")\n    }\n    assert true\n}\n",
@@ -869,7 +810,7 @@ fn a_resent_payload_is_one_object_under_the_cap() {
     // ~1 MB string built once, 300 sends = ~300 MB off-heap (peak RSS 304 MB pre-fix).
     let msg = d.write(
         "msg_test.chz",
-        "test fn msg() {\n    parts: List[str] = []\n    \
+        "test \"msg\" {\n    parts: List[str] = []\n    \
              for i in 0..100000 {\n        parts.push(\"0123456789\")\n    }\n    \
              blob := \"\".join(parts)\n    ch := Channel[str](10000)\n    \
              for i in 0..300 {\n        ch.send(blob)\n    }\n    assert true\n}\n",
@@ -877,7 +818,7 @@ fn a_resent_payload_is_one_object_under_the_cap() {
     // The sibling shape: a 200k-int list built once, sent 100 times (3369 MB RSS pre-fix).
     let ints = d2.write(
         "ints_test.chz",
-        "test fn ints() {\n    big: List[int] = []\n    \
+        "test \"ints\" {\n    big: List[int] = []\n    \
              for i in 0..200000 {\n        big.push(i)\n    }\n    \
              ch := Channel[List[int]](1000)\n    for i in 0..100 {\n        ch.send(big)\n    }\n    \
              assert true\n}\n",
@@ -939,7 +880,7 @@ fn over_memory_trips_on_a_worker_payload_with_no_task_allocation() {
     // `{name}` is the test-fn name, so the report line is greppable per shape.
     let body = |name: &str| {
         format!(
-            "test fn {name}() {{\n    blob: List[int] = []\n    \
+            "test \"{name}\" {{\n    blob: List[int] = []\n    \
                  for i in 0..200000 {{\n        blob.push(i)\n    }}\n    \
                  parallel {{\n        spawn use(blob)\n    }}\n}}\n\n"
         )
@@ -977,7 +918,7 @@ fn over_memory_trips_on_a_worker_payload_with_no_task_allocation() {
     // assertion has to be about the `push` growth its message names.
     let nospawn = d3.write(
         "nospawn_test.chz",
-        "test fn nospawn() {\n    blob: List[int] = []\n    i := 0\n    \
+        "test \"nospawn\" {\n    blob: List[int] = []\n    i := 0\n    \
              while i < 200000 {\n        blob.push(i)\n        i = i + 1\n    }\n    \
              assert blob.len() == 200000\n}\n",
     );
@@ -1023,7 +964,7 @@ fn a_spawned_payload_is_the_producers_and_costs_no_heap() {
                  fn build() -> List[str] {{\n    xs: List[str] = []\n    i := 0\n    \
                  while i < 8000 {{\n        xs.push(\"{}\")\n        i = i + 1\n    }}\n    return xs\n}}\n\n\
                  fn inner() {{\n    xs := build()\n    parallel {{\n        spawn {body}\n    }}\n}}\n\n\
-                 test fn {name}() {{\n    parallel {{\n        spawn inner()\n    }}\n}}\n",
+                 test \"{name}\" {{\n    parallel {{\n        spawn inner()\n    }}\n}}\n",
             "a".repeat(100)
         )
     };
@@ -1072,25 +1013,25 @@ fn over_memory_trips_on_inline_scalar_growth() {
     const CAP: usize = 1_000_000;
     // 500 K inline ints = ~4 MB of `Vec<Value>` backing; the map's 100 K entries are ~2.4 MB —
     // several times the cap either way, while the byte counter samples every 64 KB of growth.
-    let list = "test fn listgrow() {\n    xs: List[int] = []\n    i := 0\n    \
+    let list = "test \"listgrow\" {\n    xs: List[int] = []\n    i := 0\n    \
                     while i < 500000 {\n        xs.push(i)\n        i = i + 1\n    }\n    \
                     assert xs.len() == 500000\n}\n";
-    let map = "test fn mapgrow() {\n    m: Map[int, int] = {}\n    i := 0\n    \
+    let map = "test \"mapgrow\" {\n    m: Map[int, int] = {}\n    i := 0\n    \
                    while i < 100000 {\n        m[i] = i\n        i = i + 1\n    }\n    \
                    assert m.len() == 100000\n}\n";
     // THE bulk shape: one `extend` moves 50 K values into an existing `Vec`, so 60 iterations is
     // ~3 M ints (~24 MB) in a few hundred instructions. No event-counting trigger can bound it.
-    let ext = "test fn extgrow() {\n    chunk: List[int] = []\n    i := 0\n    \
+    let ext = "test \"extgrow\" {\n    chunk: List[int] = []\n    i := 0\n    \
                    while i < 50000 {\n        chunk.push(i)\n        i = i + 1\n    }\n    \
                    big: List[int] = []\n    j := 0\n    \
                    while j < 60 {\n        big.extend(chunk)\n        j = j + 1\n    }\n    \
                    assert big.len() == 3000000\n}\n";
     // Few-allocation shapes: 21 doublings = ~10 MB of live `str` in 21 `Obj`s, and a single
     // `repeat` call that is 4 MB in ONE. Both are far under the 256-object GC threshold.
-    let dbl = "test fn dblgrow() {\n    s := \"0123456789\"\n    i := 0\n    \
+    let dbl = "test \"dblgrow\" {\n    s := \"0123456789\"\n    i := 0\n    \
                    while i < 21 {\n        s = s + s\n        i = i + 1\n    }\n    \
                    assert s.len() > 0\n}\n";
-    let rep = "test fn repgrow() {\n    blob := \"x\".repeat(4000000)\n    \
+    let rep = "test \"repgrow\" {\n    blob := \"x\".repeat(4000000)\n    \
                    assert blob.len() == 4000000\n}\n";
     let d = TmpDir::new();
     let d2 = TmpDir::new();
@@ -1147,7 +1088,7 @@ fn under_cap_still_passes_with_many_handles_to_one_core() {
     // ~1 MB parked off-heap, 50 live reconstructed handles to that ONE core, 8 MB cap.
     let f = d.write(
             "alias_test.chz",
-            "import Shared from std.concurrency\n\ntest fn alias() {\n    xs: List[int] = []\n    \
+            "import Shared from std.concurrency\n\ntest \"alias\" {\n    xs: List[int] = []\n    \
              for i in 0..20000 {\n        xs.push(i)\n    }\n    s := Shared(xs)\n    \
              ch := Channel[Shared[List[int]]](100)\n    for i in 0..50 {\n        ch.send(s)\n    }\n    \
              hs: List[Shared[List[int]]] = []\n    for i in 0..50 {\n        h := ch.recv() else: panic(\"ch closed\")\n        hs.push(h)\n    }\n    \
@@ -1175,7 +1116,7 @@ fn timed_out_bucket_for_infinite_loop() {
     // fiber scheduler (`invoke_test → run_proto → run_until`), so the reds checkpoint never gates
     // it — only the loop back-edge does. Under a 50ms cap it MUST terminate and bucket TimedOut.
     let d = TmpDir::new();
-    let f = d.write("spin_test.chz", "test fn spin() {\n    while true {}\n}\n");
+    let f = d.write("spin_test.chz", "test \"spin\" {\n    while true {}\n}\n");
     let report = run_tests_timed(&f, 0, 50);
     assert!(
         !report.passed,
@@ -1201,7 +1142,7 @@ fn timeout_control_passes_under_generous_timeout() {
     let d = TmpDir::new();
     let f = d.write(
         "fast_test.chz",
-        "test fn quick() {\n    assert 1 + 1 == 2\n}\n",
+        "test \"quick\" {\n    assert 1 + 1 == 2\n}\n",
     );
     let report = run_tests_timed(&f, 0, 60_000);
     assert!(report.passed, "report:\n{}", report.text);
@@ -1224,7 +1165,7 @@ fn recover_does_not_catch_timeout() {
     let d = TmpDir::new();
     let f = d.write(
         "rectimeout_test.chz",
-        "test fn t() {\n    r: ! = recover {\n        while true {}\n    }\n    assert false\n}\n",
+        "test \"t\" {\n    r: ! = recover {\n        while true {}\n    }\n    assert false\n}\n",
     );
     let report = run_tests_timed(&f, 0, 50);
     assert!(!report.passed, "report:\n{}", report.text);
@@ -1249,7 +1190,7 @@ fn recover_inside_defer_does_not_catch_timeout() {
     let d = TmpDir::new();
     let f = d.write(
             "recdefertimeout_test.chz",
-            "test fn t() {\n    defer {\n        r: ! = recover {\n            while true {}\n        }\n        assert false, \"SWALLOWED-{r}\"\n    }\n    while true {}\n}\n",
+            "test \"t\" {\n    defer {\n        r: ! = recover {\n            while true {}\n        }\n        assert false, \"SWALLOWED-{r}\"\n    }\n    while true {}\n}\n",
         );
     let report = run_tests_timed(&f, 0, 50);
     assert!(!report.passed, "report:\n{}", report.text);
@@ -1273,7 +1214,7 @@ fn timed_out_across_spawn() {
     let d = TmpDir::new();
     let f = d.write(
             "spawnspin_test.chz",
-            "fn spin() -> int {\n    while true {}\n    return 0\n}\ntest fn t() {\n    parallel {\n        spawn spin()\n    }\n}\n",
+            "fn spin() -> int {\n    while true {}\n    return 0\n}\ntest \"t\" {\n    parallel {\n        spawn spin()\n    }\n}\n",
         );
     let report = run_tests_timed(&f, 0, 50);
     assert!(!report.passed, "report:\n{}", report.text);
@@ -1299,7 +1240,7 @@ fn a_job_fault_does_not_end_a_test_so_its_spinning_sibling_times_out() {
     let d = TmpDir::new();
     let f = d.write(
             "exhalt_test.chz",
-            "import Executor from std.concurrency.executor\nfn boom() {\n    panic(\"ordinary\")\n}\nfn spin() {\n    while true {}\n}\ntest fn t() {\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): boom())\n    _ := ex.submit(fn(_): spin())\n    r := recover: ex.shutdown()\n    assert false, \"SWALLOWED\"\n}\n",
+            "import Executor from std.concurrency.executor\nfn boom() {\n    panic(\"ordinary\")\n}\nfn spin() {\n    while true {}\n}\ntest \"t\" {\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): boom())\n    _ := ex.submit(fn(_): spin())\n    r := recover: ex.shutdown()\n    assert false, \"SWALLOWED\"\n}\n",
         );
     let report = run_tests_timed(&f, 0, 50);
     assert!(!report.passed, "report:\n{}", report.text);
@@ -1351,11 +1292,11 @@ fn timeout_reaches_a_job_blocked_on_a_channel_and_on_wait() {
     for (name, body) in [
         (
             "blockrecv_test.chz",
-            "import Executor from std.concurrency.executor\nch: Channel[int] = Channel[int](1)\nfn w() {\n    print(ch.recv())\n}\nfn spin() {\n    while true {}\n}\ntest fn t() {\n    ex := Executor.new(2)\n    ex.submit(fn(_): w())\n    ex.submit(fn(_): spin())\n    ex.shutdown()\n    assert false, \"SWALLOWED\"\n}\n",
+            "import Executor from std.concurrency.executor\nch: Channel[int] = Channel[int](1)\nfn w() {\n    print(ch.recv())\n}\nfn spin() {\n    while true {}\n}\ntest \"t\" {\n    ex := Executor.new(2)\n    ex.submit(fn(_): w())\n    ex.submit(fn(_): spin())\n    ex.shutdown()\n    assert false, \"SWALLOWED\"\n}\n",
         ),
         (
             "blockwait_test.chz",
-            "import Executor from std.concurrency.executor\na: Channel[int] = Channel[int](1)\nb: Channel[int] = Channel[int](1)\nfn w() {\n    wait {\n        v := a.recv(): print(v)\n        v := b.recv(): print(v)\n    }\n}\nfn spin() {\n    while true {}\n}\ntest fn t() {\n    ex := Executor.new(2)\n    ex.submit(fn(_): w())\n    ex.submit(fn(_): spin())\n    ex.shutdown()\n    assert false, \"SWALLOWED\"\n}\n",
+            "import Executor from std.concurrency.executor\na: Channel[int] = Channel[int](1)\nb: Channel[int] = Channel[int](1)\nfn w() {\n    wait {\n        v := a.recv(): print(v)\n        v := b.recv(): print(v)\n    }\n}\nfn spin() {\n    while true {}\n}\ntest \"t\" {\n    ex := Executor.new(2)\n    ex.submit(fn(_): w())\n    ex.submit(fn(_): spin())\n    ex.shutdown()\n    assert false, \"SWALLOWED\"\n}\n",
         ),
     ] {
         let d = TmpDir::new();
@@ -1413,30 +1354,30 @@ fn timeout_aborts_a_sleeping_test_everywhere() {
     for (name, body) in [
         (
             "toplevelsleep_test.chz",
-            "import std.time\ntest fn t() {\n    time.sleep_ms(3000)\n    assert false, \"SWALLOWED\"\n}\n",
+            "import std.time\ntest \"t\" {\n    time.sleep_ms(3000)\n    assert false, \"SWALLOWED\"\n}\n",
         ),
         (
             "nurserysleep_test.chz",
-            "import std.time\nfn nap() {\n    time.sleep_ms(3000)\n}\ntest fn t() {\n    parallel {\n        spawn nap()\n    }\n    assert false, \"SWALLOWED\"\n}\n",
+            "import std.time\nfn nap() {\n    time.sleep_ms(3000)\n}\ntest \"t\" {\n    parallel {\n        spawn nap()\n    }\n    assert false, \"SWALLOWED\"\n}\n",
         ),
         (
             "execsleep_test.chz",
-            "import std.time\nimport Executor from std.concurrency.executor\nfn nap() {\n    time.sleep_ms(3000)\n}\ntest fn t() {\n    ex := Executor.new(1)\n    ex.submit(fn(_): nap())\n    ex.shutdown()\n    assert false, \"SWALLOWED\"\n}\n",
+            "import std.time\nimport Executor from std.concurrency.executor\nfn nap() {\n    time.sleep_ms(3000)\n}\ntest \"t\" {\n    ex := Executor.new(1)\n    ex.submit(fn(_): nap())\n    ex.shutdown()\n    assert false, \"SWALLOWED\"\n}\n",
         ),
         (
             "exectimer_test.chz",
-            "import std.time\nimport Executor from std.concurrency.executor\nfn nap() {\n    tm := time.timer(3000)\n    _ := tm.recv()\n}\ntest fn t() {\n    ex := Executor.new(1)\n    ex.submit(fn(_): nap())\n    ex.shutdown()\n    assert false, \"SWALLOWED\"\n}\n",
+            "import std.time\nimport Executor from std.concurrency.executor\nfn nap() {\n    tm := time.timer(3000)\n    _ := tm.recv()\n}\ntest \"t\" {\n    ex := Executor.new(1)\n    ex.submit(fn(_): nap())\n    ex.shutdown()\n    assert false, \"SWALLOWED\"\n}\n",
         ),
         // W7-17 — the single-`recv` park (`chan_recv_step`'s M:N timer branch).
         (
             "nurserytimer_test.chz",
-            "import std.time\nfn nap() {\n    tm := time.timer(3000)\n    _ := tm.recv()\n}\ntest fn t() {\n    parallel {\n        spawn nap()\n    }\n    assert false, \"SWALLOWED\"\n}\n",
+            "import std.time\nfn nap() {\n    tm := time.timer(3000)\n    _ := tm.recv()\n}\ntest \"t\" {\n    parallel {\n        spawn nap()\n    }\n    assert false, \"SWALLOWED\"\n}\n",
         ),
         // W7-17 — the `wait` timer-ARM park (`op_wait_poll`), a second `submit_at` site with its
         // own arm-once CAS. The sibling arm's channel is never sent to, so only the timer is live.
         (
             "nurserywaittimer_test.chz",
-            "import std.time\nch: Channel[int] = Channel[int](1)\nfn nap() {\n    wait {\n        v := ch.recv(): print(v)\n        _ := time.timer(3000).recv(): print(\"tick\")\n    }\n}\ntest fn t() {\n    parallel {\n        spawn nap()\n    }\n    assert false, \"SWALLOWED\"\n}\n",
+            "import std.time\nch: Channel[int] = Channel[int](1)\nfn nap() {\n    wait {\n        v := ch.recv(): print(v)\n        _ := time.timer(3000).recv(): print(\"tick\")\n    }\n}\ntest \"t\" {\n    parallel {\n        spawn nap()\n    }\n    assert false, \"SWALLOWED\"\n}\n",
         ),
     ] {
         {
@@ -1488,7 +1429,7 @@ fn a_timer_parked_task_aborted_by_the_deadline_still_runs_its_defers() {
     let d = TmpDir::new();
     let f = d.write(
             "deferpark_test.chz",
-            "import std.time\nfn nap() {\n    defer print(\"cleanup ran\")\n    tm := time.timer(3000)\n    _ := tm.recv()\n}\ntest fn t() {\n    parallel {\n        spawn nap()\n    }\n    assert false, \"SWALLOWED\"\n}\n",
+            "import std.time\nfn nap() {\n    defer print(\"cleanup ran\")\n    tm := time.timer(3000)\n    _ := tm.recv()\n}\ntest \"t\" {\n    parallel {\n        spawn nap()\n    }\n    assert false, \"SWALLOWED\"\n}\n",
         );
     {
         let report = run_tests_opts(
@@ -1525,7 +1466,7 @@ fn the_deadline_does_not_truncate_a_defer_whose_recv_can_complete() {
     let d = TmpDir::new();
     let f = d.write(
             "deferrecv_test.chz",
-            "import std.time\nch: Channel[int] = Channel[int](4)\ntest fn t() {\n    defer {\n        print(\"DEFER-ENTERED\")\n        v := ch.recv()\n        print(\"DEFER-RECV {v}\")\n    }\n    ch.send(7)\n    time.sleep_ms(3000)\n}\n",
+            "import std.time\nch: Channel[int] = Channel[int](4)\ntest \"t\" {\n    defer {\n        print(\"DEFER-ENTERED\")\n        v := ch.recv()\n        print(\"DEFER-RECV {v}\")\n    }\n    ch.send(7)\n    time.sleep_ms(3000)\n}\n",
         );
     {
         let report = run_tests_opts(
@@ -1560,7 +1501,7 @@ fn a_test_that_overran_inside_an_uninterruptible_blocking_native_reports_timed_o
     let d = TmpDir::new();
     let f = d.write(
         "blockingoverrun_test.chz",
-        &format!("import std.io\nimport std.process\ntest fn t() {{\n    host_call(\"1\")\n}}\n{HOST_CALL}"),
+        &format!("import std.io\nimport std.process\ntest \"t\" {{\n    host_call(\"1\")\n}}\n{HOST_CALL}"),
     );
     {
         let report = run_tests_timed(&f, 0, 300);
@@ -1592,16 +1533,13 @@ fn a_test_that_overran_inside_an_uninterruptible_blocking_native_reports_timed_o
 fn the_post_hoc_timeout_check_only_upgrades_an_over_cap_pass() {
     let d = TmpDir::new();
 
-    let quick = d.write(
-        "quick_test.chz",
-        "test fn q() {\n    assert 1 + 1 == 2\n}\n",
-    );
+    let quick = d.write("quick_test.chz", "test \"q\" {\n    assert 1 + 1 == 2\n}\n");
     let r = run_tests_timed(&quick, 0, 300);
     assert!(r.passed && r.text.contains("PASS q"), "report:\n{}", r.text);
 
     let slow = d.write(
         "slowuncapped_test.chz",
-        &format!("import std.io\nimport std.process\ntest fn t() {{\n    host_call(\"1\")\n}}\n{HOST_CALL}"),
+        &format!("import std.io\nimport std.process\ntest \"t\" {{\n    host_call(\"1\")\n}}\n{HOST_CALL}"),
     );
     let r = run_tests_timed(&slow, 0, 0);
     assert!(
@@ -1612,7 +1550,7 @@ fn the_post_hoc_timeout_check_only_upgrades_an_over_cap_pass() {
 
     let slow_fail = d.write(
             "slowfail_test.chz",
-            &format!("import std.io\nimport std.process\ntest fn t() {{\n    host_call(\"1\")\n    assert false, \"boom\"\n}}\n{HOST_CALL}"),
+            &format!("import std.io\nimport std.process\ntest \"t\" {{\n    host_call(\"1\")\n    assert false, \"boom\"\n}}\n{HOST_CALL}"),
         );
     let r = run_tests_timed(&slow_fail, 0, 300);
     assert!(
@@ -1637,17 +1575,17 @@ fn a_live_timer_still_delivers_under_a_generous_timeout() {
         // The single-`recv` park: the timer's own deadline is what wakes it.
         (
             "livetimer_test.chz",
-            "import std.time\nfn nap() {\n    tm := time.timer(120)\n    assert tm.recv() == ?()\n}\ntest fn t() {\n    parallel {\n        spawn nap()\n    }\n}\n",
+            "import std.time\nfn nap() {\n    tm := time.timer(120)\n    assert tm.recv() == ?()\n}\ntest \"t\" {\n    parallel {\n        spawn nap()\n    }\n}\n",
         ),
         // The `wait` timer-arm park with NO competing value: the timer arm is taken.
         (
             "livewaittimer_test.chz",
-            "import std.time\nch: Channel[int] = Channel[int](1)\nfn nap() {\n    wait {\n        v := ch.recv() { assert false, \"NOVALUE\" }\n        _ := time.timer(120).recv() {}\n    }\n}\ntest fn t() {\n    parallel {\n        spawn nap()\n    }\n}\n",
+            "import std.time\nch: Channel[int] = Channel[int](1)\nfn nap() {\n    wait {\n        v := ch.recv() { assert false, \"NOVALUE\" }\n        _ := time.timer(120).recv() {}\n    }\n}\ntest \"t\" {\n    parallel {\n        spawn nap()\n    }\n}\n",
         ),
         // W7-14's shape: a sibling value at 30ms must still beat the 3s timer arm.
         (
             "valuebeatstimer_test.chz",
-            "import std.time\nch: Channel[int] = Channel[int](1)\nfn nap() {\n    wait {\n        v := ch.recv() { assert v == ?9 }\n        _ := time.timer(3000).recv() { assert false, \"TIMERWON\" }\n    }\n}\nfn feed() {\n    time.sleep_ms(30)\n    ch.send(9)\n}\ntest fn t() {\n    parallel {\n        spawn nap()\n        spawn feed()\n    }\n}\n",
+            "import std.time\nch: Channel[int] = Channel[int](1)\nfn nap() {\n    wait {\n        v := ch.recv() { assert v == ?9 }\n        _ := time.timer(3000).recv() { assert false, \"TIMERWON\" }\n    }\n}\nfn feed() {\n    time.sleep_ms(30)\n    ch.send(9)\n}\ntest \"t\" {\n    parallel {\n        spawn nap()\n        spawn feed()\n    }\n}\n",
         ),
     ] {
         let d = TmpDir::new();
@@ -1716,7 +1654,7 @@ fn timeout_aborts_a_netpoller_parked_test() {
             "import std.net\n\
                  fn serve(server: net.Listener) {\n    \
                      _ := server.accept()\n}\n\
-                 test fn t() {\n    \
+                 test \"t\" {\n    \
                      match net.listen(\"127.0.0.1:0\") {\n        \
                          ?server {\n            \
                              parallel {\n                \
@@ -1731,7 +1669,7 @@ fn timeout_aborts_a_netpoller_parked_test() {
                      match net.connect(\"192.0.2.1:9\") {\n        \
                          ?s: print(\"CONNECTED\")\n        \
                          !e: print(\"REFUSED\")\n    }\n}\n\
-                 test fn t() {\n    \
+                 test \"t\" {\n    \
                      parallel {\n        \
                          spawn dial()\n    }\n    \
                      assert false, \"SWALLOWED\"\n}\n",
@@ -1805,7 +1743,7 @@ fn a_netpoller_aborted_task_still_runs_its_defers() {
                                      spawn client(addr)\n                    }\n                }\n                \
                              !e: print(\"NOADDR\")\n            }\n        }\n        \
                      !e: print(\"NOLISTEN\")\n    }\n}\n\
-             test fn t() {\n    \
+             test \"t\" {\n    \
                  body()\n    \
                  assert false, \"SWALLOWED\"\n}\n",
     );
@@ -1847,7 +1785,7 @@ fn timeout_join_waits_out_a_job_in_a_host_call() {
              fn uninterruptible() {{\n    \
                  defer: print(\"job defer\")\n    \
                  _ := recover: host_call(\"2\")\n}}\n\
-             test fn t() {{\n    \
+             test \"t\" {{\n    \
                  ex := Executor.new(1)\n    \
                  _ := ex.submit(fn(_): uninterruptible())\n    \
                  ex.shutdown()\n    \
@@ -1890,7 +1828,7 @@ fn a_finished_jobs_output_survives_a_timeout_bail() {
                  print(\"QUICK DONE\")\n}}\n\
              fn slow() {{\n    \
                  r := recover: host_call(\"2\")\n}}\n\
-             test fn t() {{\n    \
+             test \"t\" {{\n    \
                  print(\"BODY OUT\")\n    \
                  ex := Executor.new(1)\n    \
                  ex.submit(fn(_): quick())\n    \
@@ -1938,7 +1876,7 @@ fn a_bailed_join_stops_its_jobs_from_starting_new_work() {
                  fn two_blocking() {{\n    \
                      r1 := recover: host_call(\"1\")\n    \
                      r2 := recover: process.run(\"touch {}\")\n}}\n\
-                 test fn t() {{\n    \
+                 test \"t\" {{\n    \
                      ex := Executor.new(1)\n    \
                      ex.submit(fn(_): two_blocking())\n    \
                      ex.shutdown()\n    \
@@ -1984,7 +1922,7 @@ fn a_tests_pool_is_cancelled_at_its_end_unless_a_defer_joins_it() {
                  fn slow() {{\n    \
                      time.sleep_ms(800)\n    \
                      print(\"job done\")\n}}\n\
-                 test fn t() {{\n    \
+                 test \"t\" {{\n    \
                      ex := Executor.new(1)\n    \
                      ex.submit(fn(_): slow())\n    \
                      {tail}\n}}",
@@ -2048,7 +1986,7 @@ fn timeout_aborts_a_top_level_connect() {
     let f = d.write(
         "netconnecttop_test.chz",
         "import std.net\n\
-             test fn t() {\n    \
+             test \"t\" {\n    \
                  match net.connect(\"192.0.2.1:9\") {\n        \
                      ?s: print(\"CONNECTED\")\n        \
                      !e: print(\"ERR:\" + e.error())\n    }\n    \
@@ -2091,7 +2029,7 @@ fn a_socket_timeout_is_still_catchable_under_a_generous_timeout() {
                  match server.accept(?150) {\n        \
                      ?conn: out.send(\"UNEXPECTED CONNECTION\")\n        \
                      !e: out.send(\"ERR:\" + e.error())\n    }\n}\n\
-             test fn t() {\n    \
+             test \"t\" {\n    \
                  out := Channel[str](1)\n    \
                  match net.listen(\"127.0.0.1:0\") {\n        \
                      ?server {\n            \
@@ -2118,7 +2056,7 @@ fn over_memory_control_passes_under_generous_cap() {
     let d = TmpDir::new();
     let f = d.write(
             "ctl_test.chz",
-            "test fn small() {\n    xs: List[int] = []\n    for i in 0..100 {\n        xs.push(i)\n    }\n    assert xs.len() == 100\n}\n",
+            "test \"small\" {\n    xs: List[int] = []\n    for i in 0..100 {\n        xs.push(i)\n    }\n    assert xs.len() == 100\n}\n",
         );
     let report = run_tests_capped(&f, 100_000_000);
     assert!(report.passed, "report:\n{}", report.text);
@@ -2136,7 +2074,7 @@ fn recover_does_not_catch_over_memory() {
     let d = TmpDir::new();
     let f = d.write(
             "rec_test.chz",
-            "fn boom() -> int {\n    xs: List[List[int]] = []\n    for i in 0..1000000 {\n        xs.push([i])\n    }\n    return 0\n}\ntest fn t() {\n    r := recover: boom()\n    assert true\n}\n",
+            "fn boom() -> int {\n    xs: List[List[int]] = []\n    for i in 0..1000000 {\n        xs.push([i])\n    }\n    return 0\n}\ntest \"t\" {\n    r := recover: boom()\n    assert true\n}\n",
         );
     let report = run_tests_capped(&f, 1_000_000);
     assert!(!report.passed, "report:\n{}", report.text);
@@ -2156,7 +2094,7 @@ fn recover_does_not_catch_over_memory_via_native_reentry() {
     let d = TmpDir::new();
     let f = d.write(
             "recnat_test.chz",
-            "fn grow(x: int) -> int {\n    ys: List[List[int]] = []\n    for j in 0..1000000 {\n        ys.push([j])\n    }\n    return 0\n}\ntest fn t() {\n    r := recover: [1].map(grow)\n    assert true\n}\n",
+            "fn grow(x: int) -> int {\n    ys: List[List[int]] = []\n    for j in 0..1000000 {\n        ys.push([j])\n    }\n    return 0\n}\ntest \"t\" {\n    r := recover: [1].map(grow)\n    assert true\n}\n",
         );
     {
         let report = run_tests_capped(&f, 1_000_000);
@@ -2177,7 +2115,7 @@ fn over_memory_buckets_across_spawn() {
     let d = TmpDir::new();
     let f = d.write(
             "spawnmem_test.chz",
-            "fn runaway() -> int {\n    ys: List[List[int]] = []\n    for j in 0..1000000 {\n        ys.push([j])\n    }\n    return 0\n}\ntest fn t() {\n    parallel {\n        spawn runaway()\n    }\n}\n",
+            "fn runaway() -> int {\n    ys: List[List[int]] = []\n    for j in 0..1000000 {\n        ys.push([j])\n    }\n    return 0\n}\ntest \"t\" {\n    parallel {\n        spawn runaway()\n    }\n}\n",
         );
     {
         let report = run_tests_capped(&f, 1_000_000);
@@ -2205,7 +2143,7 @@ fn over_memory_concurrent_under_cap_passes() {
             \x20   }\n\
             \x20   return ys.len()\n\
             }\n\
-             test fn t() {\n\
+             test \"t\" {\n\
             \x20   parallel {\n\
             \x20       spawn work()\n\
             \x20       spawn work()\n\
@@ -2250,7 +2188,7 @@ fn max_heap_caps_the_run_not_each_task() {
             \x20   }\n\
             \x20   return 0\n\
             }\n\
-             test fn t() {\n\
+             test \"t\" {\n\
             \x20   ready := Channel[int](3)\n\
             \x20   go := Channel[int](3)\n\
             \x20   parallel {\n\
@@ -2296,10 +2234,10 @@ fn over_memory_defer_is_still_capped_during_unwind() {
             \x20       xs.push([i])\n\
             \x20   }\n\
             }\n\
-             test fn trip() {\n\
+             test \"trip\" {\n\
             \x20   leak()\n\
             }\n\
-             test fn defer_was_bounded() {\n\
+             test \"defer_was_bounded\" {\n\
             \x20   assert sentinel.len() == 1\n\
             }\n",
     );
@@ -2328,7 +2266,7 @@ fn a_wait_in_a_max_heap_defer_drain_is_judged() {
     let f = d.write(
         "heapdefer_test.chz",
         "ch: Channel[int] = Channel[int](4)\n\
-             test fn t() {\n\
+             test \"t\" {\n\
             \x20   defer {\n\
             \x20       v := ch.recv()\n\
             \x20       print(\"GOT {v}\")\n\
@@ -2375,7 +2313,7 @@ fn run_timeout_drain(i: usize) -> (String, bool, usize) {
         file,
         &format!(
             "import std.time\nch: Channel[int] = Channel[int](0)\nfn w() {{\n    defer {{\n{body}    }}\n    \
-             time.sleep_ms(60000)\n}}\ntest fn t() {{\n    parallel {{\n        spawn w()\n    }}\n}}\n"
+             time.sleep_ms(60000)\n}}\ntest \"t\" {{\n    parallel {{\n        spawn w()\n    }}\n}}\n"
         ),
     );
     let before = crate::vm::demote_count();
@@ -2436,7 +2374,7 @@ fn a_stuck_timeout_defer_drain_times_out() {
 fn three_test_file(d: &TmpDir) -> PathBuf {
     d.write(
             "abc_test.chz",
-            "test fn alpha() {\n    assert true\n}\ntest fn beta() {\n    assert false, \"boom\"\n}\ntest fn gamma() {\n    assert true\n}\n",
+            "test \"alpha\" {\n    assert true\n}\ntest \"beta\" {\n    assert false, \"boom\"\n}\ntest \"gamma\" {\n    assert true\n}\n",
         )
 }
 
@@ -2446,7 +2384,7 @@ fn three_test_file(d: &TmpDir) -> PathBuf {
 fn four_test_file(d: &TmpDir) -> PathBuf {
     d.write(
             "abcd_test.chz",
-            "test fn alpha() {\n    assert true\n}\ntest fn beta() {\n    assert false, \"boom\"\n}\ntest fn gamma() {\n    assert true\n}\ntest fn delta() {\n    panic(\"kaboom\")\n}\n",
+            "test \"alpha\" {\n    assert true\n}\ntest \"beta\" {\n    assert false, \"boom\"\n}\ntest \"gamma\" {\n    assert true\n}\ntest \"delta\" {\n    panic(\"kaboom\")\n}\n",
         )
 }
 
@@ -2461,7 +2399,7 @@ fn filter_runs_only_matching_and_reports_count() {
     let d = TmpDir::new();
     let f = d.write(
             "abg_test.chz",
-            "test fn alpha() {\n    assert true\n}\ntest fn beta() {\n    assert true\n}\ntest fn gamma() {\n    assert true\n}\n",
+            "test \"alpha\" {\n    assert true\n}\ntest \"beta\" {\n    assert true\n}\ntest \"gamma\" {\n    assert true\n}\n",
         );
     let report = run_tests_opts(&f, opts_with(|o| o.filter = Some("alpha".into())));
     assert!(report.passed, "report:\n{}", report.text);
@@ -2489,7 +2427,7 @@ fn filter_zero_match_is_clear_failure() {
     let d = TmpDir::new();
     let f = d.write(
         "abg2_test.chz",
-        "test fn alpha() {\n    assert true\n}\ntest fn beta() {\n    assert true\n}\n",
+        "test \"alpha\" {\n    assert true\n}\ntest \"beta\" {\n    assert true\n}\n",
     );
     let report = run_tests_opts(&f, opts_with(|o| o.filter = Some("zzz".into())));
     assert!(
@@ -2535,7 +2473,7 @@ fn show_output_is_byte_exact_for_non_utf8_stdout() {
     let d = TmpDir::new();
     let f = d.write(
         "boom_test.chz",
-        "import std.io\ntest fn boom() {\n    print(\"before\")\n    \
+        "import std.io\ntest \"boom\" {\n    print(\"before\")\n    \
              io.stdout().write_bytes(b\"\\xff\\xfe\")\n    assert false\n}\n",
     );
     let report = run_tests_opts(&f, opts_with(|o| o.show_output = true));
@@ -2565,7 +2503,7 @@ fn show_output_surfaces_failing_stdout() {
     let d = TmpDir::new();
     let f = d.write(
         "print_test.chz",
-        "test fn boom() {\n    print(\"hello-debug\")\n    assert false\n}\n",
+        "test \"boom\" {\n    print(\"hello-debug\")\n    assert false\n}\n",
     );
     // Shown by default (cargo, go, pytest), and with the flag too.
     for report in [
@@ -2585,7 +2523,7 @@ fn passing_test_output_shown_only_with_show_output() {
     let d = TmpDir::new();
     let f = d.write(
         "printok_test.chz",
-        "test fn ok() {\n    print(\"secret\")\n    assert true\n}\n",
+        "test \"ok\" {\n    print(\"secret\")\n    assert true\n}\n",
     );
     // Hidden by default; `--show-output` shows it (cargo's flag of the same name).
     let hidden = run_tests(&f);
@@ -2713,7 +2651,7 @@ fn verdict_msg_covers_all_variants() {
 #[test]
 fn verbose_shows_timing_default_does_not() {
     let d = TmpDir::new();
-    let f = d.write("v_test.chz", "test fn quick() {\n    assert true\n}\n");
+    let f = d.write("v_test.chz", "test \"quick\" {\n    assert true\n}\n");
     let verbose = run_tests_opts(&f, opts_with(|o| o.verbosity = Verbosity::Verbose));
     assert!(
         verbose.text.contains("ms"),
@@ -2733,7 +2671,7 @@ fn quiet_renders_dots() {
     let d = TmpDir::new();
     let f = d.write(
         "q_test.chz",
-        "test fn a() {\n    assert true\n}\ntest fn b() {\n    assert false\n}\n",
+        "test \"a\" {\n    assert true\n}\ntest \"b\" {\n    assert false\n}\n",
     );
     let report = run_tests_opts(&f, opts_with(|o| o.verbosity = Verbosity::Quiet));
     assert!(
@@ -2756,7 +2694,7 @@ fn quiet_renders_dots() {
 #[test]
 fn color_absent_under_harness_present_when_forced() {
     let d = TmpDir::new();
-    let f = d.write("col_test.chz", "test fn a() {\n    assert true\n}\n");
+    let f = d.write("col_test.chz", "test \"a\" {\n    assert true\n}\n");
     let plain = run_tests(&f);
     assert!(
         !plain.text.contains("\x1b["),
@@ -2772,79 +2710,11 @@ fn color_absent_under_harness_present_when_forced() {
 }
 
 #[test]
-fn c3_after_each_runs_even_on_failure() {
-    let d = TmpDir::new();
-    // `first` fails; `second` then asserts that after_each STILL ran for `first` (the fixture log
-    // proves it), i.e. after_each fires even when the test method faulted.
-    let src = "\
-struct Suite {
-    log: List[str] = []
-    fn after_each(self) {
-        self.log.push(\"ae\")
-    }
-
-    test fn first(self) {
-        assert false, \"deliberate\"
-    }
-
-    test fn second(self) {
-        # after_each ran once for `first` despite its failure.
-        assert self.log == [\"ae\"], \"after_each must run on failure\"
-    }
-}
-";
-    let f = d.write("ae_test.chz", src);
-    let report = run_tests(&f);
-    assert!(!report.passed, "first must fail; report:\n{}", report.text);
-    assert!(
-        report.text.contains("FAIL Suite::first"),
-        "report:\n{}",
-        report.text
-    );
-    assert!(
-        report.text.contains("PASS Suite::second"),
-        "report:\n{}",
-        report.text
-    );
-}
-
-#[test]
-fn after_all_fault_is_reported_as_its_own_error_row() {
-    let d = TmpDir::new();
-    let f = d.write(
-        "aa_test.chz",
-        "struct S {\n    fn after_all(self) {\n        panic(\"after_all boom\")\n    }\n\n    \
-             test fn one(self) {\n        assert true\n    }\n}\n",
-    );
-    let report = run_tests(&f);
-    assert!(
-        !report.passed,
-        "a faulting after_all must fail the run; report:\n{}",
-        report.text
-    );
-    assert!(
-        report.text.contains("ERROR S::after_all"),
-        "report:\n{}",
-        report.text
-    );
-    assert!(
-        report.text.contains("after_all boom"),
-        "report:\n{}",
-        report.text
-    );
-    assert!(
-        report.text.contains("1 errored"),
-        "report:\n{}",
-        report.text
-    );
-}
-
-#[test]
 fn show_output_surfaces_failing_stderr() {
     let d = TmpDir::new();
     let f = d.write(
         "ep_test.chz",
-        "import std.io\n\ntest fn boom() {\n    io.eprint(\"diag to stderr\")\n    assert false\n}\n",
+        "import std.io\n\ntest \"boom\" {\n    io.eprint(\"diag to stderr\")\n    assert false\n}\n",
     );
     // A failing test's stderr is shown by default, and with the flag too.
     for shown in [
@@ -2860,7 +2730,7 @@ fn show_output_surfaces_failing_stderr() {
     // Control: a passing test leaves stderr_bytes empty even under --show-output.
     let ok = d.write(
         "epok_test.chz",
-        "import std.io\n\ntest fn ok() {\n    io.eprint(\"quiet\")\n    assert true\n}\n",
+        "import std.io\n\ntest \"ok\" {\n    io.eprint(\"quiet\")\n    assert true\n}\n",
     );
     let hidden = run_tests(&ok);
     assert!(
@@ -2881,7 +2751,7 @@ fn json_carries_the_file_level_diagnostic() {
     let d = TmpDir::new();
     let f = d.write(
         "a_test.chz",
-        "x: int = \"s\"\n\ntest fn one() {\n    assert true\n}\n",
+        "x: int = \"s\"\n\ntest \"one\" {\n    assert true\n}\n",
     );
     let report = run_tests_opts(&f, opts_with(|o| o.json = true));
     assert!(
@@ -2920,8 +2790,8 @@ fn a_tests_detached_executor_is_joined_and_its_job_fault_stays_in_its_task() {
     let f = d.write(
         "f7_test.chz",
         "import Executor from std.concurrency.executor\n\nfn boom() -> int {\n    return [1][9]\n}\n\n\
-         test fn t() {\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): boom())\n}\n\n\
-         test fn kept() {\n    ex := Executor.new(1)\n    t := ex.submit(fn(_): boom())\n    ex.shutdown()\n    \
+         test \"t\" {\n    ex := Executor.new(1)\n    _ := ex.submit(fn(_): boom())\n}\n\n\
+         test \"kept\" {\n    ex := Executor.new(1)\n    t := ex.submit(fn(_): boom())\n    ex.shutdown()\n    \
          match t.get() {\n        ?v { assert false, \"value {v}\" }\n        !e { assert e.error().contains(\"index 9 out of bounds (len 1)\") }\n    }\n}\n",
     );
     let report = run_tests(&f);
@@ -2940,8 +2810,8 @@ fn an_executor_created_before_the_first_test_is_not_joined_by_it() {
     let f = d.write(
         "shared_ex_test.chz",
         "import Executor from std.concurrency.executor\n\nex := Executor.new(1)\n\n\
-             test fn one() {\n    ex.submit(fn(_) -> int: 1)\n    assert true\n}\n\n\
-             test fn two() {\n    ex.submit(fn(_) -> int: 2)\n    assert true\n}\n",
+             test \"one\" {\n    ex.submit(fn(_) -> int: 1)\n    assert true\n}\n\n\
+             test \"two\" {\n    ex.submit(fn(_) -> int: 2)\n    assert true\n}\n",
     );
     let report = run_tests(&f);
     assert!(report.passed, "report:\n{}", report.text);
@@ -3016,14 +2886,14 @@ fn a_hard_halt_in_a_defer_is_never_bound_by_recover_at_every_route() {
                 "unwind",
                 format!(
                     "import std.time\nfn owner() {{\n    defer {{\n{}    }}\n    panic(\"own\")\n}}\n\
-                     test fn t() {{\n    _ := recover: owner()\n{reached}}}\n",
+                     test \"t\" {{\n    _ := recover: owner()\n{reached}}}\n",
                     indent(body, 8)
                 ),
             ),
             (
                 "block_panic",
                 format!(
-                    "import std.time\ntest fn t() {{\n    _ := recover {{\n        defer {{\n{}        }}\n        panic(\"own\")\n    }}\n{reached}}}\n",
+                    "import std.time\ntest \"t\" {{\n    _ := recover {{\n        defer {{\n{}        }}\n        panic(\"own\")\n    }}\n{reached}}}\n",
                     indent(body, 12)
                 ),
             ),
@@ -3031,14 +2901,14 @@ fn a_hard_halt_in_a_defer_is_never_bound_by_recover_at_every_route() {
                 "block_try",
                 format!(
                     "import std.time\nfn f() -> int!str {{\n    return !\"e\"\n}}\n\
-                     test fn t() {{\n    _ := recover {{\n        defer {{\n{}        }}\n        x := f()?\n        print(x)\n    }}\n{reached}}}\n",
+                     test \"t\" {{\n    _ := recover {{\n        defer {{\n{}        }}\n        x := f()?\n        print(x)\n    }}\n{reached}}}\n",
                     indent(body, 12)
                 ),
             ),
             (
                 "block_clean",
                 format!(
-                    "import std.time\ntest fn t() {{\n    _ := recover {{\n        defer {{\n{}        }}\n        print(1)\n    }}\n{reached}}}\n",
+                    "import std.time\ntest \"t\" {{\n    _ := recover {{\n        defer {{\n{}        }}\n        print(1)\n    }}\n{reached}}}\n",
                     indent(body, 12)
                 ),
             ),
@@ -3077,7 +2947,7 @@ fn a_defer_fault_before_the_deadline_is_still_caught_by_recover() {
                  defer {\n        \
                      panic(\"cleanup\")\n    }\n    \
                  panic(\"own\")\n}\n\
-             test fn t() {\n    \
+             test \"t\" {\n    \
                  r := recover: owner()\n    \
                  match r {\n        \
                      ?_ { assert false, \"no fault\" }\n        \
@@ -3088,53 +2958,48 @@ fn a_defer_fault_before_the_deadline_is_still_caught_by_recover() {
     assert!(text.contains("PASS t"), "report:\n{text}");
 }
 
-/// Shared setup output (module top-level code, a suite's fields, `before_all`) goes with the first
-/// test row that runs after it; a failed setup's output goes on that failure's row (the file's
-/// `ERROR` line, or the suite's first `ERROR` row), as pytest does. One literal golden per row.
+/// The output of the module's top-level code goes with the first test row that runs after it; what a
+/// test prints before its nested tests goes on its own row; a failed setup's output goes on that
+/// failure's row (the file's `ERROR` line, or the test's). One literal golden per row.
 #[test]
 fn setup_output_goes_to_its_own_row() {
     let d = TmpDir::new();
     let top = "import std.io\nprint(\"module top stdout\")\nio.eprint(\"module top stderr\")\n";
     let init_fault = d.write(
         "init_fault_test.chz",
-        &format!("{top}xs := [1]\ny := xs[3]\n\ntest fn first() {{\n    assert true\n}}\n"),
+        &format!("{top}xs := [1]\ny := xs[3]\n\ntest \"first\" {{\n    assert true\n}}\n"),
     );
-    let ctor_fault = d.write(
-        "ctor_fault_test.chz",
-        "import std.io\n\nfn mk() -> int {\n    print(\"ctor stdout\")\n    \
-             io.eprint(\"ctor stderr\")\n    assert false\n    return 1\n}\n\n\
-         struct S1 {\n    n: int = mk()\n    test fn a(self) {\n        assert true\n    }\n}\n\n\
-         struct S2 {\n    n: int = 0\n    test fn b(self) {\n        assert false\n    }\n}\n",
+    let mk = "import std.io\n\nfn mk() {\n    print(\"setup stdout\")\n    \
+              io.eprint(\"setup stderr\")\n    assert false\n}\n\n";
+    let helper_fault = d.write(
+        "helper_fault_test.chz",
+        &format!(
+            "{mk}test \"outer\" {{\n    print(\"outer own\")\n    test \"a\" {{ mk() }}\n    \
+             test \"b\" {{\n        print(\"b own\")\n        assert false\n    }}\n}}\n"
+        ),
     );
-    let before_all_fault = d.write(
-        "before_all_fault_test.chz",
-        "import std.io\n\nstruct S1 {\n    n: int = 0\n    fn before_all(self) {\n        \
-             print(\"S1 before_all stdout\")\n        io.eprint(\"S1 before_all stderr\")\n        \
-             assert false\n    }\n    fn after_all(self) {\n        print(\"S1 after_all stdout\")\n        \
-             io.eprint(\"S1 after_all stderr\")\n    }\n    test fn a(self) {\n        assert true\n    }\n    \
-             test fn a2(self) {\n        assert true\n    }\n}\n\n\
-         struct S2 {\n    n: int = 0\n    test fn b(self) {\n        print(\"S2 b own\")\n        \
-             assert false\n    }\n}\n",
+    let outer_fault = d.write(
+        "outer_fault_test.chz",
+        &format!(
+            "{mk}test \"outer\" {{\n    mk()\n    test \"a\" {{ }}\n}}\n\n\
+             test \"next\" {{\n    print(\"next own\")\n    assert false\n}}\n"
+        ),
     );
-    let ctor_filtered = d.write(
-        "ctor_filtered_test.chz",
-        "import std.io\n\nfn mk() -> int {\n    print(\"ctor stdout\")\n    \
-             io.eprint(\"ctor stderr\")\n    return 1\n}\n\n\
-         struct S1 {\n    n: int = mk()\n    test fn a(self) {\n        assert true\n    }\n}\n\n\
-         struct S2 {\n    n: int = 0\n    test fn b(self) {\n        print(\"S2 b own\")\n        \
-             assert false\n    }\n}\n",
+    let init_filtered = d.write(
+        "init_filtered_test.chz",
+        &format!("{top}\ntest \"first\" {{ }}\n\ntest \"second\" {{\n    assert false\n}}\n"),
     );
     let init_pass = d.write(
         "init_pass_test.chz",
         &format!(
-            "{top}\ntest fn first() {{\n    assert true\n}}\n\ntest fn second() {{\n    assert false\n}}\n"
+            "{top}\ntest \"first\" {{\n    assert true\n}}\n\ntest \"second\" {{\n    assert false\n}}\n"
         ),
     );
     let (p1, p2, p3, p4, p5) = (
         init_fault.display(),
-        ctor_fault.display(),
-        before_all_fault.display(),
-        ctor_filtered.display(),
+        helper_fault.display(),
+        outer_fault.display(),
+        init_filtered.display(),
         init_pass.display(),
     );
     let rows: Vec<(&str, &PathBuf, RunOpts, String, String)> = vec![
@@ -3149,39 +3014,39 @@ fn setup_output_goes_to_its_own_row() {
             format!("--- captured stderr: (module init) ({p1}) ---\nmodule top stderr\n"),
         ),
         (
-            "2 ctor fails",
-            &ctor_fault,
+            "2 the setup of a nested test fails",
+            &helper_fault,
             RunOpts::default(),
             format!(
-                "ERROR S1::a ({p2}:6:5) suite construction failed: assertion failed\n  \
-                 at mk (called at {p2}:11:14)\n    ctor stdout\n\
-                 FAIL S2::b ({p2}:20:9) assertion failed\n\n\
-                 2 test(s): 0 passed, 1 failed, 1 errored\n"
+                "FAIL outer ({p2}) 2 nested tests did not pass\n    outer own\n  \
+                 FAIL a ({p2}:6:5) assertion failed\n    \
+                 at mk (called at {p2}:11:16)\n      setup stdout\n  \
+                 FAIL b ({p2}:14:9) assertion failed\n      b own\n\n\
+                 3 test(s): 0 passed, 3 failed, 0 errored\n"
             ),
-            format!("--- captured stderr: S1::a ({p2}) ---\nctor stderr\n"),
+            format!("--- captured stderr: outer > a ({p2}) ---\nsetup stderr\n"),
         ),
         (
-            "3 before_all fails",
-            &before_all_fault,
+            "3 the setup before the nested tests fails",
+            &outer_fault,
             RunOpts::default(),
             format!(
-                "ERROR S1::a ({p3}:8:9) before_all failed: assertion failed\n    \
-                 S1 before_all stdout\n\
-                 ERROR S1::a2 ({p3}:8:9) before_all failed: assertion failed\n\
-                 FAIL S2::b ({p3}:26:9) assertion failed\n    S2 b own\n\n\
-                 3 test(s): 0 passed, 1 failed, 2 errored\n"
+                "FAIL outer ({p3}:6:5) assertion failed\n  \
+                 at mk (called at {p3}:10:5)\n    setup stdout\n\
+                 FAIL next ({p3}:16:5) assertion failed\n    next own\n\n\
+                 2 test(s): 0 passed, 2 failed, 0 errored\n"
             ),
-            format!("--- captured stderr: S1::a ({p3}) ---\nS1 before_all stderr\n"),
+            format!("--- captured stderr: outer ({p3}) ---\nsetup stderr\n"),
         ),
         (
-            "4 ctor passes, its suite filtered out",
-            &ctor_filtered,
-            opts_with(|o| o.filter = Some("b".into())),
+            "4 init passes, the first test filtered out",
+            &init_filtered,
+            opts_with(|o| o.filter = Some("second".into())),
             format!(
-                "FAIL S2::b ({p4}:20:9) assertion failed\n    S2 b own\n\n\
+                "FAIL second ({p4}:8:5) assertion failed\n    module top stdout\n\n\
                  1 test(s): 0 passed, 1 failed, 0 errored (1 filtered out)\n"
             ),
-            String::new(),
+            format!("--- captured stderr: second ({p4}) ---\nmodule top stderr\n"),
         ),
         (
             "5 init passes, default",
@@ -3227,7 +3092,7 @@ fn setup_output_goes_to_its_own_row() {
 fn a_row_reports_one_over_memory_per_test() {
     use crate::vm::{RuntimeError, Sourced};
     let d = TmpDir::new();
-    let f = d.write("om_test.chz", "test fn t() {}\n");
+    let f = d.write("om_test.chz", "test \"t\" {}\n");
     let graph = crate::resolver::build_graph(&f).expect("graph");
     let program = crate::compiler::compile_graph(&graph).expect("compile");
     let mut vm = Vm::for_program(Arc::new(program));
@@ -3278,7 +3143,7 @@ fn a_row_reports_one_over_memory_per_test() {
             vec![],
         ),
         (
-            "(b) suite: body own, reap daemon, a later stamp",
+            "(b) body own, reap daemon, a later stamp",
             vec![
                 (Phase::Body, vec![om(Own, 1)]),
                 (Phase::Reap, vec![om(TestDaemon, 3)]),
@@ -3293,12 +3158,12 @@ fn a_row_reports_one_over_memory_per_test() {
             vec![],
         ),
         (
-            "(d) before_each own, reap daemon",
+            "(d) cleanup own, reap daemon",
             vec![
-                (Phase::BeforeEach, vec![om(Own, 1)]),
+                (Phase::Cleanup, vec![om(Own, 1)]),
                 (Phase::Reap, vec![om(TestDaemon, 2)]),
             ],
-            format!("ERROR before_each failed: {cap}"),
+            format!("ERROR cleanup failed: {cap}"),
             vec![],
         ),
         (

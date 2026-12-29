@@ -3,12 +3,12 @@
 # chains: `True == False == False` -> False. Chezzi returns `true` today.
 # Real CPython 3.14: `print(True == False == False)` -> `False`.
 
-test fn bool_eq_chain_matches_cpython() {
+test "bool eq chain matches cpython" {
     assert (true == false == false) == false
 }
 
 # TICKET-077: `0 <= i < n` is the Python idiom this chain exists to support.
-test fn int_chain_matches_the_python_idiom() {
+test "int chain matches the python idiom" {
     i := 2
     n := 5
     assert 0 <= i < n
@@ -16,7 +16,7 @@ test fn int_chain_matches_the_python_idiom() {
 }
 
 # The middle operand of a chain must be evaluated exactly once, like CPython's `1 < f() < 3`.
-test fn chain_evaluates_the_middle_operand_once() {
+test "chain evaluates the middle operand once" {
     seen: List[int] = []
     fn mid(v: int) -> int {
         seen.push(v)
@@ -27,7 +27,7 @@ test fn chain_evaluates_the_middle_operand_once() {
 }
 
 # A chain short-circuits at the first false link — a later operand's call never runs.
-test fn chain_short_circuits_after_a_false_link() {
+test "chain short circuits after a false link" {
     seen: List[int] = []
     fn note(v: int) -> int {
         seen.push(v)

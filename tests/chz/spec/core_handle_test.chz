@@ -10,7 +10,7 @@ import std.time as time
 
 m32_global: Map[str, int] = {"a": 1}
 
-test fn send_then_write_is_seen_by_the_receiver() {
+test "send then write is seen by the receiver" {
     ch := Channel[Map[str, int]](1)
     m := {"a": 1}
     ch.send(m)
@@ -21,7 +21,7 @@ test fn send_then_write_is_seen_by_the_receiver() {
     assert m.len() == 3
 }
 
-test fn try_send_and_try_recv_hold_the_handle() {
+test "try send and try recv hold the handle" {
     ch := Channel[Map[str, int]](1)
     m := {"a": 1}
     ch.try_send(m).unwrap()
@@ -32,7 +32,7 @@ test fn try_send_and_try_recv_hold_the_handle() {
     }
 }
 
-test fn a_wait_send_arm_holds_the_handle() {
+test "a wait send arm holds the handle" {
     ch := Channel[Map[str, int]](1)
     m := {"a": 1}
     wait {
@@ -43,7 +43,7 @@ test fn a_wait_send_arm_holds_the_handle() {
     assert got.len() == 2
 }
 
-test fn a_wait_recv_arm_holds_the_handle() {
+test "a wait recv arm holds the handle" {
     ch := Channel[Map[str, int]](1)
     m := {"a": 1}
     ch.send(m)
@@ -58,7 +58,7 @@ test fn a_wait_recv_arm_holds_the_handle() {
     assert n == 2
 }
 
-test fn for_over_a_channel_holds_the_handle() {
+test "for over a channel holds the handle" {
     ch := Channel[Map[str, int]](1)
     m := {"a": 1}
     ch.send(m)
@@ -69,7 +69,7 @@ test fn for_over_a_channel_holds_the_handle() {
     }
 }
 
-test fn list_of_a_channel_holds_the_handle() {
+test "list of a channel holds the handle" {
     ch := Channel[Map[str, int]](2)
     m := {"a": 1}
     ch.send(m)
@@ -85,7 +85,7 @@ fn m32_take(rv: Channel[Map[str, int]], done: Channel[bool]) {
     done.send(true)
 }
 
-test fn a_rendezvous_hand_off_holds_the_handle() {
+test "a rendezvous hand off holds the handle" {
     rv := Channel[Map[str, int]](0)
     done := Channel[bool](1)
     m := {"a": 1}
@@ -97,7 +97,7 @@ test fn a_rendezvous_hand_off_holds_the_handle() {
     assert m.len() == 2
 }
 
-test fn atomic_init_and_store_hold_the_handle() {
+test "atomic init and store hold the handle" {
     k := {"a": 1}
     a := Atomic(k)
     k["b"] = 2
@@ -108,7 +108,7 @@ test fn atomic_init_and_store_hold_the_handle() {
     assert a.load().len() == 2
 }
 
-test fn atomic_exchange_cas_and_load_hold_the_handle() {
+test "atomic exchange cas and load hold the handle" {
     a := Atomic({"a": 1})
     k2 := {"a": 1}
     old := a.exchange(k2)
@@ -126,7 +126,7 @@ test fn atomic_exchange_cas_and_load_hold_the_handle() {
 }
 
 # The job returns the run's one global (M3.1): its sealed outcome is that object, not a copy.
-test fn a_sealed_task_holds_the_job_value() {
+test "a sealed task holds the job value" {
     ex := Executor.new(1)
     t := ex.submit(fn(_): m32_global)
     ex.shutdown()
@@ -172,7 +172,7 @@ fn m32_swap(root: Shared[M32Pair], b: Shared[int], release: Channel[int]) {
     release.send(1)
 }
 
-test fn a_print_snapshots_an_atomic_before_it_waits() {
+test "a print snapshots an atomic before it waits" {
     b := Shared(1)
     root := Shared(M32Pair(Atomic(["x" + "7"]), b))
     ready := Channel[int](1)
@@ -212,7 +212,7 @@ fn m32_feed(lc: Channel[List[Channel[int]]]) {
     xs[0].send(5)
 }
 
-test fn a_shared_channel_slot_is_no_deadlock() {
+test "a shared channel slot is no deadlock" {
     lc := Channel[List[Channel[int]]](2)
     xs := [Channel[int]()]
     lc.send(xs)

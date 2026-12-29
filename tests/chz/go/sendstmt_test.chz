@@ -2,7 +2,7 @@
 # Test various parsing cases that are a little
 # different now that send is a statement, not an expression.
 
-test fn chanchan() {
+test "chanchan" {
     cc := Channel[Channel[int]](1)
     c := Channel[int](1)
     cc.send(c)
@@ -18,7 +18,7 @@ test fn chanchan() {
     assert c.recv() == ?2, "bad receive"
 }
 
-test fn sendprec() {
+test "sendprec" {
     c := Channel[bool](1)
     c.send(false or true)  # Go: c <- false || true // not a syntax error: same as c <- (false || true)
     assert c.recv() == ?true, "sent false"

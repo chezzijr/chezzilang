@@ -6,7 +6,7 @@
 
 import std.flag as flag
 
-test fn help_after_parse_reports_the_registered_default_not_the_parsed_value() {
+test "help after parse reports the registered default not the parsed value" {
     fs := flag.new()
     _ := fs.int("count", 1, "how many")
     match fs.parse(["--count", "3", "--help"]) {
@@ -15,7 +15,7 @@ test fn help_after_parse_reports_the_registered_default_not_the_parsed_value() {
     }
 }
 
-test fn usage_reports_the_registered_default_for_every_kind_after_a_parse() {
+test "usage reports the registered default for every kind after a parse" {
     fs := flag.new()
     name := fs.str("name", "world", "who")
     count := fs.int("count", 1, "how many")
@@ -33,7 +33,7 @@ test fn usage_reports_the_registered_default_for_every_kind_after_a_parse() {
     assert count.value + 1 == 4 and verbose.value
 }
 
-test fn flags_are_still_parsed_after_the_first_positional() {
+test "flags are still parsed after the first positional" {
     fs := flag.new()
     name := fs.str("name", "world", "who")
     # Measured Go 1.26.6: `Parse` stops at the first non-flag, leaving `name` at "world" and

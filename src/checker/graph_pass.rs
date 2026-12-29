@@ -463,7 +463,7 @@ impl Checker {
                 c.check_prelude_native_bodies(&lm.ast.stmts);
             }
             // M24 — the manifest's `[project] entrypoint = "mod:fn"` names a function the runtime
-            // invokes BY NAME at a fixed arity of ZERO, exactly like a `test fn`. A hidden witness
+            // invokes BY NAME at a fixed arity of ZERO, with no caller. A hidden witness
             // parameter has no call site to come from there, so a bare `chezzi run` would fault at
             // startup after a green check with the hidden arity leaked into the message
             // ("expects 1 argument(s), got 0"). Rejected here, where the name is known.
@@ -507,7 +507,7 @@ impl Checker {
                 // caller's mistake when the caller is the runtime. The hidden witness params are the
                 // M24 one: no call site exists to pin `T`.
                 let declared = decl.map_or(0, |(d, _)| d.params.len());
-                let w = c.stored_witness_params(None, &f);
+                let w = c.stored_witness_params(&f);
                 let cause = if declared > 0 {
                     Some(format!(
                         "it declares {declared} parameter(s), which nothing can supply. Give the entrypoint a nullary signature and read its inputs inside it (e.g. `std.os.args`)"

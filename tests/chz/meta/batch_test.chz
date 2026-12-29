@@ -33,21 +33,21 @@ fn bump(e: std.meta.Expr) -> std.meta.Expr {
     }
 }
 
-test fn a_batch_keeps_each_sites_own_result() {
+test "a batch keeps each sites own result" {
     assert @ten(1) == 10
     assert @ten(2) == 20
     assert @ten(3) == 30
     assert @ten(4) == 40
 }
 
-test fn a_batch_keeps_source_order() {
+test "a batch keeps source order" {
     assert [@id(1), @ten(2), @id(3), @ten(4)] == [1, 20, 3, 40]
 }
 
-test fn interleaved_macros_each_get_their_own_result() {
+test "interleaved macros each get their own result" {
     assert @bump(1) + @ten(2) + @bump(3) + @ten(4) + @bump(5) == 2 + 20 + 4 + 40 + 6
 }
 
-test fn a_macro_called_five_times_in_one_expression_is_batched() {
+test "a macro called five times in one expression is batched" {
     assert [@id(1), @id(2), @id(3), @id(4), @id(5)] == [1, 2, 3, 4, 5]
 }

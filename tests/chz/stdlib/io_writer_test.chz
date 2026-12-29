@@ -34,26 +34,26 @@ fn check(name: str, cap: int, text: str, use_close: bool) {
     }
 }
 
-test fn buffered_flush_persists_after_mid_write_drain() {
+test "buffered flush persists after mid write drain" {
     # 8 bytes into a cap-4 buffer ⇒ mid-write drain, then flush.
     check("flush_drain", 4, "abcdefgh", false)
 }
 
-test fn buffered_close_persists_after_mid_write_drain() {
+test "buffered close persists after mid write drain" {
     check("close_drain", 4, "abcdefgh", true)
 }
 
-test fn buffered_never_filled_still_persists() {
+test "buffered never filled still persists" {
     # Control: the buffer never reached cap — this path always worked, it must stay green.
     check("never_filled", 4, "abc", false)
 }
 
-test fn buffered_exactly_at_cap_persists() {
+test "buffered exactly at cap persists" {
     # The boundary: len == cap passes the block on, so the flush has nothing left.
     check("at_cap", 4, "abcd", true)
 }
 
-test fn buffered_cap1_two_writes_persist() {
+test "buffered cap1 two writes persist" {
     p := scratch("cap1")
     defer fs.remove_file(p)
     match write_then_read(p, 1, "ab", true) {
@@ -62,7 +62,7 @@ test fn buffered_cap1_two_writes_persist() {
     }
 }
 
-test fn nested_buffered_chain_flushes_level_by_level() {
+test "nested buffered chain flushes level by level" {
     # A flush reaches the next writer only (Go `bufio.Writer.Flush`), so the program flushes each
     # level: both when the outer buffer holds the tail (3 < cap 4) and after a block went through.
     p := scratch("nested")
@@ -87,7 +87,7 @@ fn write_then_read2(p: str, inner_cap: int, outer_cap: int, text: str) -> str! {
     return io.read_file(p)
 }
 
-test fn flush_into_a_closed_file_gives_the_error_of_the_file() {
+test "flush into a closed file gives the error of the file" {
     # A flush that provably persisted nothing must NOT report success (that is the W6-1 shape).
     p := scratch("closed_inner")
     defer fs.remove_file(p)
@@ -118,21 +118,21 @@ test fn flush_into_a_closed_file_gives_the_error_of_the_file() {
 # expressible here — and what pins the retype from the in-language side — is the RETURN COUNT on
 # every backing plus the file arm's byte-exactness, which the console arm now matches.
 
-test fn stdout_write_bytes_returns_the_input_length() {
+test "stdout write bytes returns the input length" {
     match io.stdout().write_bytes(b"\xff\xfe") {
         ?n { assert n == 2, "stdout write_bytes returned {n}" }
         !e { assert false, "stdout write_bytes: " + e.error() }
     }
 }
 
-test fn stderr_write_bytes_returns_the_input_length() {
+test "stderr write bytes returns the input length" {
     match io.stderr().write_bytes(b"\xff\xfe") {
         ?n { assert n == 2, "stderr write_bytes returned {n}" }
         !e { assert false, "stderr write_bytes: " + e.error() }
     }
 }
 
-test fn file_write_bytes_round_trips_non_utf8() {
+test "file write bytes round trips non utf8" {
     # The file arm was ALREADY byte-exact; pin it so the sink retype cannot regress it.
     p := scratch("nonutf8")
     defer fs.remove_file(p)
@@ -153,7 +153,7 @@ test fn file_write_bytes_round_trips_non_utf8() {
     }
 }
 
-test fn large_write_bytes_returns_the_full_count() {
+test "large write bytes returns the full count" {
     # Nothing in `write_to_core` can short-write (write_all / an unbounded queue), so the
     # count is the input length at every size — this is the only "partial write" case expressible.
     p := scratch("large")
@@ -179,7 +179,7 @@ test fn large_write_bytes_returns_the_full_count() {
     }
 }
 
-test fn a_write_that_reaches_a_closed_file_gives_its_error_too() {
+test "a write that reaches a closed file gives its error too" {
     p := scratch("closed_inner_w")
     defer fs.remove_file(p)
     match io.create(p) {
@@ -210,7 +210,7 @@ fn unbuffered_round_trip(p: str) -> str! {
     return ?(first + "|" + second)
 }
 
-test fn create_and_append_writes_reach_the_file_before_flush_or_close() {
+test "create and append writes reach the file before flush or close" {
     p := scratch("unbuffered")
     defer fs.remove_file(p)
     match unbuffered_round_trip(p) {

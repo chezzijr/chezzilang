@@ -32,7 +32,7 @@ fn text(r: str?!) -> str {
 }
 
 # Every line length around the block sizes, with each ending, in small and in large chunks.
-test fn a_line_is_the_same_wherever_a_chunk_ends() {
+test "a line is the same wherever a chunk ends" {
     want: List[str] = []
     data := bytearray()
     for n in [0, 1, 255, 256, 257, 3, 0, 4095, 4096, 4097, 9000, 2, 70000, 5, 140000, 1] {
@@ -52,7 +52,7 @@ test fn a_line_is_the_same_wherever_a_chunk_ends() {
     }
 }
 
-test fn bytes_and_lines_mix() {
+test "bytes and lines mix" {
     r := io.BufReader(Drip(b"one\r\ntwo\nthree\nfour", 100))
     assert text(r.read_line()) == "one"
     assert r.read_bytes(2).unwrap() == b"tw"
@@ -62,7 +62,7 @@ test fn bytes_and_lines_mix() {
     assert r.read_bytes(100).unwrap() == b""
 }
 
-test fn a_refused_line_comes_back_as_bytes() {
+test "a refused line comes back as bytes" {
     r := io.BufReader(Drip(b"ok\nA\xffB\nend\n", 100))
     assert text(r.read_line()) == "ok"
     for _ in 0..2 { assert text(r.read_line()).contains("UTF-8") }
@@ -70,7 +70,7 @@ test fn a_refused_line_comes_back_as_bytes() {
     assert text(r.read_line()) == "end"
 }
 
-test fn a_failed_read_loses_nothing() {
+test "a failed read loses nothing" {
     r := io.BufReader(Drip(b"one\ntwo", 2, [2, 6]))
     assert text(r.read_line()) == "!broke"
     assert text(r.read_line()) == "one"

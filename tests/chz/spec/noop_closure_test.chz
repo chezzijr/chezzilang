@@ -3,13 +3,13 @@ fn run(g: fn()) {
     g()
 }
 
-test fn noop_closure_calls_without_effect() {
+test "noop closure calls without effect" {
     f := fn() {}
     f()
     assert true, "reaching here proves the call did not fault"
 }
 
-test fn noop_closure_accepted_where_a_fn_param_is_expected() {
+test "noop closure accepted where a fn param is expected" {
     run(fn() {})
     assert true, "a `fn() {{}}` value satisfies a `fn()` parameter and calls as a no-op"
 }

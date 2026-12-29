@@ -7,7 +7,7 @@
 
 import std.csv
 
-test fn bare_quote_is_kept_literally() {
+test "bare quote is kept literally" {
     # The W7-10 repro. Today: [[a, bc]] / [[a, bcd]] / [[a, bc]].
     assert csv.parse("a,b\"c") == [["a", "b\"c"]], "a,b\"c"
     assert csv.parse("a,b\"c\"d") == [["a", "b\"c\"d"]], "a,b\"c\"d"
@@ -15,13 +15,13 @@ test fn bare_quote_is_kept_literally() {
     assert csv.parse("a,b\"\"c") == [["a", "b\"\"c"]], "a,b\"\"c"
 }
 
-test fn quote_at_field_start_still_opens_a_quoted_field() {
+test "quote at field start still opens a quoted field" {
     # REGRESSION FENCE: these already matched CPython exactly and must not move.
     assert csv.parse("a,\"b\"c") == [["a", "bc"]], "a,\"b\"c"
     assert csv.parse("\"a\"b,c") == [["ab", "c"]], "\"a\"b,c"
 }
 
-test fn rfc4180_quoted_fields_still_work() {
+test "rfc4180 quoted fields still work" {
     assert csv.parse("\"x,y\",z") == [["x,y", "z"]], "embedded comma"
     assert csv.parse("\"l1\nl2\",z") == [["l1\nl2", "z"]], "embedded newline"
     # `""` INSIDE a quoted field is ONE literal quote — do not confuse with the bare-"" case above.
@@ -29,7 +29,7 @@ test fn rfc4180_quoted_fields_still_work() {
     assert csv.parse("a,b\r\nc,d\r\n") == [["a", "b"], ["c", "d"]], "CRLF records"
 }
 
-test fn round_trip_stays_total_for_a_bare_quote_field() {
+test "round trip stays total for a bare quote field" {
     rows := [["b\"c"]]
     assert csv.parse(csv.format(rows)) == rows, "round trip"
     rows2 := [["a", "b\"\"c"], ["x,y", "z"]]

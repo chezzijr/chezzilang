@@ -19,13 +19,13 @@ fn order[T: Num](a: T, b: T) -> List[bool] {
     return [a < b, a <= b, a > b, a >= b, a == b, a != b]
 }
 
-test fn hof_args() {
+test "hof args" {
     assert [-1, 2].map(math.abs) == [1, 2]
     assert [-1.5, 2.0].map(math.abs) == [1.5, 2.0]
     assert [-3, 0, 2].map(math.sign) == [-1, 0, 1]
 }
 
-test fn instantiated_values() {
+test "instantiated values" {
     g := math.abs[int]
     assert g(-3) == 3
     h: fn(float) -> float = math.abs
@@ -35,7 +35,7 @@ test fn instantiated_values() {
     assert app(-1.5) == 1.5
 }
 
-test fn user_num_generic() {
+test "user num generic" {
     assert twice(2) == 4
     assert twice(2.5) == 5.0
     assert arith(7, 2) == [9, 5, 14, 3, 1, -7]
@@ -44,7 +44,7 @@ test fn user_num_generic() {
     assert order(2.5, 2.5) == [false, true, false, true, true, false]
 }
 
-test fn abs_value_crosses_spawn() {
+test "abs value crosses spawn" {
     g := math.abs[int]
     ch := Channel[int](1)
     parallel {

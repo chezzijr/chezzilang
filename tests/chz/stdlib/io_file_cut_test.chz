@@ -24,7 +24,7 @@ struct Faulty(Reader) {
     }
 }
 
-test fn a_fault_of_the_source_inside_a_line_loses_nothing() {
+test "a fault of the source inside a line loses nothing" {
     data := ("a\n" + "b".repeat(50000) + "\nc").encode()
     for boom in [8192, 16384, 40960] {
         # The next call is a line read, or a byte read.
@@ -60,7 +60,7 @@ fn fault_at(at: Channel[()]) {
     panic("stop")
 }
 
-test fn a_cancel_inside_a_line_loses_nothing() {
+test "a cancel inside a line loses nothing" {
     p := fs.make_temp_file("cut", ".txt").unwrap()
     defer fs.remove_file(p)
     a := "a".repeat(8000000)
@@ -84,7 +84,7 @@ fn close_at(f: io.File, at: Channel[()]) {
     _ := f.close()
 }
 
-test fn a_close_during_read_line_is_the_error_of_a_closed_file() {
+test "a close during read line is the error of a closed file" {
     p := fs.make_temp_file("cut", ".txt").unwrap()
     defer fs.remove_file(p)
     io.write_file(p, "some words\n".repeat(400000)).unwrap()

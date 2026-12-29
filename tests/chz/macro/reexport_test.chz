@@ -22,17 +22,17 @@ struct User(Schema) {
     id: int
 }
 
-test fn an_expression_macro_reached_through_a_module() {
+test "an expression macro reached through a module" {
     assert @twice(21) == 42
     assert @double(4) == 8
 }
 
-test fn a_marked_protocol_generates_its_member() {
+test "a marked protocol generates its member" {
     assert Point(1).label() == "Point"
     assert Line(1).label() == "Line"
     assert Plane(1).label() == "Plane"
 }
 
-test fn an_attribute_macro_and_its_schema() {
+test "an attribute macro and its schema" {
     assert json.encode(User(3)) == r"""{"userId":3}"""
 }

@@ -1144,7 +1144,7 @@ fn show_output_is_byte_exact() {
     let t = TmpDir::new();
     let entry = t.write(
         "boom_test.chz",
-        "import std.io\ntest fn boom() {\n    print(\"before\")\n    \
+        "import std.io\ntest \"boom\" {\n    print(\"before\")\n    \
          io.stdout().write_bytes(b\"\\xff\\xfe\")\n    assert false\n}\n",
     );
     let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
@@ -1174,7 +1174,7 @@ fn show_output_is_byte_exact() {
 #[test]
 fn show_output_reports_a_closed_reader() {
     let t = TmpDir::new();
-    let entry = t.write("ok_test.chz", "test fn t() {\n    assert true\n}\n");
+    let entry = t.write("ok_test.chz", "test \"t\" {\n    assert true\n}\n");
     let mut child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .args(["test", "--show-output"])
         .arg(&entry)
@@ -1216,7 +1216,7 @@ fn show_output_reports_failure_on_unwritable_stdout() {
         return; // not Linux — nothing to assert against
     }
     let t = TmpDir::new();
-    let entry = t.write("ok_test.chz", "test fn t() {\n    assert true\n}\n");
+    let entry = t.write("ok_test.chz", "test \"t\" {\n    assert true\n}\n");
     let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .args(["test", "--show-output"])
         .arg(&entry)

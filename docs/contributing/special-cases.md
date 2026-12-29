@@ -325,7 +325,7 @@ Owner direction (2026-10-11): fixes are done outside the pipeline for now.
 - `float` is not Hashable. A Map iterates its `(k, v)` pairs, so `Map.from_iter(m)` copies `m`.
 - Int `/` truncates and `%` follows the dividend (`-7 / 2` is `-3`; CPython `-4`).
 - A present `T?` prints as its bare payload.
-- Types, `import`, `test fn`, `extern`, `native` are top-level only (owner decision).
+- Types, `import`, `extern`, `native` are top-level only (owner decision).
 - Reversed 2026-11-14 (wave 24 F4): an intrinsic hook method is an ordinary method, `(5).str()` is
   `5`, and a same-shaped user protocol (`protocol MyStr { fn str(self) -> str }`) accepts `int`, a
   handle included, through its intrinsic method.

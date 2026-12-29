@@ -5,7 +5,7 @@
 import Iterator from std.iter
 import Shared from std.concurrency
 
-test fn owner_parked_recv_reports_the_child_fault() {
+test "owner parked recv reports the child fault" {
     ch := Channel[int]()
     r := recover {
         parallel {
@@ -21,7 +21,7 @@ test fn owner_parked_recv_reports_the_child_fault() {
     }
 }
 
-test fn owner_parked_wait_reports_the_child_fault() {
+test "owner parked wait reports the child fault" {
     ch := Channel[int]()
     r := recover {
         parallel {
@@ -39,7 +39,7 @@ test fn owner_parked_wait_reports_the_child_fault() {
     }
 }
 
-test fn owner_blocked_bounded_send_reports_the_child_fault() {
+test "owner blocked bounded send reports the child fault" {
     ch := Channel[int](1)
     r := recover {
         parallel {
@@ -62,7 +62,7 @@ fn take(ch: Channel[int]) -> int {
     return v
 }
 
-test fn main_recv_in_a_native_map_callback_with_a_live_sender() {
+test "main recv in a native map callback with a live sender" {
     ch := Channel[int]()
     parallel {
         spawn: ch.send(66)
@@ -70,7 +70,7 @@ test fn main_recv_in_a_native_map_callback_with_a_live_sender() {
     }
 }
 
-test fn main_recv_in_a_shared_update_closure_with_a_live_sender() {
+test "main recv in a shared update closure with a live sender" {
     ch := Channel[int]()
     s := Shared(0)
     parallel {
@@ -80,7 +80,7 @@ test fn main_recv_in_a_shared_update_closure_with_a_live_sender() {
     assert s.get() == 7
 }
 
-test fn main_recv_in_a_generator_resume_with_live_sender() {
+test "main recv in a generator resume with live sender" {
     ch := Channel[int]()
     fn g() -> Iterator[int] {
         while true {

@@ -9,7 +9,7 @@ import ConcurrentList, ConcurrentMap, ConcurrentSet from std.concurrency.collect
 
 # len / at (incl. negative index) / slice. `at` is the SAFE index: out of range is None, never a
 # fault (`[]` is the dangerous one). Same split as `ConcurrentMap.get` below and `Json.at`.
-test fn read_view_indexing() {
+test "read view indexing" {
     box := ConcurrentList(concurrency.RwShared(List.from_iter(1..1001)))   # [1, 2, ..., 1000]
     assert box.len() == 1000
     assert box.at(0) == ?1
@@ -23,7 +23,7 @@ test fn read_view_indexing() {
 }
 
 # for_each: side-effect scan accumulating into an AtomicInt (its own box, no reentrancy).
-test fn read_view_for_each() {
+test "read view for each" {
     box := ConcurrentList(concurrency.RwShared(List.from_iter(1..1001)))
     n := concurrency.AtomicInt(0)
     box.for_each(fn(x): n.add(x))
@@ -31,14 +31,14 @@ test fn read_view_for_each() {
 }
 
 # fold: reduce; R is inferred from the init accumulator (int here).
-test fn read_view_fold_int() {
+test "read view fold int" {
     box := ConcurrentList(concurrency.RwShared(List.from_iter(1..1001)))
     s := box.fold(0, fn(a, x): a + x)
     assert s == 500500
 }
 
 # fold with a str accumulator — proves R is NOT pinned to int (recovered from init).
-test fn read_view_fold_str() {
+test "read view fold str" {
     box := ConcurrentList(concurrency.RwShared(List.from_iter(1..4)))   # [1, 2, 3]
     s := box.fold("", fn(a, x): a + "{x}")
     assert s == "123"
@@ -46,7 +46,7 @@ test fn read_view_fold_str() {
 
 # The real fan-out use case: reduce the shared list from inside a spawned task under parallel.
 # Assert the scalar reduced value (order-insensitive) so M:N output ordering can't flake.
-test fn read_view_fold_under_parallel() {
+test "read view fold under parallel" {
     box := ConcurrentList(concurrency.RwShared(List.from_iter(1..1001)))
     out := concurrency.AtomicInt(0)
     parallel {
@@ -73,7 +73,7 @@ fn nested_first(b: ConcurrentList[int]) -> int {
     }
 }
 
-test fn read_view_nested_read_under_writer() {
+test "read view nested read under writer" {
     box := ConcurrentList(concurrency.RwShared(List.from_iter(1..51)))
     done := concurrency.AtomicInt(0)
     parallel {
@@ -97,7 +97,7 @@ test fn read_view_nested_read_under_writer() {
 # Regression: AB-BA cross-box walk. W1 walks A calling B.set; W2 walks B calling A.set. The pre-fix
 # impl held A's read guard across B.set (blocked on B.write) while W2 held B's read guard across A.set
 # -> mutual M:N deadlock; serial serialises the spawns so it never deadlocks (parity divergence).
-test fn read_view_cross_box_no_deadlock() {
+test "read view cross box no deadlock" {
     a := ConcurrentList(concurrency.RwShared(List.from_iter(1..31)))
     b := ConcurrentList(concurrency.RwShared(List.from_iter(1..31)))
     done := concurrency.AtomicInt(0)
@@ -121,7 +121,7 @@ test fn read_view_cross_box_no_deadlock() {
 # ---- Map[K,V] read-view: len / get_key / has / for_each_entry / fold_entries ----
 
 # len / has (hit + miss) / get_key (a value + None).
-test fn map_read_view_len_has_get() {
+test "map read view len has get" {
     box := ConcurrentMap(concurrency.RwShared({"a": 1, "b": 2, "c": 3}))
     assert box.len() == 3
     assert box.contains("a")
@@ -138,21 +138,21 @@ test fn map_read_view_len_has_get() {
 }
 
 # fold_entries: sum the values. R inferred from the int init.
-test fn map_read_view_fold_entries_sum() {
+test "map read view fold entries sum" {
     box := ConcurrentMap(concurrency.RwShared({"a": 1, "b": 2, "c": 3, "d": 4}))
     s := box.fold_entries(0, fn(a, k, v): a + v)
     assert s == 10
 }
 
 # fold_entries with a str accumulator over keys — proves R is not pinned to V.
-test fn map_read_view_fold_entries_str() {
+test "map read view fold entries str" {
     box := ConcurrentMap(concurrency.RwShared({"x": 10}))
     s := box.fold_entries("", fn(a, k, v): a + k)
     assert s == "x"
 }
 
 # for_each_entry: accumulate values into an AtomicInt (its own box, no reentrancy).
-test fn map_read_view_for_each_entry() {
+test "map read view for each entry" {
     box := ConcurrentMap(concurrency.RwShared({"a": 5, "b": 7, "c": 11}))
     n := concurrency.AtomicInt(0)
     box.for_each_entry(fn(k, v): n.add(v))
@@ -160,7 +160,7 @@ test fn map_read_view_for_each_entry() {
 }
 
 # The fan-out use case: reduce the shared map from inside a spawned task under parallel.
-test fn map_read_view_fold_entries_under_parallel() {
+test "map read view fold entries under parallel" {
     box := ConcurrentMap(concurrency.RwShared({"a": 1, "b": 2, "c": 3, "d": 4, "e": 5}))
     out := concurrency.AtomicInt(0)
     parallel {
@@ -173,20 +173,20 @@ test fn map_read_view_fold_entries_under_parallel() {
 
 # ---- Set[E] read-view: len / contains / for_each / fold ----
 
-test fn set_read_view_len_contains() {
+test "set read view len contains" {
     box := ConcurrentSet(concurrency.RwShared(Set.from_iter([1, 2, 3, 4])))
     assert box.len() == 4
     assert box.contains(3)
     assert not box.contains(99)
 }
 
-test fn set_read_view_fold() {
+test "set read view fold" {
     box := ConcurrentSet(concurrency.RwShared(Set.from_iter([1, 2, 3, 4, 5])))
     s := box.fold(0, fn(a, x): a + x)
     assert s == 15
 }
 
-test fn set_read_view_for_each() {
+test "set read view for each" {
     box := ConcurrentSet(concurrency.RwShared(Set.from_iter([2, 4, 6])))
     n := concurrency.AtomicInt(0)
     box.for_each(fn(x): n.add(x))
@@ -194,7 +194,7 @@ test fn set_read_view_for_each() {
 }
 
 # contains from inside a spawned task under parallel.
-test fn set_read_view_contains_under_parallel() {
+test "set read view contains under parallel" {
     box := ConcurrentSet(concurrency.RwShared(Set.from_iter([10, 20, 30])))
     hit := concurrency.AtomicInt(0)
     parallel {
@@ -211,7 +211,7 @@ test fn set_read_view_contains_under_parallel() {
 # Pre-fix (guard held across the walk / across hash+eq) reliably hangs on M:N; serial serialises spawns
 # so it never deadlocks -> parity divergence. Per-entry/per-probe re-lock makes them complete fast.
 
-test fn map_read_view_nested_read_under_writer() {
+test "map read view nested read under writer" {
     box := ConcurrentMap(concurrency.RwShared({"a": 1, "b": 2, "c": 3}))
     done := concurrency.AtomicInt(0)
     parallel {
@@ -232,7 +232,7 @@ test fn map_read_view_nested_read_under_writer() {
     assert done.load() == 1
 }
 
-test fn map_read_view_get_key_nested_under_writer() {
+test "map read view get key nested under writer" {
     box := ConcurrentMap(concurrency.RwShared({"a": 1, "b": 2, "c": 3}))
     done := concurrency.AtomicInt(0)
     parallel {
@@ -254,7 +254,7 @@ test fn map_read_view_get_key_nested_under_writer() {
     assert done.load() == 1
 }
 
-test fn set_read_view_nested_read_under_writer() {
+test "set read view nested read under writer" {
     box := ConcurrentSet(concurrency.RwShared(Set.from_iter([1, 2, 3, 4, 5])))
     done := concurrency.AtomicInt(0)
     parallel {
@@ -317,7 +317,7 @@ fn cyclic_list() -> List[Cyc] {
     return xs
 }
 
-test fn cyclic_element_at_returns_the_piece_with_its_cycle_intact() {
+test "cyclic element at returns the piece with its cycle intact" {
     box := ConcurrentList(concurrency.RwShared(cyclic_list()))
     match box.at(0) {
         ?e {
@@ -340,7 +340,7 @@ test fn cyclic_element_at_returns_the_piece_with_its_cycle_intact() {
     }
 }
 
-test fn cyclic_element_slice_for_each_fold() {
+test "cyclic element slice for each fold" {
     box := ConcurrentList(concurrency.RwShared(cyclic_list()))
     sliced := box[0..1]
     assert sliced.len() == 1
@@ -351,7 +351,7 @@ test fn cyclic_element_slice_for_each_fold() {
     assert box.fold(0, fn(a, x): a + x.back.len()) == 2
 }
 
-test fn cyclic_map_value_views() {
+test "cyclic map value views" {
     b := CycMap(7, {})
     m := {"k": b}
     b.back = m                 # the value points back at the map that holds it
@@ -372,7 +372,7 @@ test fn cyclic_map_value_views() {
     assert box.fold_entries(0, fn(a, k, v): a + v.back["k"].back["k"].val) == 9
 }
 
-test fn cyclic_set_element_views() {
+test "cyclic set element views" {
     e := CycHash(1, [])
     xs := [e]
     e.back = xs
@@ -390,7 +390,7 @@ test fn cyclic_set_element_views() {
 # and element 1 hit the cell's first-wins dedupe and got `None`:
 #   sl[1]()  ->  runtime error: type None has no method 'len'
 # A view returns the closures by handle and rebuilds nothing, so no map can be poisoned.
-test fn cyclic_slice_shared_map_is_not_poisoned_by_a_piece_that_needs_the_container() {
+test "cyclic slice shared map is not poisoned by a piece that needs the container" {
     xs: List[fn() -> int] = []
     f := fn() -> int: xs.len()
     g := fn() -> int: xs.len() + 100
@@ -404,7 +404,7 @@ test fn cyclic_slice_shared_map_is_not_poisoned_by_a_piece_that_needs_the_contai
 # ADVERSARIAL REVIEW, charge 2 — `slice` is ONE call returning a container, so it shares within itself.
 # That must hold on cyclic data too: `slice` returns the box's elements by handle, so every later
 # piece is the same container, not a private copy.
-test fn cyclic_slice_shares_within_itself_like_get() {
+test "cyclic slice shares within itself like get" {
     a := Cyc(1, [])
     b := Cyc(2, [])
     xs := [a, b]
@@ -427,7 +427,7 @@ test fn cyclic_slice_shares_within_itself_like_get() {
 # depended on element ORDER. Measured against CPython on the same shape:
 #   sl[0].val = 55  ->  sl[1].back[0].val   CPython 55 (`is sl[0]` -> True), Chezzi gave 1.
 # M3.3: `slice` returns the elements by handle, so identity cannot depend on order.
-test fn cyclic_slice_shares_when_only_a_LATER_element_is_cyclic() {
+test "cyclic slice shares when only a LATER element is cyclic" {
     a := Cyc(1, [])
     b := Cyc(2, [])
     xs := [a, b]
@@ -440,7 +440,7 @@ test fn cyclic_slice_shares_when_only_a_LATER_element_is_cyclic() {
 # ADVERSARIAL REVIEW, charge 3 — a `Generator` carried NO wire id (its parked frame could never be a
 # `Backref` target), but it CAN contain one through its backing closure. The first cut read "no id" as
 # "cannot dangle" and handed back the degraded placeholder; the generator then faulted on `None`.
-test fn cyclic_generator_element_rebuilds_against_the_whole_container() {
+test "cyclic generator element rebuilds against the whole container" {
     xs: List[Iterator[int]] = []
     fn g() -> Iterator[int] {
         yield xs.len()
@@ -464,7 +464,7 @@ test fn cyclic_generator_element_rebuilds_against_the_whole_container() {
 # structural `==` on cyclic data trips the depth cap (same as `cyclic_equality_errors_not_crashes`).
 # Asserted as a catchable fault so a future regression back to a host abort is caught here: an abort
 # kills the process instead of failing this test.
-test fn cyclic_set_contains_faults_recoverably_instead_of_aborting() {
+test "cyclic set contains faults recoverably instead of aborting" {
     e := CycHash(1, [])
     xs := [e]
     e.back = xs
@@ -480,7 +480,7 @@ test fn cyclic_set_contains_faults_recoverably_instead_of_aborting() {
 }
 
 # AB-BA cross-box: W1 walks map A calling B.set; W2 walks set B calling A.set.
-test fn map_set_read_view_cross_box_no_deadlock() {
+test "map set read view cross box no deadlock" {
     a := ConcurrentMap(concurrency.RwShared({"a": 1, "b": 2, "c": 3}))
     b := ConcurrentSet(concurrency.RwShared(Set.from_iter([1, 2, 3])))
     done := concurrency.AtomicInt(0)
@@ -506,7 +506,7 @@ test fn map_set_read_view_cross_box_no_deadlock() {
 #     inner = [1]; outer = [inner, inner]
 #     copy.deepcopy(outer) then push through [0]      -> both indices see it (2 2)
 #     two SEPARATE single-element deep copies          -> 2 1
-test fn rwshared_store_dag_alias_survives_get() {
+test "rwshared store dag alias survives get" {
     inner := [1]
     outer := [inner, inner]
     box := ConcurrentList(concurrency.RwShared(outer))
@@ -515,7 +515,7 @@ test fn rwshared_store_dag_alias_survives_get() {
     assert v[0].len() == 2 and v[1].len() == 2
 }
 
-test fn rwshared_for_each_shares_a_dag_alias_within_one_walk() {
+test "rwshared for each shares a dag alias within one walk" {
     inner := [1]
     outer := [inner, inner]
     box := ConcurrentList(concurrency.RwShared(outer))
@@ -527,7 +527,7 @@ test fn rwshared_for_each_shares_a_dag_alias_within_one_walk() {
 }
 
 # M3.3: two `at` calls return the one live element (Go: two reads of one pointer).
-test fn rwshared_at_twice_reads_the_one_object() {
+test "rwshared at twice reads the one object" {
     inner := [1]
     outer := [inner, inner]
     box := ConcurrentList(concurrency.RwShared(outer))
@@ -544,7 +544,7 @@ test fn rwshared_at_twice_reads_the_one_object() {
 # Two map values aliasing one list are ONE object within one `for_each_entry` walk (CPython 3.14.7:
 # copy.deepcopy({1: inner, 2: inner}), push through the first value -> the second sees it).
 # A value cannot alias its OWN key: a map literal copies the key on insert, in plain Chezzi too.
-test fn rwshared_map_values_aliasing_each_other_are_one_object() {
+test "rwshared map values aliasing each other are one object" {
     inner := [1]
     m: Map[int, List[int]] = {1: inner, 2: inner}
     r := ConcurrentMap(concurrency.RwShared(m))

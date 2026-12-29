@@ -175,8 +175,7 @@ fn chezzi_test_cli_honors_chezzi_threads_via_the_worker_count() {
     let dir = std::env::temp_dir().join(format!("chz-threads-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let test_path = dir.join("one_test.chz");
-    std::fs::write(&test_path, "test fn one() {\n    assert true\n}\n")
-        .expect("write test program");
+    std::fs::write(&test_path, "test \"one\" {\n    assert true\n}\n").expect("write test program");
     let run_path = dir.join("one.chz");
     std::fs::write(&run_path, "print(1)\n").expect("write run program");
 
@@ -907,7 +906,7 @@ fn threads_one_serializes_a_cpu_bound_nursery_inside_an_executor_job() {
 /// OBSERVABLE at a worker count the two standing `tests/chz` runs don't cover. `_mark` used to
 /// `trip()` the done-channel before setting the cancel bit, so a task woken by a cascaded
 /// descendant's `done()` could read `cancelled() == false`. Measured on the pre-fix release binary
-/// with `cascaded_done_implies_cancelled`'s 100 rounds (root->mid->leaf, one task parked in
+/// with `cascaded done implies cancelled`'s 100 rounds (root->mid->leaf, one task parked in
 /// `wait { _ := leaf.done().recv() { … } }`): FAILS 5/5 at `CHEZZI_THREADS=8`, 5/5 at `=4`, 5/5 at this host's
 /// 12-core default — but **0/5 at `CHEZZI_THREADS=2`**. `chz_suite_passes` runs the default and
 /// `chz_suite_passes_at_a_second_worker_count` runs `=2`, so on a 1-2 core CI box the default IS 2
@@ -924,11 +923,11 @@ fn cancel_c5_gate_at_eight_workers() {
         tail(&err)
     );
     // The gate is "the C5 test RAN at =8", not merely "the file passed". Without this, deleting or
-    // renaming `cascaded_done_implies_cancelled` leaves this test green and meaningless — the whole
+    // renaming `cascaded done implies cancelled` leaves this test green and meaningless — the whole
     // reason it exists is that `chz_suite_passes` only runs the default and =2, and =2 is
     // structurally blind to the race (measured 0/400 violations at =2 vs 146/400 at =8).
     assert!(
-        out.contains("PASS cascaded_done_implies_cancelled"),
+        out.contains("PASS cascaded done implies cancelled"),
         "the C5 cascade test must actually run at CHEZZI_THREADS=8\n--- stdout ---\n{}",
         tail(&out)
     );
@@ -2431,7 +2430,7 @@ mod fail_lines_tests {
     #[test]
     fn extracts_full_fail_record_including_wrapped_message() {
         let report = "PASS a (f.chz)\n\
-                       FAIL parse_large_string_is_not_quadratic (tests/chz/stdlib/json_test.chz:32:5) assertion failed:\n\
+                       FAIL parse large string is not quadratic (tests/chz/stdlib/json_test.chz:32:5) assertion failed:\n\
                        json.parse(150000-char string) took 2.1s, expected < 2.0s\n\
                        (2.1 < 2.0)\n\
                        PASS b (f.chz)\n\
@@ -2439,7 +2438,7 @@ mod fail_lines_tests {
                        915 test(s): 914 passed, 1 failed, 0 errored\n";
         let got = fail_lines(report);
         assert!(
-            got.contains("FAIL parse_large_string_is_not_quadratic (tests/chz/stdlib/json_test.chz:32:5) assertion failed:"),
+            got.contains("FAIL parse large string is not quadratic (tests/chz/stdlib/json_test.chz:32:5) assertion failed:"),
             "got:\n{got}"
         );
         assert!(

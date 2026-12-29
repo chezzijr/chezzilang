@@ -2,7 +2,7 @@
 # outright at check time — the `#` alternate form, `g`/`G` general float, `=` sign-aware fill, and
 # a leading-space (or explicit `-`) sign.
 
-test fn alternate_form_matches_cpython() {
+test "alternate form matches cpython" {
     assert "{255:#x}" == "0xff"
     assert "{255:#o}" == "0o377"
     assert "{255:#b}" == "0b11111111"
@@ -10,7 +10,7 @@ test fn alternate_form_matches_cpython() {
     assert "{255:#010x}" == "0x000000ff"
 }
 
-test fn general_format_matches_cpython() {
+test "general format matches cpython" {
     assert "{1234.5:g}" == "1234.5"
     assert "{1234567.0:g}" == "1.23457e+06"
     assert "{1e-05:g}" == "1e-05"
@@ -18,7 +18,7 @@ test fn general_format_matches_cpython() {
     assert "{255:#g}" == "255.000"
 }
 
-test fn pad_align_matches_cpython() {
+test "pad align matches cpython" {
     assert "{42:=10}" == "        42"
     assert "{-42:=10}" == "-       42"
     assert "{42:=+10}" == "+       42"
@@ -28,14 +28,14 @@ test fn pad_align_matches_cpython() {
     assert "{1000:*=08,}" == "***1,000"
 }
 
-test fn space_sign_matches_cpython() {
+test "space sign matches cpython" {
     assert "{42: d}" == " 42"
     assert "{-42: d}" == "-42"
     assert "{1.5: .2f}" == " 1.50"
     assert "{-42: 010}" == "-000000042"
 }
 
-test fn non_finite_forms_keep_their_shape() {
+test "non finite forms keep their shape" {
     zero := 0.0
     big := 1.0 / zero
     assert "{big:#f}" == "inf"
@@ -45,7 +45,7 @@ test fn non_finite_forms_keep_their_shape() {
     assert "{big:=10}" == "       inf"
 }
 
-test fn fixed_point_f_matches_cpython() {
+test "fixed point f matches cpython" {
     x := 2.5
     big := 1e16
     tiny := 1e-7
@@ -57,7 +57,7 @@ test fn fixed_point_f_matches_cpython() {
     assert "{100.0:.6}" == "100.0"
 }
 
-test fn zero_flag_survives_align_matches_cpython() {
+test "zero flag survives align matches cpython" {
     n := 42
     assert "{n:>08}" == "00000042"
     assert "{n:08}" == "00000042"

@@ -36,7 +36,7 @@ fn num(r: int!) -> str {
     }
 }
 
-test fn a_write_lands_after_the_bytes_the_program_read() {
+test "a write lands after the bytes the program read" {
     p := make("bytes", b"hello world").unwrap()
     defer fs.remove_file(p)
     f := io.open_rw(p).unwrap()
@@ -48,7 +48,7 @@ test fn a_write_lands_after_the_bytes_the_program_read() {
     assert io.read_bytes(p).unwrap() == b"helloXXorld"
 }
 
-test fn a_write_lands_after_the_line_the_program_read() {
+test "a write lands after the line the program read" {
     p := make("line", b"one\ntwo\nthree\n").unwrap()
     defer fs.remove_file(p)
     f := io.open_rw(p).unwrap()
@@ -59,7 +59,7 @@ test fn a_write_lands_after_the_line_the_program_read() {
     assert io.read_bytes(p).unwrap() == b"one\nTWo\nthree\n"
 }
 
-test fn a_write_after_a_refused_line_lands_at_its_start() {
+test "a write after a refused line lands at its start" {
     p := make("refused", b"ok\nA\xffB\nend\n").unwrap()
     defer fs.remove_file(p)
     f := io.open_rw(p).unwrap()
@@ -74,7 +74,7 @@ test fn a_write_after_a_refused_line_lands_at_its_start() {
     assert io.read_bytes(p).unwrap() == b"ok\nxyz\nend\n"
 }
 
-test fn a_part_drained_refused_line_counts_from_the_drain() {
+test "a part drained refused line counts from the drain" {
     p := make("drained", b"A\xffB\nend\n").unwrap()
     defer fs.remove_file(p)
     f := io.open_rw(p).unwrap()
@@ -86,7 +86,7 @@ test fn a_part_drained_refused_line_counts_from_the_drain() {
     assert io.read_bytes(p).unwrap() == b"A\xffC\nend\n"
 }
 
-test fn seek_then_write() {
+test "seek then write" {
     p := make("seek", b"0123456789").unwrap()
     defer fs.remove_file(p)
     f := io.open_rw(p).unwrap()
@@ -99,7 +99,7 @@ test fn seek_then_write() {
     assert io.read_bytes(p).unwrap() == b"X1234567ab"
 }
 
-test fn an_empty_write_moves_nothing() {
+test "an empty write moves nothing" {
     p := make("empty", b"abc").unwrap()
     defer fs.remove_file(p)
     f := io.open_rw(p).unwrap()
@@ -110,7 +110,7 @@ test fn an_empty_write_moves_nothing() {
     assert io.read_bytes(p).unwrap() == b"abc"
 }
 
-test fn open_rw_does_not_make_a_file() {
+test "open rw does not make a file" {
     p := scratch("missing")
     match io.open_rw(p) {
         ?_ { assert false, "opened a file that does not exist" }
@@ -119,7 +119,7 @@ test fn open_rw_does_not_make_a_file() {
     assert not fs.exists(p)
 }
 
-test fn a_write_on_open_is_an_error_and_loses_no_bytes() {
+test "a write on open is an error and loses no bytes" {
     p := make("ro", b"one\ntwo\n").unwrap()
     defer fs.remove_file(p)
     f := io.open(p).unwrap()
@@ -139,7 +139,7 @@ fn refuses_reads(f: io.File, what: str) {
     assert "{l}".contains("Bad file descriptor"), what + ": lines {l}"
 }
 
-test fn a_read_on_a_write_handle_is_an_error() {
+test "a read on a write handle is an error" {
     p := scratch("wo")
     defer fs.remove_file(p)
     c := io.create(p).unwrap()
@@ -155,12 +155,12 @@ test fn a_read_on_a_write_handle_is_an_error() {
     refuses_reads(io.stderr(), "stderr")
 }
 
-test fn a_console_stream_has_no_position() {
+test "a console stream has no position" {
     assert num(io.stdout().seek(0)).contains("Illegal seek"), num(io.stdout().seek(0))
     assert num(io.stderr().tell()).contains("Illegal seek"), num(io.stderr().tell())
 }
 
-test fn a_closed_file_refuses_both_directions() {
+test "a closed file refuses both directions" {
     p := make("closed", b"abc").unwrap()
     defer fs.remove_file(p)
     f := io.open_rw(p).unwrap()
@@ -177,7 +177,7 @@ fn read_into(f: io.File, out: Channel[str]) {
 
 # A FIFO has two independent directions: a read that waits for data must not hold back the write
 # that sends it (Go `os.File` on an `O_RDWR` FIFO: the same).
-test fn a_write_passes_a_read_that_waits_on_the_same_fifo() {
+test "a write passes a read that waits on the same fifo" {
     p := scratch("fifo")
     process.run("mkfifo " + p).unwrap()
     defer fs.remove_file(p)
@@ -208,7 +208,7 @@ fn read_two(f: io.File, out: Channel[bytes]) {
 
 # A FIFO gives what is there, as every other stream (Go `os.File.Read`): a read that waited for all
 # of `n` would hold the bytes back until the writer closes, and here it never does.
-test fn read_bytes_on_a_fifo_gives_what_is_there() {
+test "read bytes on a fifo gives what is there" {
     p := scratch("fifo_short")
     process.run("mkfifo " + p).unwrap()
     defer fs.remove_file(p)
@@ -228,7 +228,7 @@ test fn read_bytes_on_a_fifo_gives_what_is_there() {
 }
 
 # A file on disk still gives `n` bytes, also past what a read_line took ahead.
-test fn read_bytes_on_a_disk_file_gives_n_bytes() {
+test "read bytes on a disk file gives n bytes" {
     p := make("full", b"line\n" + "x".repeat(200000).encode()).unwrap()
     defer fs.remove_file(p)
     f := io.open(p).unwrap()
@@ -276,7 +276,7 @@ fn close_ends(name: str, open: fn(str) -> io.File, op: fn(io.File, Channel[str])
 
 # Go `os.File`: Close ends a Read or a Write of the same file that waits on a FIFO. Without it the
 # close waits for the read, and the read for a byte that nobody sends.
-test fn a_close_ends_a_call_that_waits_on_a_fifo() {
+test "a close ends a call that waits on a fifo" {
     rw := fn(p: str) -> io.File: io.open_rw(p).unwrap()
     r := fn(p: str) -> io.File: io.open(p).unwrap()
     w := fn(p: str) -> io.File: io.create(p).unwrap()
@@ -289,7 +289,7 @@ test fn a_close_ends_a_call_that_waits_on_a_fifo() {
 }
 
 # Both reads wait on one byte. The one that loses it must go on waiting for the close too.
-test fn a_close_ends_a_read_whose_byte_another_handle_took() {
+test "a close ends a read whose byte another handle took" {
     p := scratch("two")
     process.run("mkfifo " + p).unwrap()
     defer fs.remove_file(p)
@@ -313,7 +313,7 @@ test fn a_close_ends_a_read_whose_byte_another_handle_took() {
 }
 
 # The lines read ahead shift a relative seek, and the shift must not overflow.
-test fn a_relative_seek_far_before_the_start_is_an_error() {
+test "a relative seek far before the start is an error" {
     p := fs.make_temp_file("seek", ".txt").unwrap()
     defer fs.remove_file(p)
     io.write_file(p, "a\nb\nc\n").unwrap()

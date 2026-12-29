@@ -110,7 +110,7 @@ pub const KNOWN_TARGETS: &[KnownTarget] = &[
     KnownTarget {
         file_name: "regex_test.chz",
         row: "W15-5",
-        reason: "find_all_text_extraction_over_a_million_tokens_is_not_too_slow's wall-clock ratio gate flakes under sweep CPU contention (measured 1/10 unseeded under load)",
+        reason: "find all text extraction over a million tokens is not too slow's wall-clock ratio gate flakes under sweep CPU contention (measured 1/10 unseeded under load)",
     },
     KnownTarget {
         file_name: "nested_nursery_open_outer_body_test.chz",
@@ -282,7 +282,7 @@ const BASELINE_REPS: usize = 5;
 /// Measure a target's baseline on the fixed binary: `BASELINE_REPS` unseeded runs, ALL at
 /// `threads` — the same worker count as the job this baseline will judge. Judging a `threads=0` job
 /// against a baseline measured at T=1/T=2 is comparing it to a different program run (review
-/// blocking finding, 2026-09-22: `regex_test.chz`'s `find_all_text_extraction_over_a_million_tokens_is_not_too_slow`
+/// blocking finding, 2026-09-22: `regex_test.chz`'s `find all text extraction over a million tokens is not too slow`
 /// is a wall-clock ratio gate that only flakes under contention, and a baseline taken at the wrong
 /// count could hide or invent that flake). `BaselineOutcome::Unstable` when any run times out or
 /// panics, or when any exit code differs from the first — such a target is printed as `UNSTABLE` by

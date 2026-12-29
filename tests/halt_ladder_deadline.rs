@@ -53,7 +53,7 @@ fn run_test_file_at(name: &str, src: &str, flag: &str, threads: Option<&str>) ->
 }
 
 const J_LEAK: &str = r#"import std.time
-test fn a_first() {
+test "a_first" {
     parallel {
         spawn {
             time.sleep_ms(1000)
@@ -61,7 +61,7 @@ test fn a_first() {
         time.sleep_ms(1000)
     }
 }
-test fn b_sleep_ok() {
+test "b_sleep_ok" {
     time.sleep_ms(10)
 }
 "#;
@@ -73,7 +73,7 @@ fn r(n: int) -> int {
     got_ch := ch.recv() else: panic("ch closed")
     return got_ch
 }
-test fn t() {
+test "t" {
     parallel {
         spawn {
             _ := [0].map(r)
@@ -158,7 +158,7 @@ fn every_wait_kind_reports_the_halt_that_lands_first() {
                 let holder = if *op == "guard" { GUARD_HOLDER } else { "" };
                 let call = call.replace("{op}", op);
                 let src = format!(
-                    "{GRID_HDR}test fn t() {{\n    parallel {{\n{holder}        spawn {{\n            {call}\n        }}\n        spawn {{\n{sib}\n        }}\n    }}\n}}"
+                    "{GRID_HDR}test \"t\" {{\n    parallel {{\n{holder}        spawn {{\n            {call}\n        }}\n        spawn {{\n{sib}\n        }}\n    }}\n}}"
                 );
                 let got = run_test_file(&format!("grid-{halt}-{op}-{ctx}"), &src, ms);
                 if !got.contains(want) || got.contains("LATE") {
@@ -178,7 +178,7 @@ fn every_wait_kind_reports_the_halt_that_lands_first() {
 /// A timed-out test whose child sits in a `defer` that blocks forever on a `recv` nobody can send.
 const DEFER_FOREVER: &str = r#"import std.time
 ch := Channel[int](0)
-test fn a_first() {
+test "a_first" {
     parallel {
         spawn {
             defer {
@@ -189,7 +189,7 @@ test fn a_first() {
         time.sleep_ms(1000)
     }
 }
-test fn b_sleep_ok() {
+test "b_sleep_ok" {
     time.sleep_ms(10)
 }
 "#;
@@ -198,7 +198,7 @@ test fn b_sleep_ok() {
 const HOST_CALL_CHILD: &str = r#"import std.io
 import std.process
 import std.time
-test fn a_first() {
+test "a_first" {
     parallel {
         spawn {
             host_call("3")
@@ -206,7 +206,7 @@ test fn a_first() {
         time.sleep_ms(1000)
     }
 }
-test fn b_sleep_ok() {
+test "b_sleep_ok" {
     time.sleep_ms(10)
 }
 "#;
@@ -246,7 +246,7 @@ fn kid(tag: str, up: Channel[int], gate: Channel[int]) {
         time.sleep_ms(1)
     }
 }
-test fn a_timeout_inside_the_inner_level() {
+test "a_timeout_inside_the_inner_level" {
     up := Channel[int](2)
     g1 := Channel[int](1)
     g2 := Channel[int](1)
@@ -270,7 +270,7 @@ test fn a_timeout_inside_the_inner_level() {
         }
     }
 }
-test fn b_after() {
+test "b_after" {
     print("after")
 }
 "#;
@@ -342,7 +342,7 @@ fn faulty(go: Channel[int]) {
     _ := go.recv()
     panic("sib")
 }
-test fn a_halt_in_a_cancelled_task() {
+test "a_halt_in_a_cancelled_task" {
     log := Shared("")
     defer {
         print("log {log.get()}")
@@ -357,21 +357,21 @@ test fn a_halt_in_a_cancelled_task() {
     assert "{r}" == "!sib", "{r}"
 @CHECK@
 }
-test fn b_after() {
+test "b_after" {
     print("after")
 }
 "#;
 /// `--timeout`: the offloaded sleep ends with the halt while `victim` is cancelled, so the
 /// worker loop's hard-halt arm unwinds through `Vm::unwind_halt` (`UnwindThen::Bypass { report:
 /// true }`, its `defer`s drained on frames) and leaves both levels there. The run-wide halt also ends the
-/// kids, so their letters are stripped (measured: `C` in 1 of 7 T=2 runs). The test fn then sleeps
+/// kids, so their letters are stripped (measured: `C` in 1 of 7 T=2 runs). The test then sleeps
 /// in a loop, so the deadline, already past, ends it: a test that returned here took 300 or 301 ms,
 /// which the runner reports as `PASS` or `TIMED-OUT` by the millisecond.
 const TIMEOUT_HALT: &str = "                time.sleep_ms(60000)";
 const TIMEOUT_CHECK: &str = "    assert log.get().replace(\"C\", \"\").replace(\"c\", \"\") == \"B1B2b\", log.get()\n    print(\"checked\")\n    while true {\n        time.sleep_ms(1)\n    }";
 /// `--max-heap`: the abort ends the test from a cancelled task too (plan 2026-12-26, owner
 /// decision), and the level leave goes on: `B2`, the inner abort (`C`), `b`, the outer abort (`c`).
-/// The cut test fn's own `defer` prints the log.
+/// The cut test's own `defer` prints the log.
 const HEAP_HALT: &str = "                xs: List[str] = []\n                i := 0\n                while true {\n                    xs.push(\"{i} abcdefghijklmnopqrstuvwxyz0123456789abcd\")\n                    i += 1\n                }";
 const HEAP_CHECK: &str = "    assert false, \"ran past the abort\"";
 
@@ -415,13 +415,13 @@ fn a_timed_out_call_leaves_no_child_and_no_signal_handler() {
 import std.os
 import std.process
 import std.time
-test fn a_run() {
+test "a_run" {
     _ := process.run_args("sleep", ["9"])
 }
-test fn b_call() {
+test "b_call" {
     _ := process.call("sleep", ["9"])
 }
-test fn c_after() {
+test "c_after" {
     # The end of a killed child is seen a moment later.
     children := "?"
     while children != "" {

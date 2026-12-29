@@ -1,6 +1,6 @@
 # `tests/chz/` — native Chezzi test suite
 
-Behavior tests written **in Chezzi**, using the language's own `test fn` + `assert` (M20). This is
+Behavior tests written **in Chezzi**, using the language's own `test "name" { }` + `assert`. This is
 the dedicated home for dogfooded behavior specs — kept separate from `examples/` (which holds
 print-and-golden demo programs, `*.chz` + `*.expected`).
 
@@ -9,7 +9,7 @@ print-and-golden demo programs, `*.chz` + `*.expected`).
 - `spec/` — language behavior (list/str/map/set/control-flow/…), ported from the Rust string-goldens
   in `src/vm/tests.rs` and `src/vm/golden_tests.rs`.
 - `stdlib/` — stdlib module behavior (math/encoding/crypto/…), ported from `src/native/*`.
-- `suites/` — `struct`-based test suites with lifecycle hooks + shared fixtures.
+- `suites/` — nested tests, and grids over many cases.
 - `go/` — ports of ancestor test suites (Go `test/chan`): faithful, one file per source file, the
   source's license in the dir's `NOTICE`.
 
@@ -60,6 +60,5 @@ comparisons and fault-message checks port here; the rest stays in Rust.
 
 ## Adding tests
 
-Mirror an existing file. Free tests: `test fn name(): assert <expr>[, "msg"]`. Suites: a `struct`
-with `test fn name(self)` methods + optional `before_all`/`after_all`/`before_each`/`after_each`
-hooks — see `suites/suite_test.chz`. Keep every assertion a deterministic value comparison.
+Mirror an existing file. A test is `test "name" { assert <expr>[, "msg"] }`. Setup is a function
+that registers its `cleanup` — see `suites/nested_test.chz`. Keep every assertion a deterministic value comparison.

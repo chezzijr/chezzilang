@@ -71,7 +71,7 @@ struct BothListed(Base, Schema) {
     }
 }
 
-test fn a_generated_parent_member_is_callable() {
+test "a generated parent member is callable" {
     assert BothListed.tag() == "tagged"
     assert BothListed.shape() == "shaped"
 }
@@ -93,7 +93,7 @@ struct User(P1, P2) {
     n: int
 }
 
-test fn the_first_listed_protocol_wins_a_shared_member() {
+test "the first listed protocol wins a shared member" {
     assert User.which() == 1
 }
 
@@ -122,7 +122,7 @@ struct Chain(C, B, A) {
     n: int
 }
 
-test fn every_listed_level_generates_its_member() {
+test "every listed level generates its member" {
     assert Chain.c_member() == "c"
     assert Chain.b_member() == "b"
     assert Chain.a_member() == "a"
@@ -137,6 +137,6 @@ struct Custom(Base) {
     }
 }
 
-test fn a_user_written_member_wins_over_the_generated_parent() {
+test "a user written member wins over the generated parent" {
     assert Custom.tag() == "custom"
 }

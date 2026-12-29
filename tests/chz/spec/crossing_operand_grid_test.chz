@@ -124,7 +124,7 @@ fn t189_mk() -> T189C {
 
 # ---- spawn f() ----
 
-test fn grid_policy_r1_fn_fresh_literal() {
+test "grid policy r1 fn fresh literal" {
     out := Channel[str](4)
     parallel {
         spawn t189_w([1], out)
@@ -132,7 +132,7 @@ test fn grid_policy_r1_fn_fresh_literal() {
     assert out.recv() == ?"ok 2"
 }
 
-test fn grid_policy_r2_fn_copy() {
+test "grid policy r2 fn copy" {
     xs := [1]
     out := Channel[str](4)
     parallel {
@@ -142,7 +142,7 @@ test fn grid_policy_r2_fn_copy() {
     assert xs == [1]
 }
 
-test fn grid_policy_r3_fn_call_result() {
+test "grid policy r3 fn call result" {
     xs := [1]
     out := Channel[str](4)
     parallel {
@@ -152,7 +152,7 @@ test fn grid_policy_r3_fn_call_result() {
     assert xs == [1, 3]
 }
 
-test fn grid_policy_r4_fn_fresh_holding_named() {
+test "grid policy r4 fn fresh holding named" {
     xs := [1]
     out := Channel[str](4)
     parallel {
@@ -163,7 +163,7 @@ test fn grid_policy_r4_fn_fresh_holding_named() {
     assert xs == [1, 3]
 }
 
-test fn grid_policy_r5_fn_keyword_fresh() {
+test "grid policy r5 fn keyword fresh" {
     out := Channel[str](4)
     parallel {
         spawn t189_w(out=out, xs=[1])
@@ -171,7 +171,7 @@ test fn grid_policy_r5_fn_keyword_fresh() {
     assert out.recv() == ?"ok 2"
 }
 
-test fn grid_policy_r6_fn_default_fill() {
+test "grid policy r6 fn default fill" {
     out := Channel[str](4)
     parallel {
         spawn t189_dflt(out)
@@ -179,7 +179,7 @@ test fn grid_policy_r6_fn_default_fill() {
     assert out.recv() == ?"ok 1"
 }
 
-test fn grid_policy_r7_fn_variadic() {
+test "grid policy r7 fn variadic" {
     out := Channel[str](4)
     parallel {
         spawn t189_pack(out, 1, 2)
@@ -191,7 +191,7 @@ fn t189_pack_elem(out: Channel[str], ...rest: List[int]) {
     out.send(t189_try(rest[0]))
 }
 
-test fn grid_policy_r8_fn_variadic_element_named() {
+test "grid policy r8 fn variadic element named" {
     # The pack list is fresh; its NAMED element is the parent's list.
     xs := [1]
     out := Channel[str](4)
@@ -208,7 +208,7 @@ fn t189_rebind(ys: List[int], out: Channel[str]) {
     out.send("ok {ys.len()}")
 }
 
-test fn grid_policy_r23_fn_rebound_param() {
+test "grid policy r23 fn rebound param" {
     xs := [1]
     out := Channel[str](4)
     parallel {
@@ -228,7 +228,7 @@ fn t189_dprov(out: Channel[str], acc: List[int] = t189_dg_get()) {
     out.send(t189_try(acc))
 }
 
-test fn grid_policy_r53_fn_provider_default_is_the_global() {
+test "grid policy r53 fn provider default is the global" {
     # A provider default is a call result: here the parent's global itself.
     out := Channel[str](4)
     parallel {
@@ -238,7 +238,7 @@ test fn grid_policy_r53_fn_provider_default_is_the_global() {
     assert t189_dg == [1, 3]
 }
 
-test fn grid_policy_r14_fn_conditional_named() {
+test "grid policy r14 fn conditional named" {
     xs := [1]
     out := Channel[str](4)
     parallel {
@@ -248,7 +248,7 @@ test fn grid_policy_r14_fn_conditional_named() {
     assert xs == [1, 3]
 }
 
-test fn grid_policy_r15_fn_conditional_fresh() {
+test "grid policy r15 fn conditional fresh" {
     out := Channel[str](4)
     parallel {
         spawn t189_cond([1], out, true)
@@ -258,7 +258,7 @@ test fn grid_policy_r15_fn_conditional_fresh() {
 
 # ---- spawn obj.m() ----
 
-test fn grid_policy_r13_method_fresh_literal() {
+test "grid policy r13 method fresh literal" {
     r := T189R(n=1)
     out := Channel[str](4)
     parallel {
@@ -267,7 +267,7 @@ test fn grid_policy_r13_method_fresh_literal() {
     assert out.recv() == ?"ok 2"
 }
 
-test fn grid_policy_r24_method_default_fill() {
+test "grid policy r24 method default fill" {
     r := T189R(n=1)
     out := Channel[str](4)
     parallel {
@@ -276,7 +276,7 @@ test fn grid_policy_r24_method_default_fill() {
     assert out.recv() == ?"ok 1"
 }
 
-test fn grid_policy_r25_method_variadic() {
+test "grid policy r25 method variadic" {
     r := T189R(n=1)
     out := Channel[str](4)
     parallel {
@@ -285,7 +285,7 @@ test fn grid_policy_r25_method_variadic() {
     assert out.recv() == ?"ok 3"
 }
 
-test fn grid_policy_r26_method_keyword_fresh() {
+test "grid policy r26 method keyword fresh" {
     r := T189R(n=1)
     out := Channel[str](4)
     parallel {
@@ -294,7 +294,7 @@ test fn grid_policy_r26_method_keyword_fresh() {
     assert out.recv() == ?"ok 2"
 }
 
-test fn grid_policy_r27_method_named() {
+test "grid policy r27 method named" {
     xs := [1]
     r := T189R(n=1)
     out := Channel[str](4)
@@ -307,7 +307,7 @@ test fn grid_policy_r27_method_named() {
 
 # ---- the receiver: named, constructed or a call result, the task holds it by handle (M3.4) ----
 
-test fn grid_policy_r28_receiver_named() {
+test "grid policy r28 receiver named" {
     c := T189C(n=1)
     out := Channel[str](4)
     parallel {
@@ -317,7 +317,7 @@ test fn grid_policy_r28_receiver_named() {
     assert c.n == 2
 }
 
-test fn grid_policy_r29_receiver_constructor() {
+test "grid policy r29 receiver constructor" {
     out := Channel[str](4)
     parallel {
         spawn T189C(n=1).bump(out)
@@ -338,7 +338,7 @@ struct T190H {
     }
 }
 
-test fn grid_policy_r29b_constructor_holding_a_named_list() {
+test "grid policy r29b constructor holding a named list" {
     xs := [1]
     out := Channel[str](4)
     parallel {
@@ -348,7 +348,7 @@ test fn grid_policy_r29b_constructor_holding_a_named_list() {
     assert xs == [1, 2]
 }
 
-test fn grid_policy_r30_receiver_call_result() {
+test "grid policy r30 receiver call result" {
     out := Channel[str](4)
     parallel {
         spawn t189_mk().bump(out)
@@ -358,7 +358,7 @@ test fn grid_policy_r30_receiver_call_result() {
 
 # ---- spawn lib.f() ----
 
-test fn grid_policy_r10_qualified_fresh_literal() {
+test "grid policy r10 qualified fresh literal" {
     out := Channel[str](4)
     parallel {
         spawn lib.push_len([1], out)
@@ -366,7 +366,7 @@ test fn grid_policy_r10_qualified_fresh_literal() {
     assert out.recv() == ?"ok 2"
 }
 
-test fn grid_policy_r31_qualified_default_fill() {
+test "grid policy r31 qualified default fill" {
     out := Channel[str](4)
     parallel {
         spawn lib.dflt(out)
@@ -374,7 +374,7 @@ test fn grid_policy_r31_qualified_default_fill() {
     assert out.recv() == ?"ok 1"
 }
 
-test fn grid_policy_r32_qualified_variadic() {
+test "grid policy r32 qualified variadic" {
     out := Channel[str](4)
     parallel {
         spawn lib.pack(out, 1, 2)
@@ -382,7 +382,7 @@ test fn grid_policy_r32_qualified_variadic() {
     assert out.recv() == ?"ok 3"
 }
 
-test fn grid_policy_r33_qualified_keyword_fresh() {
+test "grid policy r33 qualified keyword fresh" {
     out := Channel[str](4)
     parallel {
         spawn lib.push_len(out=out, xs=[1])
@@ -390,7 +390,7 @@ test fn grid_policy_r33_qualified_keyword_fresh() {
     assert out.recv() == ?"ok 2"
 }
 
-test fn grid_policy_r34_qualified_named() {
+test "grid policy r34 qualified named" {
     xs := [1]
     out := Channel[str](4)
     parallel {
@@ -402,7 +402,7 @@ test fn grid_policy_r34_qualified_named() {
 
 # ---- spawn lib.K.f() ----
 
-test fn grid_policy_r11_static_fresh_literal() {
+test "grid policy r11 static fresh literal" {
     out := Channel[str](4)
     parallel {
         spawn lib.PolicyK.push_len([1], out)
@@ -410,7 +410,7 @@ test fn grid_policy_r11_static_fresh_literal() {
     assert out.recv() == ?"ok 2"
 }
 
-test fn grid_policy_r35_static_default_fill() {
+test "grid policy r35 static default fill" {
     out := Channel[str](4)
     parallel {
         spawn lib.PolicyK.dflt(out)
@@ -418,7 +418,7 @@ test fn grid_policy_r35_static_default_fill() {
     assert out.recv() == ?"ok 1"
 }
 
-test fn grid_policy_r36_static_variadic() {
+test "grid policy r36 static variadic" {
     out := Channel[str](4)
     parallel {
         spawn lib.PolicyK.pack(out, 1, 2)
@@ -426,7 +426,7 @@ test fn grid_policy_r36_static_variadic() {
     assert out.recv() == ?"ok 3"
 }
 
-test fn grid_policy_r37_static_keyword_fresh() {
+test "grid policy r37 static keyword fresh" {
     out := Channel[str](4)
     parallel {
         spawn lib.PolicyK.push_len(out=out, xs=[1])
@@ -434,7 +434,7 @@ test fn grid_policy_r37_static_keyword_fresh() {
     assert out.recv() == ?"ok 2"
 }
 
-test fn grid_policy_r38_static_named() {
+test "grid policy r38 static named" {
     xs := [1]
     out := Channel[str](4)
     parallel {
@@ -446,7 +446,7 @@ test fn grid_policy_r38_static_named() {
 
 # ---- spawn value() ----
 
-test fn grid_policy_r9_value_fresh_literal() {
+test "grid policy r9 value fresh literal" {
     g := t189_w
     out := Channel[str](4)
     parallel {
@@ -455,7 +455,7 @@ test fn grid_policy_r9_value_fresh_literal() {
     assert out.recv() == ?"ok 2"
 }
 
-test fn grid_policy_r39_value_default_fill() {
+test "grid policy r39 value default fill" {
     # The omitted slot is filled by the callee, inside the task.
     g := t189_dflt
     out := Channel[str](4)
@@ -465,7 +465,7 @@ test fn grid_policy_r39_value_default_fill() {
     assert out.recv() == ?"ok 1"
 }
 
-test fn grid_policy_r40_value_variadic() {
+test "grid policy r40 value variadic" {
     g := t189_pack
     out := Channel[str](4)
     parallel {
@@ -474,7 +474,7 @@ test fn grid_policy_r40_value_variadic() {
     assert out.recv() == ?"ok 3"
 }
 
-test fn grid_policy_r41_value_named() {
+test "grid policy r41 value named" {
     xs := [1]
     g := t189_w
     out := Channel[str](4)
@@ -485,7 +485,7 @@ test fn grid_policy_r41_value_named() {
     assert xs == [1, 3]
 }
 
-test fn grid_policy_r42_value_keyword_named() {
+test "grid policy r42 value keyword named" {
     xs := [1]
     g := t189_w
     out := Channel[str](4)
@@ -498,7 +498,7 @@ test fn grid_policy_r42_value_keyword_named() {
 
 # ---- a spawn block (a capture is the parent's binding, M3.4) ----
 
-test fn grid_policy_r43_block_fresh_literal() {
+test "grid policy r43 block fresh literal" {
     # The literal is built inside the task.
     out := Channel[str](4)
     parallel {
@@ -507,7 +507,7 @@ test fn grid_policy_r43_block_fresh_literal() {
     assert out.recv() == ?"ok 2"
 }
 
-test fn grid_policy_r44_block_copy() {
+test "grid policy r44 block copy" {
     xs := [1]
     out := Channel[str](4)
     parallel {
@@ -517,7 +517,7 @@ test fn grid_policy_r44_block_copy() {
     assert xs == [1]
 }
 
-test fn grid_policy_r45_block_named_capture() {
+test "grid policy r45 block named capture" {
     xs := [1]
     h := t189_w
     out := Channel[str](4)
@@ -530,7 +530,7 @@ test fn grid_policy_r45_block_named_capture() {
 
 # ---- Executor (the job holds its captures by handle, M3.4) ----
 
-test fn grid_policy_r16_executor_submit_fresh() {
+test "grid policy r16 executor submit fresh" {
     out := Channel[str](4)
     ex := Executor.new(1)
     _ := ex.submit(fn(_): t189_w([1], out))
@@ -538,7 +538,7 @@ test fn grid_policy_r16_executor_submit_fresh() {
     assert out.recv() == ?"ok 2"
 }
 
-test fn grid_policy_r17_executor_submit_named() {
+test "grid policy r17 executor submit named" {
     xs := [1]
     h := t189_w
     out := Channel[str](4)
@@ -549,7 +549,7 @@ test fn grid_policy_r17_executor_submit_named() {
     assert xs == [1, 3]
 }
 
-test fn grid_policy_r46_executor_submit_get_named() {
+test "grid policy r46 executor submit get named" {
     xs := [1]
     ex := Executor.new(1)
     got := must(ex.submit(fn(_) -> str: t189_try(xs)).get())
@@ -558,7 +558,7 @@ test fn grid_policy_r46_executor_submit_get_named() {
     assert xs == [1, 3]
 }
 
-test fn grid_policy_r47_executor_submit_get_fresh() {
+test "grid policy r47 executor submit get fresh" {
     ex := Executor.new(1)
     got := must(ex.submit(fn(_) -> str: t189_try([1])).get())
     ex.shutdown()
@@ -569,7 +569,7 @@ test fn grid_policy_r47_executor_submit_get_fresh() {
 # M3.2: a channel holds the list itself, so the receiver's push lands on the sender's list (Go
 # `policy.go`, M3.2 report: `r18 ok 2 [1 3]`).
 
-test fn grid_policy_r18_channel_named_send() {
+test "grid policy r18 channel named send" {
     ys := [1]
     ch := Channel[List[int]](1)
     out := Channel[str](4)
@@ -584,7 +584,7 @@ test fn grid_policy_r18_channel_named_send() {
     assert ys == [1, 3]
 }
 
-test fn grid_policy_r48_channel_fresh_send() {
+test "grid policy r48 channel fresh send" {
     ch := Channel[List[int]](1)
     out := Channel[str](4)
     ch.send([1])
@@ -599,7 +599,7 @@ test fn grid_policy_r48_channel_fresh_send() {
 
 # The task's `xs` is the parent's list (M3.4), and the channel hands it back, so the parent's push
 # lands. Go (`m34go/policy/main.go`): `r49_channel_task_to_parent ok 2 [1 3]`.
-test fn grid_policy_r49_channel_task_to_parent() {
+test "grid policy r49 channel task to parent" {
     xs := [1]
     ch := Channel[List[int]](1)
     parallel {
@@ -613,7 +613,7 @@ test fn grid_policy_r49_channel_task_to_parent() {
 # ---- Shared / RwShared / Atomic (a read is never marked) ----
 
 # M3.3: a box holds the list itself, as an `Atomic` does (Go `policy.go`: `r51 ok 2 [1 3]`).
-test fn grid_policy_r21_shared_get() {
+test "grid policy r21 shared get" {
     s := concurrency.Shared[List[int]]([1])
     out := Channel[str](4)
     parallel {
@@ -623,7 +623,7 @@ test fn grid_policy_r21_shared_get() {
     assert s.get() == [1, 3]
 }
 
-test fn grid_policy_r50_rwshared_get() {
+test "grid policy r50 rwshared get" {
     s := concurrency.RwShared[List[int]]([1])
     out := Channel[str](4)
     parallel {
@@ -634,7 +634,7 @@ test fn grid_policy_r50_rwshared_get() {
 }
 
 # M3.2: an `Atomic` holds the list itself (Go `policy.go`: `r51 ok 2 [1 3]`).
-test fn grid_policy_r51_atomic_load() {
+test "grid policy r51 atomic load" {
     a := concurrency.Atomic[List[int]]([1])
     out := Channel[str](4)
     parallel {
@@ -644,7 +644,7 @@ test fn grid_policy_r51_atomic_load() {
     assert a.load() == [1, 3]
 }
 
-test fn grid_policy_r52_shared_store() {
+test "grid policy r52 shared store" {
     s := concurrency.Shared[List[int]]([])
     parallel {
         spawn: s.set([1])
@@ -660,7 +660,7 @@ fn t189_gpush(out: Channel[str]) {
     out.send(t189_try(t189_g))
 }
 
-test fn grid_policy_r22_module_global() {
+test "grid policy r22 module global" {
     h := t189_gpush
     out := Channel[str](4)
     parallel {
@@ -682,7 +682,7 @@ fn t189_call(c: Channel[fn() -> int], out: Channel[str]) {
     out.send(t189_out(res, got))
 }
 
-test fn grid_policy_r19_closure_other_heap() {
+test "grid policy r19 closure other heap" {
     xs := [1]
     c := Channel[fn() -> int](1)
     out := Channel[str](4)
@@ -694,7 +694,7 @@ test fn grid_policy_r19_closure_other_heap() {
     assert xs == [1, 2]
 }
 
-test fn grid_policy_r20_closure_same_heap() {
+test "grid policy r20 closure same heap" {
     xs := [1]
     c := Channel[fn() -> int](1)
     c.send(fn() -> int: t189_add(xs))

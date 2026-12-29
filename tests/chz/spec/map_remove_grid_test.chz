@@ -139,7 +139,7 @@ fn set_case[K: Hashable](key: fn(int) -> K, n: int, gone: fn(int, int) -> bool, 
     check_set(s, keys, [], "{what}, added again")
 }
 
-test fn every_reader_skips_a_removed_map_key() {
+test "every reader skips a removed map key" {
     for name, gone in GONE {
         for n in SIZES {
             for back in [false, true] {
@@ -151,7 +151,7 @@ test fn every_reader_skips_a_removed_map_key() {
     }
 }
 
-test fn every_reader_skips_a_removed_set_element() {
+test "every reader skips a removed set element" {
     for name, gone in GONE {
         for n in SIZES {
             for back in [false, true] {
@@ -163,7 +163,7 @@ test fn every_reader_skips_a_removed_set_element() {
     }
 }
 
-test fn json_text_skips_a_removed_key() {
+test "json text skips a removed key" {
     for name, gone in GONE {
         for n in SIZES {
             m: Map[str, int] = {}
@@ -200,7 +200,7 @@ struct Held(Eq, Hashable) {
     }
 }
 
-test fn a_key_that_holds_a_map_matches_one_that_never_had_the_removed_entry() {
+test "a key that holds a map matches one that never had the removed entry" {
     m := {1: 1, 2: 2, 3: 3}
     s := {1, 2, 3}
     _ := m.remove(2)
@@ -211,7 +211,7 @@ test fn a_key_that_holds_a_map_matches_one_that_never_had_the_removed_entry() {
     assert seen.keys()[0].m.keys() == [1, 3]
 }
 
-test fn a_shared_box_skips_a_removed_key() {
+test "a shared box skips a removed key" {
     a := Shared({"a": 1, "b": 2, "c": 3})
     a.update(fn(m: Map[str, int]) -> Map[str, int] {
         _ := m.remove("b")
@@ -233,7 +233,7 @@ test fn a_shared_box_skips_a_removed_key() {
 }
 
 # One key in, the oldest out: the live entries keep moving along the block, across many cleanups.
-test fn a_map_as_a_queue_keeps_its_order() {
+test "a map as a queue keeps its order" {
     m: Map[int, int] = {}
     s: Set[int] = Set()
     for i in 0..5000 {
@@ -251,7 +251,7 @@ test fn a_map_as_a_queue_keeps_its_order() {
     }
 }
 
-test fn printed_text_after_a_remove() {
+test "printed text after a remove" {
     m := {"a": 1, "b": 2, "c": 3}
     _ := m.remove("b")
     assert text(m) == "{{'a': 1, 'c': 3}}"
