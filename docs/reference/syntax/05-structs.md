@@ -1,8 +1,5 @@
 ## 7. Structs
 
-Type declarations (`struct`, `enum`, `protocol`, `type`) are top-level only. A nested type is a parse
-error (Python accepts a `class` inside a function).
-
 ```chezzi
 import std.math
 
@@ -10,31 +7,32 @@ struct Point {
     x: int
     y: int
 
-    fn dist(self) -> float {           # method: first param is 'self'
+    fn dist(self) -> float {           # a method: the first parameter is `self`
         return math.sqrt((self.x*self.x + self.y*self.y).to_float())
     }
 }
 
-p := Point(3, 4)        # construct positionally
-print(p.x)              # field access
-print(p.dist())         # method call
+p := Point(3, 4)        # the constructor takes the fields in order
+print(p.x)              # 3
+print(p.dist())         # 5.0
 ```
 
-No inheritance (by design). Composition only.
+- `struct`, `enum`, `protocol` and `type` are legal only at the top level: `struct must be a top-level declaration` (Python
+  allows a `class` inside a function).
+- There is no inheritance. Put one struct in a field of another.
+- **A field may have the type `Self`**, the enclosing struct with its own type parameters: in `struct Node[T]`, a field
+  `next: Self?` is a `Node[T]?`. Outside the declaration, `Self` is `unknown type 'Self'` ([more](07-protocols.md#protocols)).
+- **Attributes** go on the lines above the declaration, as for a `fn`: `@rename_all("camelCase")` sets the wire names for
+  `std.codec`. The type, each field and each variant have their own. An attribute is a macro, so import its name, or it is an
+  `unknown macro`. See [attributes](16-macros.md#attributes).
 
-**A field may be typed `Self`**, naming the enclosing struct with its own type parameters:
-`struct Node[T] { v: T; next: Self? }` is a `Node[T]?` field, the recursive shape. `Self` is legal only
-inside the declaration; a free fn's parameter or a top-level annotation still reads `unknown type
-'Self'` (see §9, "`Self` in a struct/enum declaration").
+### The protocol list
 
-**A protocol list** names the protocols the struct satisfies, after its name and type parameters
-(Rust's `impl P for T`): `struct Sq(Shape)`, `struct Box[T](Comparable, m.Tagged)`,
-`struct Rat(From[int], From[str])`. Each entry is a protocol (bare, module-qualified, or with type
-arguments, like a type-parameter bound); a trailing comma is allowed and an empty `()` is a parse
-error. The list is checked at the declaration (Rust's `impl P for T` with supertraits): each listed
-protocol must have its own methods written on the struct with the protocol's signature, and the
-struct must satisfy each of the protocol's parents (`protocol Greeter(Named)` needs `Named`; listing
-`Greeter` does not list `Named`). A miss is an error at the entry:
+The list after the name and type parameters says which protocols the type satisfies: `struct Sq(Shape)`,
+`struct Box[T](Comparable, m.Tagged)`, `struct Rat(From[int], From[str])`. An `enum` takes one too. **A type satisfies a
+protocol only when it lists it** (in Go, matching methods are enough). A trailing comma is allowed.
+
+The type must write the own methods of each listed protocol, with the same signature:
 
 ```chezzi fragment
 import Stringable from std.string
@@ -42,44 +40,44 @@ import Stringable from std.string
 struct P(Stringable) {
     x: int
     fn str(self, pad: int) -> str {   # error at `Stringable`: 'P' lists Stringable but does not satisfy
-        return "p"                   # it (method 'str' has the wrong signature): Stringable needs
-                                     # `fn str(self) -> str`
-    }
+        return "p"                    # it (method 'str' has the wrong signature): Stringable needs
+    }                                 # `fn str(self) -> str`
 }
 ```
 
-An entry that is a type (`struct S(Pt)`, `struct S(int)`), an unknown name, or a protocol with the
-wrong number of type arguments (`From` for `From[int]`) is an error at the entry, and so is a bundle
-(`struct W(Arithmetic)` is *'W' lists Arithmetic, but Arithmetic is a bundle; list its parts: (Add,
-Sub, Mul, Div)*): list the parts, and the struct then meets the bundle (§9). A missing parent reads
-*'G' lists Greeter, which needs Named: list (Named)*. A method's own
-`where` bound is a condition of the instantiation, not a miss: `struct Box[T](Comparable)` with
-`fn compare(self, other: Box[T]) -> int where T: Comparable` is accepted. Satisfaction is NOMINAL: a struct or enum satisfies a protocol only when its declaration
-lists it. Every struct and enum is free `Eq` and `Stringable` with nothing listed (structural `==`,
-default display); an unlisted `eq(self, other: Self) -> bool` or `str(self) -> str` is already the
-hook, and listing changes no behaviour.
+| Wrong entry | Error at the entry |
+|---|---|
+| `struct S(Pt)`, `struct S(int)`: a type | `'Pt' is a type, not a protocol: 'S' can list only protocols` |
+| an unknown name | `unknown protocol 'Foo' in the protocol list of 'S'` |
+| `From` for `From[int]` | ``'S' lists From with no type arguments, but From takes 1 (`From[..]`)`` |
+| a parent is missing, for `protocol Greeter(Named)` | `'G' lists Greeter, which needs Named: list (Named)` |
+| a bundle | `'W' lists Arithmetic, but Arithmetic is a bundle; list its parts: (Add, Sub, Mul, Div)` |
+| `struct S()` | ``a protocol list needs at least one protocol; drop the `()` to list none`` |
 
-**A `struct` or `enum` declaration takes attributes** on the line(s) above it, as a `fn` does:
-`@rename_all("camelCase")` sets a type-wide wire-name policy derived by `std.codec`. A field, a
-variant and the type header each own their own attributes. An attribute is a macro call, so its
-name resolves in the module that writes it and must be imported (or declared there); an unimported
-name is `unknown macro`. See [Macros § Attributes](16-macros.md#attributes).
+- Listing `Greeter` does not list its parent `Named`. A type that lists the parts of a bundle satisfies the bundle.
+- A method may have a `where` bound of its own. `struct Box[T](Comparable)` with
+  `fn compare(self, other: Box[T]) -> int where T: Comparable` is legal, and `Box[X]` is `Comparable` only when `X` is
+  ([conditional methods](06-generics.md#conditional-methods-and-conformance)).
+- **`Eq` and `Stringable` are free:** without a list, every struct and enum has `==` by fields and a default display. An
+  `eq(self, other: Self) -> bool` or a `str(self) -> str` that you write replaces it, listed or not. If you list one, write it.
 
-**Struct instances are REFERENCE values (Python's object model, not Go's).** `q := p` binds the same
-instance, so a write through either name is visible through both, and a callee can mutate a struct
-passed to it. The same holds for a struct in a `List` or as a `Map` value:
+### A struct is a reference
+
+`q := p` gives the same object a second name (in Go it is a copy). A write through one name is visible through the other, and
+a function can change a struct that you pass to it. The same holds for a struct in a `List` or as a `Map` value.
 
 ```chezzi fragment
 q := p
 q.x = 99
-print(p.x)              # 99  — one object, two names (CPython prints 99; Go would print 3)
+print(p.x)              # 99
 ```
 
-A struct has a `copy()` only when it declares one (wave 24 F4, owner 2026-11-09; Rust `Clone` is
-opt-in): the author picks shallow or deep. An undeclared `p.copy()` is `type P has no method 'copy'`
-in every use (a call, a protocol bound, `P.copy`), a native struct's (`regex.Match`) included. A
-fn-typed `copy` field is a field, called as `s.copy(x)`. `List`, `Map` and `Set` keep their shallow
-`copy()` (see `chezzi docs std.prelude` for the container methods).
+- Only a `Map` key and a `Set` element are stored as a copy ([hashing](08-protocol-hooks.md#hashing-hashable)).
+- A task gets the struct itself ([what crosses a task
+  boundary](../concurrency/05-blocking-tasks.md#7-what-crosses-a-task-boundary)).
+
+**A struct has a `copy()` only when you write one**, because you decide if it is shallow or deep. Without it, every use is
+`type P has no method 'copy'`, also for a struct of the standard library. `List`, `Map` and `Set` have a shallow `copy()`.
 
 ```chezzi
 struct P {
@@ -92,66 +90,56 @@ struct P {
 }
 
 p := P(1, "hi")
-print(P(p.x))            # P(x=1, tag='none')  -- a hand-written duplicate drops the field
-print(p.copy())           # P(x=1, tag='hi')    -- the declared copy carries every field
-
 q := p.copy()
 q.x = 99
-print(p.x)                # 1  -- independent instances
+print(p, q)               # P(x=1, tag='hi') P(x=99, tag='hi')
 ```
 
-**A type's method set is one table** (wave 24 F4): its declared methods, then the method of each std
-protocol that it satisfies with no declaration behind it — `str`
-(`Stringable`), `eq` (`Eq`), `hash` (`Hashable`), `compare` (`Comparable`), the operator methods
-(`add`, `neg`, `index`, `set_index`, `slice`, `contains`, …), `iter` (`Iterable`), `as_path`
-(`PathLike`) and `as_bytes` (`BytesLike`). An intrinsic method is an ordinary method: `(5).str()`
-is `"5"`, `P(1).eq(P(1))` is `true`. A built-in satisfies only the std protocols its `native struct`
-declaration lists; it never meets a user protocol. Each intrinsic method is only as wide as its
-protocol's grant: `hash()` and `compare()` exist only on a type that lists `Hashable`/`Comparable`
-(or a built-in whose declaration lists them; a struct that lists one with no method derives it from
-its fields). A data field of the same name does not shadow it: `p.str` on a `str: int` field reads
-the field and `p.str()` still reaches the intrinsic. A fn-typed field shadows the call (`p.str()`
-invokes the stored value). Like a native method it has no proto, so `P.str` is not a value: *'str' is an intrinsic
-method of 'P' -- an intrinsic method is not a value*; wrap it (`fn(x): x.str()`).
+### Methods that a type has without writing them
 
-A struct is snapshotted only as a `Map`/`Set` **key** or a `Set` **element** (see [Hashing](08-protocol-hooks.md#hashing-hashable)). A `spawn`/`parallel` boundary copies nothing: a task gets the struct by handle ([what crosses a task boundary](../concurrency/05-blocking-tasks.md#7-what-crosses-a-task-boundary)).
+A type also has the methods of the std protocols that it satisfies: `(5).str()` is `"5"`, `P(1).eq(P(1))` is `true`.
 
-**A bound method is not a value; a method named through its type is** (Rust's path rule). Reading
-`p.dist` is a check-time error (Rust E0615): `type Point has no field 'dist' ('dist' is a method — a
-bound method is not a value: …)`. `d := Point.dist` is a fn that takes the receiver first (`d(p)` or
-`d(self=p)`); a static method `Point.origin` is a fn too. Or wrap it: `f := fn(): p.dist()`. A
-fn-typed field (`f: fn(int) -> int`) is a value: `s.f(3)` and `g := s.f; g(3)` work. See "Path
-values" in §5.
+- These are `str`, `eq`, `hash`, `compare`, the operator methods (`add`, `neg`, `index`, `set_index`, `slice`, `contains`, …),
+  `iter`, `as_path` (`PathLike`) and `as_bytes` (`BytesLike`).
+- Every struct and enum has `str` and `eq`. `hash()` and `compare()` exist only on a type that lists `Hashable` or
+  `Comparable`. A struct that lists one and writes no method gets it from its fields.
+- A built-in type has the methods in [this table](../spec/03-semantics-and-conversions.md#built-in-types-have-the-protocol-methods),
+  and never satisfies a protocol of yours.
+- With a data field `str: int`, `p.str` reads the field and `p.str()` still calls the method. A field that holds a function
+  wins: `p.str()` calls that function.
+- Such a method is not a value: `P.str` is `'str' is an intrinsic method of 'P' -- an intrinsic method is not a value`. Write
+  `fn(x): x.str()`.
+
+### A method as a value
+
+`p.dist` without a call is an error: `type Point has no field 'dist' ('dist' is a method — a bound method is not a value: …)`.
+Write one of these:
+
+- `d := Point.dist`: a function that takes the receiver first, `d(p)` or `d(self=p)`. A static method works too: `Point.origin`.
+- `f := fn(): p.dist()`.
+
+A field that holds a function is a value: with `f: fn(int) -> int`, both `s.f(3)` and `g := s.f` work. See [path
+values](04-function-values-and-control-flow.md#function-values).
 
 ### 7a. Static (associated) methods — the "no self ⇒ static" rule
 
-A method's first parameter decides its call shape:
+| First parameter | Kind | Call |
+|---|---|---|
+| `self` | instance method | `value.method(args)`, or through the type: `P.get(p)`, `Bx[int].put[str](b, "s")`, `E.tag(e)` |
+| another name, or none | static method | `Type.method(args)` |
 
-- named `self`: an **instance method**, called `value.method(args)`. It is also callable through its
-  type, receiver first (`P.get(p)`, `Bx[int].put[str](b, "s")`, `E.tag(e)`), as Rust's
-  `Type::method(&v)`; a call with no receiver is an arity error (`'get' expects …`). A native type's
-  method is not (`str.upper()` → *call it on a value*).
-- not `self`, or no parameters: a **static method**, called `Type.method(args)`. `value.method` on it
-  is an error that points at the other form.
+- The wrong form is an error: `p.mk()` is ``'mk' is a static method of 'P'; call it as `P.mk(...)` ``, and `P.get()` is
+  `'get' expects 1 argument(s), got 0`.
+- A method of a built-in type has no call through the type: `str.upper()` is an error that says `call it on a value`.
 
-Static methods add to the positional constructor `Name(...)`. Use them for named, alternative and
-validating constructors (returning `T!E` / `T?`):
+**`Type(...)` only sets the fields.** Put a constructor with logic in a static method. It can have a name, and it can return a
+`T!E` or a `T?`:
 
 ```chezzi
-struct Rect {
-    w: int
-    h: int
-    fn square(s: int) -> Rect {        # static: first param is not `self`
-        return Rect(s, s)
-    }
-    fn area(self) -> int {             # ordinary instance method coexists
-        return self.w * self.h
-    }
-}
-
 struct Email {
     addr: str
-    fn parse(s: str) -> Email!str {   # validating ctor
+
+    fn parse(s: str) -> Email!str {   # static: the first parameter is not `self`
         if "@" in s {
             return ?Email(s)
         }
@@ -159,99 +147,57 @@ struct Email {
     }
 }
 
-r := Rect.square(5)        # Type.method(args) — static call
-print(r.area())            # 25
 match Email.parse("a@b") {
     ?e: print(e.addr)
     !m: print(m)
 }
 ```
 
-**`Type(...)` only sets the fields; a constructor with logic is a static method** (`Type.new(...)`,
-never a module `fn` of the type's name: a module binds each name once, a type included, so
-`fn Path` beside `struct Path` is `'Path' is already defined`):
+- Name the usual one `new`: `Path.new("/a/b")`. A module function with the name of the type is an error, because a module binds
+  each name once: `fn Path` after `struct Path` is `type 'Path' is already defined`. A nested function of that name hides the
+  struct only in its own scope.
+- **An enum has static methods too**, for example `from_str(s) -> Color?`. One may not have the name of a variant:
+  `'Red' is already a variant of enum 'C'`.
+- **A type declares each method name once:** `method 'show' is already defined`. The exception is a method that a listed
+  protocol with type arguments [keys](08-protocol-hooks.md#a-parameterized-protocol-keys-overloads): with
+  `struct Rat(From[int], From[str])`, a `from` for each source type. `Rat.from(3)` picks by the argument, `Rat.from[str]("1/3")`
+  by name. `try_from`, `into` and `try_into` work in the same way: see
+  [conversions](../spec/03-semantics-and-conversions.md#from-and-tryfrom-a-conversion-on-the-target).
 
-```chezzi
-import PathLike from std.path
-
-struct Path {
-    raw: bytes
-
-    fn new(p: PathLike) -> Path {   # static: called Path.new(...)
-        return Path(p.as_path())   # Path(...) sets the field
-    }
-}
-
-p := Path.new("/a/b")              # normalizes any PathLike
-q := Path(b"/a/b")                 # sets the field
-```
-
-- A nested fn named after a same-module struct shadows it only in its scope (§3).
-
-**Enums** get static methods too (for example `from_str(s) -> Color?`). A variant and a static method
-may not share a name (a declaration-time error), so `Color.Red` is always the variant.
-
-A type declares each method name once (`method 'show' is already defined`). The one exception is a
-method a parameterized protocol keys, when the declaration lists that protocol
-([`08-protocol-hooks.md`](08-protocol-hooks.md#a-parameterized-protocol-keys-overloads)): a static `from`
-(after `import From from std.convert`, with `From[int]`/`From[str]` in the type's list), one per
-source type, picked by the argument's type
-(`Rat.from(3)`, `Rat.from("1/3")`) or by a `[S]` naming the source (`Rat.from[str]("1/3")`). A conversion that can fail is a static
-`try_from(x: S) -> Self!`, overloaded the same way. A type converts itself with an instance
-`into(self) -> T`, one per target type and picked by the call's `[T]` (`r.into[float]()`) or its
-annotation (`f: float = r.into()`), and
-`try_into(self) -> T!` when it can fail. The rules are in
-[`03-semantics-and-conversions.md`](../spec/03-semantics-and-conversions.md).
-
-**Generic static methods** take a **type-level turbofish** (the type's args sit on the type):
-
-```chezzi
-struct Box[T] {
-    items: List[T]
-    fn empty() -> Box[T] {
-        return Box([])
-    }
-}
-
-b := Box[int].empty()      # turbofish on the TYPE: Box[int].empty()
-```
-
-- Multi-param types use the comma form (`Pair[K, V].empty()`).
-- A module-qualified base takes it too: `shapes.Tree[int].Leaf(9)` (variant ctor),
-  `shapes.Box[int].make(5)` (static method), `shapes.Box[int].make[str]("hi")`, and
-  `shapes.Pair[int, str].X`.
-
-A static method may declare its own `[U]` on the member (a type argument is written where its
-parameter is declared). Member args are inferred from the call; a member turbofish pins them when they
-cannot be (`Box.make[str]("hi")`). The two compose:
+**Type arguments go where the parameter is declared**, on the type or on the member:
 
 ```chezzi
 struct Box[T] {
     val: T
-    fn make[U](x: U) -> Box[U] {       # member declares its own [U]
+    fn none() -> Box[T]? {
+        return None
+    }
+    fn make[U](x: U) -> Box[U] {      # the member declares its own [U]
         return Box(x)
     }
 }
 
-a := Box[int].make(5)                 # U inferred from the arg ⇒ Box[int]
-b := Box[int].make[str]("hi")         # combined turbofish: T=int + U=str ⇒ Box[str]
+n := Box[int].none()                  # T = int
+a := Box[int].make(5)                 # U comes from the argument: Box[int]
+b := Box[int].make[str]("hi")         # both: Box[str]
+c := Box.make[str]("hi")
 ```
 
-- A method type param may not shadow an enclosing one (`fn make[T]` inside `Box[T]` is an error).
-- A member turbofish on a member with no type params (or a builtin like `xs.len[int]()` /
-  `xs.iter[int]()`) is an arity error, except on a method a protocol keys, where `[X]` names the
-  key (`Rat.from[int](3)`, `r.into[float]()`).
-- Instance methods take the member turbofish, multi-arg: `pair.first[int, str](1, "x")`.
+- Several parameters take commas: `Pair[K, V].empty()`, and on an instance method `pair.first[int, str](1, "x")`.
+- A type of another module works too: `shapes.Tree[int].Leaf(9)`, `shapes.Box[int].make[str]("hi")`, `shapes.Pair[int, str].X`.
+- A method may not reuse the name of a type parameter of its type: `fn make[T]` in `Box[T]` is
+  `method type parameter 'T' shadows the struct's type parameter 'T'`.
+- `[X]` on a member with no type parameters is an error: `xs.len[int]()` is `method 'len' takes no type argument(s)`. The
+  exception is a method that a protocol keys, where `[X]` names the key: `Rat.from[int](3)`, `r.into[float]()`.
 
 #### Static protocol requirements — calling `T.method(...)` through a bound
 
-A protocol may require a **static** method. A type witnesses it with a static method (an instance
-`default(self)` does not), and a generic bounded by the protocol may call it through the type
-parameter, to construct a `T` it was never handed:
+A protocol may require a static method. A generic function can then call it on its type parameter, and so make a `T` that
+nobody gave it:
 
 ```chezzi
 protocol Default {
-    fn default() -> Self          # STATIC requirement: no `self` receiver
+    fn default() -> Self          # no `self`: a static requirement
 }
 
 struct Counter(Default) {
@@ -262,31 +208,18 @@ struct Counter(Default) {
 }
 
 fn reset[T: Default](old: T) -> T {
-    return T.default()            # dispatches to the CONCRETE type
+    return T.default()            # runs the method of the real type
 }
 
 print(reset(Counter(1)).n)        # 7
 ```
 
-**How it works.** Generics stay erased (one body per generic fn). A type parameter whose bound has a
-static requirement, in a body that needs it, gets a **hidden trailing parameter** that holds the
-concrete type's runtime key; `T.method(...)` dispatches on that key like `Type.method(...)`. A generic
-that only *has* such a bound (`fn tagged[T: Spawnable](x: T) -> str: x.tag()`) is unchanged.
-
-**What works:**
-- a struct or an enum host
-- same-module and cross-module calls in every import spelling (`m.reset(x)`, `import reset from m`,
-  `import reset as again from m`)
-- a `T` inferred from an argument, pinned by turbofish (`empty[Counter]()`), or fixed by an annotated
-  result (`c: Counter = empty()`)
-- forwarding an abstract `T` into another generic, transitively, recursively and mutually
-- a type parameter declared by a member, instance or static, on a plain or generic host
-  (`h.make(x)`, `Holder.build(x)`, `h.make[Counter](x)`)
-- the call inside a closure (also one that escapes), a nested `fn`, `defer`, and `spawn`/`parallel`
-  (the witness is a value, so it crosses)
-- the reserved `From[S]` protocol, whose witness is a static `from(x: S) -> Self`, and its fallible
-  twin `TryFrom[S]` (`try_from(x: S) -> Self!`); the builtins `int` and `float` witness both
-  (`int.from(x: bool)`, `int.try_from(x: str)`):
+- A static method satisfies only a static requirement, and an instance method only an instance requirement.
+- It works for a struct and an enum, in one module or across modules, for a type parameter of a function or of a member
+  (`h.make(x)`, `Holder.build(x)`), and in a closure, a nested `fn`, a `defer`, a `spawn` and a `parallel`.
+- `T` comes from an argument, from type arguments (`empty[Counter]()`) or from an annotation (`c: Counter = empty()`). One
+  generic may pass its own `T` to another, also with recursion.
+- `From[S]` and `TryFrom[S]` work too, also with `int` and `float` (`int.from(x: bool)`, `int.try_from(x: str)`):
 
 ```chezzi
 import From from std.convert
@@ -296,86 +229,67 @@ fn make[T: From[int]](seed: T, n: int) -> T {
 }
 ```
 
-**What does not** (each has a diagnostic that names the workaround):
+**What does not work** (the error names what to write):
 
-| shape | why | do this instead |
+| Case | Why | Write instead |
 |---|---|---|
-| `T` declared by the enclosing **TYPE** (`struct Bx[T: Default]` … `T.default()` in a method) | the concrete type is erased once a `Bx` *value* exists — only a value could hold the witness | declare the parameter on the **member** (`fn fresh[T: Default](self, …)`), whose witness rides on the call |
-| reading a witness-taking fn as a **function value** — `g := reset`, `reset[Counter]` as a value, passing it to a HOF, a cross-module read | a `fn` value erases which declaration it came from, so no witness can be recovered. **A permanent wall, not a v1 limit** | call it directly, or take a factory closure: `fn make[T](mk: fn() -> T) -> T` |
-| a `T` **not determined** at the call site | there is no concrete type to build a key from | pin it (`nodet[Counter]()`) or annotate the result |
-| a bound witnessed by a **scalar** | it cannot host a static method | use a struct or an enum |
-| a **manifest entrypoint** that takes a witness or any declared parameter (`entrypoint = "src.main:main"` where `fn main[T: Default]()` or `fn main(a: int)`) | it is invoked with no arguments, so nothing supplies the key (or the argument) | give the entrypoint a nullary, non-generic signature and construct / read inputs in a helper it calls. Reported by `chezzi check` and by bare `chezzi run`; an explicit `chezzi run <file>` is script mode and runs the top level regardless |
+| `T` belongs to the enclosing type: `T.default()` in a method of `struct Bx[T: Default]` | a `Bx` value does not know its `T` at run time | declare the parameter on the member: `fn fresh[T: Default](self, …)` |
+| the function as a value: `g := reset`, `reset[Counter]` without a call, an argument of `map` | a function value does not know its `T` | call it (`reset[Counter](Counter(1))` works), or take a function: `fn make[T](mk: fn() -> T) -> T` |
+| `T` is not known at the call: `nodet()` | there is no type to ask | `nodet[Counter]()`, or annotate the result |
+| a built-in type and a protocol of yours: `reset(1)` | `int … cannot host a static method — only a struct or an enum can` | a struct or an enum |
+| the entry point of a manifest (`entrypoint = "src.main:main"`) with such a type parameter, or with any parameter: `fn main(a: int)` | it is called with no arguments | an entry point with no parameters, which reads its input itself |
 
-The turbofish call `reset[Counter](Counter(1))` works; only reading `reset[Counter]` as a value fails.
+`chezzi check` and `chezzi run` with no file report the last case. `chezzi run <file>` runs the file as a script and does not
+use the entry point.
 
-**When the hidden parameter is charged.** A body pays only if it names `T` in expression position
-(`T.default()`) or forwards its abstract `T` to a witness-taking fn.
+**Which functions have these limits.** Not every function with such a bound: only one that needs to know its real `T`. The
+others may be a value, and their callers need not fix `T`. For a function with `T: Default` and `x: T`:
 
-- A call with all-concrete arguments forwards nothing
-  (`fn concrete[T: Default](x: T) -> int: reset(Counter(1)).n`). Naming a module is not a call
-  (`lib.plain(1)` costs nothing, `lib.reset(x)` charges).
-- Anything not provably concrete charges: a zero-argument call, a local, a turbofish naming `T`, a
-  generic constructor head.
-- A **member** forward (`h.build[T](x)`, or `h.build(x)` with `x: T`) charges when both hold: the call
-  site carries something of the enclosing fn's (a type argument naming its type param, or an argument
-  whose parameter annotation mentions it, at any depth: `h.build(xs[0])` with `xs: List[T]`), and the
-  method name is declared witness-taking somewhere in the program. So `p.build(1)`, `m.get("a")` and
-  `xs.push(x)` on a `List[T]` cost nothing.
-- Refused: a member forward whose `T` reaches the argument through a local (`v := x` then
-  `h.build(v)`). Give `T` a place in the signature, spell the member turbofish (`h.build[T](v)`,
-  always charged), or call `T.default()`.
-- An explicit turbofish always charges, even when `T` is in neither a parameter type nor the return
-  type (`h.build[T](v)`, `empty[T]()`). That fn's callers must then pin `T` (`outer[SomeType](...)`).
+| In its body | Needs `T`? |
+|---|---|
+| `T.default()` | yes |
+| a call of a function that needs its `T`, with a local or a generic constructor as argument, or with no argument | yes |
+| the same call where every argument has a real type: `reset(Counter(1))` | no |
+| `h.build(x)`, `h.build(xs[0])`: the argument names a parameter whose type contains `T`, and some `build` in the program needs its `T` | yes |
+| `h.build[T](v)`, `empty[T]()` | always. If `T` is in no parameter and not in the result, the callers write `outer[SomeType](…)` |
+| any other call: `lib.plain(1)`, `p.build(1)`, `xs.push(x)` | no |
 
-**A type parameter shadows a same-named declaration in its whole body**, in every position: the
-annotation `x: Item`, `Item.tag()`, `Item[int].tag()`, `Item(99)`, `Item.Red`, and a same-named
-function `foo()`. This is Go's rule (`func fv[foo any](x foo) int { return foo() }` → *missing argument
-in conversion to foo*). So `fn f[Item: Tagged](x: Item) -> int: Item.tag()` beside a
-`struct Item` dispatches on the argument's type.
+A member call that gets its `T` only through a local is an error: `v := x`, then `h.build(v)`. Write `h.build[T](v)`.
+
+**A type parameter hides a declaration of the same name in its whole body**, in every position: `x: Item`, `Item.tag()`,
+`Item[int].tag()`, `Item(99)`, `Item.Red`, and a function `foo()` under `fn f[foo]`. So with a `struct Item` in the module,
+`fn f[Item: Tagged](x: Item) -> int: Item.tag()` calls the method of the type of the argument.
 
 - A type parameter has no constructor and takes no type arguments.
-- Through it you reach its bounds' methods: an instance method as a value or a call (`g := T.get`,
-  `T.get(v)`, `ap(T.get, v)`, dispatched on the receiver's runtime type, so it works in a method of
-  `struct Bx[T: Getter]` too), and a static method only as a call (`T.mk()`).
-- A real local binding wins over the parameter. Rename the type parameter to reach the outer declaration.
+- Through it you reach the methods of its bounds. An instance method works as a value or a call (`g := T.get`, `T.get(v)`,
+  `ap(T.get, v)`), also in a method of `struct Bx[T: Getter]`. A static method works only as a call (`T.mk()`).
+- A local variable of the same name hides the type parameter. To reach the outer declaration, rename the type parameter.
 
-Protocol requirements match static-to-static and instance-to-instance, never across. Demo:
-[`tests/golden/types/static_witness.chz`](../../../tests/golden/types/static_witness.chz).
+### `recv.name[X](args)`: type arguments or an index
 
-**Uniform parse rule (any receiver).** `recv.name[X](args)` is a method turbofish on any receiver:
+`[X]` before a call gives type arguments, unless the part before it is data. The receiver may be any expression:
 
 ```chezzi fragment
-W(1).cast[str]("a")          # call-result receiver
-mk().cast[str]("a")          # factory-result receiver
-h.w.cast[str]("a")           # field receiver
-xs[0].cast[str]("a")         # index receiver
-W(1).cast[Map[str, int]](m)  # nested-generic type arg, non-bare receiver
+W(1).cast[str]("a")          # type arguments: also after mk(), h.w and xs[0]
+W(1).cast[Map[str, int]](m)
+idt[int](3)
+fs[k](10)                    # fs is data: index, then call
+h.fs[k](10)                  # a field, and no method has this name
+lib.fs[k](10)                # a variable of a module
 ```
 
-The parser keeps both readings of a one-arg `head[k](args)` and the checker chooses, as Go and CPython do:
-
-- A head that is **data** reads index-then-call: a local or global name (`fs[k](10)`), a struct field
-  with no method of that name (`h.fs[k](10)`, `hs[0].fs[k](10)`), a module global that is not a fn
-  (`lib.fs[k](10)`).
-- A fn-like path or a method reads as a turbofish (`idt[int](3)`, `W(1).cast[str]("a")`).
-- A fn-typed field is data, so `h.f[int](3)` reports *cannot index into* (Go: `cannot index h.f`).
-- A numeric index (`arr[0].handlers[0](20)`) is always index-then-call, and a subscript with no call
-  (`obj.items[0]`, `m.data[k]`) is always an index.
-
-**One bracket, both readings, the head decides.** Without a call, the parser reads `head[X…]` as a type
-and as an expression. A generic fn or a type head takes type arguments; any value indexes. So every
-type spelling works as a type argument in value position, and a parenthesised path is the path value
-applied (Rust's `(i64::abs)(-6)`):
+- A field that holds a function is data, so `h.f[int](3)` is `cannot index into fn(int) -> int`.
+- A number is always an index (`arr[0].handlers[0](20)`), and so is a bracket with no call after data (`obj.items[0]`,
+  `m.data[k]`).
+- Without a call the rule is the same: a generic function or a type takes type arguments, in every spelling of a type, and a
+  value takes an index:
 
 ```chezzi fragment
-g := idt[(int, str)]            # tuple type argument
-h := idt[fn(int) -> int]        # fn type argument
-d := json.decode[Map[str, int]] # nested generic
+g := idt[(int, str)]
+h := idt[fn(int) -> int]
+d := json.decode[Map[str, int]]
 print((math.abs[int])(-6))      # 6
-K := 1
-print(fs[K](10))                # a value head indexes: fs[1](10)
 ```
 
-A type-only bracket on a value is rejected: `xs[fn(int) -> int]` reports *a subscript takes an
-expression, found the type 'fn(int) -> int'*, and `xs[int, str]` *a subscript takes one index, found
-2* (Go: `more than one index`).
+- An index is one expression: `xs[fn(int) -> int]` is `a subscript takes an expression, found the type 'fn(int) -> int'`, and
+  `xs[int, str]` is `a subscript takes one index, found 2`.
