@@ -993,7 +993,7 @@ fn deferred_fault_trace_supersedes() {
     );
 }
 
-/// gaps.md B4: an uncaught fault thrown from an `Executor.submit(...)` closure must print the SAME
+/// B4: an uncaught fault thrown from an `Executor.submit(...)` closure must print the SAME
 /// backtrace frames as a plain nursery-task panic (the neighbor guard below).
 ///
 /// TICKET-195 changed all three to the FAULTING party's frames: the job's `[boom, <closure>]`, the

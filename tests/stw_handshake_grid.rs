@@ -544,7 +544,7 @@ grid_tests!(WAIT_MODES x WAIT_THREADS: [extern_callback_blocks, print_busy_reade
 /// for 128 MB live). The debug test build is no measure of that limit: 69-80 ms idle and 108 ms
 /// under the full suite's load, so the bound applies only when `cfg!(debug_assertions)` is off.
 /// The release bench run of many_list with `CHEZZI_HEAP_STATS=1` owns the limit. Concurrent mark
-/// (design stage 5, `docs/design/go-shared-heap.md`) is the fix that lets it go back to 10 ms.
+/// (`docs/design/roadmap.md` §5) is the fix that lets it go back to 10 ms.
 #[test]
 fn heap_stats_report_stw_pause() {
     let bench = concat!(env!("CARGO_MANIFEST_DIR"), "/benches/chz/many_list.chz");

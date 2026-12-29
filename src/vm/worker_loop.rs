@@ -613,7 +613,7 @@ impl Vm {
             // net live-worker count at N. The joining thread's `wait_for_completion` holds the reduce
             // until the replacements fill every slot.
             //
-            // gaps.md W8-7 hang regression — notify HERE, at the departure, not at `yield_fiber`'s
+            // W8-7 hang regression — notify HERE, at the departure, not at `yield_fiber`'s
             // requeue. `yield_fiber`'s no-notify argument #1 ("the yielding worker loops straight back
             // into `take_runnable`") is false on exactly this exit: this worker does NOT loop back, it
             // returns. The demoted fiber's replacement, spun up by `demote_recv_block` et al. at
@@ -1318,7 +1318,7 @@ impl Vm {
         }
     }
 
-    /// gaps.md W7-57 — a run-wide `os.exit` must tear every live nursery down NOW, exactly as an
+    /// W7-57 — a run-wide `os.exit` must tear every live nursery down NOW, exactly as an
     /// intra-nursery fault/exit already does for its OWN scope (`mn_worker_loop`'s `if aborts { … }`).
     /// Without it a party that is spinning, parked on a `recv`, or asleep outlives the exit — Go's
     /// `os.Exit` kills all three within a few ms.

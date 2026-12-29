@@ -687,7 +687,7 @@ pub struct Heap {
     ///
     /// Why here and not at each growth site: `push`/`insert`/`add`/`extend`/the map index-store/… is
     /// an open N-way set, and charging some arms of it is the mistake this repo has already been
-    /// bitten by twice (`docs/contributing/gaps.md` W7-22). `write` is the SOLE write door (`init_mut` calls it):
+    /// bitten by twice (W7-22). `write` is the SOLE write door (`init_mut` calls it):
     /// `Slot.obj` is `pub(super)` in `vm/heap_slab.rs`, but the slab is reachable only through the
     /// private `Heap.core` field, so no code outside this file can reach a slot (`vm/heap_core.rs`
     /// writes a slot only to allocate or free it). A charge here cannot be forgotten by a new

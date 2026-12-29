@@ -659,7 +659,7 @@ impl Vm {
     /// THE render of `print`, interpolation and `str()`: append `v` onto `out`, a `str` bare, or
     /// (`nested`: inside a container, a field, a payload, an error text) as its Python `repr`
     /// (quoted + escaped), so `["a", "b"]` and `["a, b"]` differ and `[""]` is not `[]`
-    /// (`docs/contributing/gaps.md` §W7-25). A `str(self)` hook's result is the object's own
+    /// (§W7-25). A `str(self)` hook's result is the object's own
     /// rendering, never quoted: it renders bare at the hooked value's depth. `depth` is the structural depth `v` sits at; every render tests
     /// `walk_base + depth` against [`MAX_STRUCTURAL_DEPTH`] per value, so a `str` hook that
     /// renders continues on the same budget (see [`Vm::walk_base`]).

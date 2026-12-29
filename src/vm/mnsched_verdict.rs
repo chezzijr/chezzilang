@@ -194,7 +194,7 @@ impl MnSched {
         }
     }
 
-    /// [`cancel`]'s `All` on this sched (gaps.md W7-57, the run-wide `os.exit` analogue of the
+    /// [`cancel`]'s `All` on this sched (W7-57, the run-wide `os.exit` analogue of the
     /// intra-nursery abort teardown): trip **every** scope's cancel and drain every parked fiber,
     /// so a nursery that is not the exiting party's own still dies now instead of at its natural end.
     ///

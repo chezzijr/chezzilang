@@ -1273,7 +1273,7 @@ pub struct Vm {
     /// Built at its first such `spawn`. `run_root` hands it to the root fiber and each task inherits
     /// it ([`ReadyWorker::into_fiber`]).
     daemons: DaemonGroup,
-    /// gaps.md W7-56 — every `MnSched` alive in this run, so a wake with NO scheduler in scope can
+    /// W7-56 — every `MnSched` alive in this run, so a wake with NO scheduler in scope can
     /// still reach a fiber parked on one. An eager `Executor` job's `Vm` had `mn == None`
     /// (`spawn_worker` does not set it — only `spawn_shell` sets `mn`), so its
     /// `send`/`close` took the no-sched branch and notified only the channel condvar; a fiber parked
@@ -1430,7 +1430,7 @@ pub struct Vm {
     ///
     /// The gate is only as good as "every streamed stdout write is counted here", so the ONLY writer
     /// is [`stream::write_out`], which is also the only door to the streamed handle — one statement
-    /// does both (`gaps.md` W7-5e). A native cannot emit uncounted bytes without a `&mut Vm` it would
+    /// does both (W7-5e). A native cannot emit uncounted bytes without a `&mut Vm` it would
     /// have to bump. Do NOT collapse that into a static beside `stream::OUT`: a process-global counter
     /// means a sibling thread's write during my native call fires MY halt — the same cross-job
     /// contamination W7-5d removed, one layer down. Per-`Vm` is the correct shape.
@@ -1462,7 +1462,7 @@ pub struct Vm {
     /// [`Vm::classify_mn_outcome`], which then reports `CancelledFault` instead of swallowing it.
     cancel_unwind_faulted: bool,
     /// The run's registry of blocked parties — the process-wide deadlock verdict (`future.md` §2d
-    /// step 0, closing `gaps.md` `W7-12r`). Shared (not copied) with every worker by
+    /// step 0, closing `W7-12r`). Shared (not copied) with every worker by
     /// [`Vm::spawn_worker`], and per-run rather than process-global for the same reason
     /// [`Vm::exec_registry`] is: the test harness runs many programs at once in one process.
     quiesce: Arc<quiesce::QuiesceState>,

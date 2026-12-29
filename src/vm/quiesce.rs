@@ -157,7 +157,7 @@ pub(super) struct QuiesceState {
     /// does not reset it: each party ends its own count when it stores its slot.
     exit_origins: Mutex<ExitOrigins>,
     exit_origins_cv: std::sync::Condvar,
-    /// gaps.md W7-57 — the lock-free mirror of `exit.is_some()`, for the two CPU-side checkpoints that
+    /// W7-57 — the lock-free mirror of `exit.is_some()`, for the two CPU-side checkpoints that
     /// cannot afford a mutex: `jump_checked`'s loop back-edge (sampled 1/1024) and `guarded`'s
     /// per-element native-HOF re-entry. A party that is spinning in a loop or grinding through a
     /// `map`/`fold` reaches no blocking wait at all, so the `Mutex<Option>` above — read only by the

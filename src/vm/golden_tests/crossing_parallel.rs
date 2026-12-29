@@ -1151,7 +1151,7 @@ fn parallel_os_exit_aborts_recv_blocked_sibling() {
     );
 }
 
-/// gaps.md B5 — cross-nursery child→parent wake parity: a `send` from a nested (eager) `parallel`
+/// B5 — cross-nursery child→parent wake parity: a `send` from a nested (eager) `parallel`
 /// nursery must wake a receiver parked in the OUTER nursery. Uncontended 1-send / 1-recv, so a plain
 /// run must match `.expected`. Pre-fix it false-faulted `deadlock` (the right output is
 /// "receiver got 1"). Then 10 more rounds run under a watchdog (repeated on purpose) so a
@@ -1197,7 +1197,7 @@ fn parallel_all_blocked_deadlock_faults() {
     );
 }
 
-/// gaps.md W13-3 — a genuine nested deadlock (main body AND a nested owner body both
+/// W13-3 — a genuine nested deadlock (main body AND a nested owner body both
 /// channel-parked on `never.recv()`, leaf at depth 2) must fault `deadlock`, not hang. At the
 /// default thread count the watchdog times out instead.
 #[test]

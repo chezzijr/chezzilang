@@ -1364,7 +1364,7 @@ pub enum ExprKind {
     /// An interpolated string literal, split into literal/expression [`Chunk`]s. **Produced by the
     /// parser** from the holes the lexer found, so every fragment is an ordinary AST child from
     /// the start: `desugar` normalizes call arguments inside a fragment like anywhere else
-    /// (`docs/contributing/gaps.md` §W7-24), and no later walker re-parses text.
+    /// (§W7-24), and no later walker re-parses text.
     Interp(Vec<Chunk>),
     /// `b"..."` — a byte-string literal: the resolved raw bytes. No interpolation (unlike `Str`).
     Bytes(Vec<u8>),
@@ -1408,7 +1408,7 @@ pub enum ExprKind {
     /// primary expression's span (`parse_postfix`), so a pack and another node of the same chain can
     /// share one span-keyed table slot. Two packs in one chain alias the same way.
     ///
-    /// The repo's rule for this failure class (`docs/contributing/gaps.md` M24-6, W7-49, W7-43) is **make the
+    /// The repo's rule for this failure class (M24-6, W7-49, W7-43) is **make the
     /// coordinate real, never re-anchor a span** — re-spanning the pack only moves the collision. The
     /// callee's key span is that real coordinate: it is a distinct source token per link of a
     /// postfix chain, and it is derived by the SAME `checker::witness_key_span`

@@ -727,7 +727,7 @@ impl Drop for CallbackClosure {
     /// CIF and ctx so a recoverable retry loop cannot grow the pool. A trampoline ARMED at least
     /// once may have its code pointer stored by C: disarm it and LEAK the allocation (the
     /// `ffi_closure` handle, CIF and ctx) rather than leaving freed memory for a later C
-    /// invocation (gaps.md **W6-8**). Cached entries themselves are kept for the cache lifetime; a
+    /// invocation (**W6-8**). Cached entries themselves are kept for the cache lifetime; a
     /// later explicit release/poison path handles deliberate unpin.
     fn drop(&mut self) {
         if !self.ever_armed {
@@ -817,7 +817,7 @@ pub(super) fn acquire_callback_trampoline(
             message: format!(
                 "cannot allocate a callback trampoline for argument {arg_index} to '{fn_name}': \
                  the FFI closure pool is exhausted (each distinct closure/signature/thread \
-                 caches one trampoline — see gaps.md W6-8)"
+                 caches one trampoline)"
             ),
         });
     }

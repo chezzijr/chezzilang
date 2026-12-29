@@ -110,7 +110,7 @@ impl Vm {
     /// would spin forever on a dead pipe: Rust ignores SIGPIPE, and restoring it process-wide would
     /// break `std.net`'s EPIPE-as-an-error contract. (Note the "process-wide": Go scopes SIGPIPE by
     /// FD — fd 1/2 signal, every other fd returns `EPIPE` — and so has both. See the safe-direction
-    /// observation under `gaps.md` W7-5e. Not ruled out, just not what we do: an in-VM fault composes
+    /// observation under W7-5e. Not ruled out, just not what we do: an in-VM fault composes
     /// with `defer`/`recover`/task joins in ways a signal cannot, and `chezzi` is also library code.)
     ///
     /// ponytail: a defer that prints while a REAL fault is unwinding raises this fault too, so its
@@ -599,7 +599,7 @@ impl Vm {
                 return Err(e);
             }
         }
-        // gaps.md W7-57 — the run-wide `os.exit` rung, BELOW cancel exactly as in `jump_checked`. The
+        // W7-57 — the run-wide `os.exit` rung, BELOW cancel exactly as in `jump_checked`. The
         // per-element re-entry is this Rust loop's only back-edge, so without it a party with no
         // applicable cancel flag — a top-level `main`, an eager `Executor` job — runs the whole HOF to
         // completion after the exit. Measured on the release binary: `range(0, 10_000_000).map(f)

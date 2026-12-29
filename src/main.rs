@@ -1516,7 +1516,7 @@ fn parse_file_and_flags(cmd: &str, args: &[String]) -> Option<(String, bool)> {
 /// values surfaced to Chezzi as `str` stay lossy (they select nothing); a path does not.
 ///
 /// ponytail: refusing is the v1 ceiling — running a genuinely non-UTF-8-named script needs `OsString`
-/// threaded through the resolver and module graph, its own milestone (docs/contributing/gaps.md W7-6).
+/// threaded through the resolver and module graph, its own milestone (W7-6).
 fn reject_lossy_path(path: &str) -> bool {
     if path.contains('\u{FFFD}') {
         chezzi::errln!(

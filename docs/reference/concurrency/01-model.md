@@ -48,8 +48,8 @@ Chapters:
 Until 2026-10, each task had its own heap, and a value that crossed a task boundary was deep-copied.
 The shared heap replaced that model with Go's (M1 to M3, 2026-10). The old reason to reject Go was the cost of
 `Rc`→`Arc` on every value. That reason did not hold: a `Value` is one word with no reference count,
-so a shared heap needed atomic slots and a stop-the-world collector, not a new value model. The Go facts
-and the open work: [`go-shared-heap.md`](../../design/go-shared-heap.md).
+so a shared heap needed atomic slots and a stop-the-world collector, not a new value model. The open
+work: [`roadmap.md` §5](../../design/roadmap.md#5-shared-heap-open-work).
 
 ### Memory picture: one heap per run, channel between
 
@@ -189,7 +189,7 @@ two tasks write concurrently, use `Shared[T]` / `RwShared[T]` / `Atomic[T]`
 
 **The trade:** a send, a spawn argument and a box store cost one word whatever the value's size,
 and a race is your bug, as in Go. Go finds a race with `go run -race`; Chezzi has no race detector
-(race detection in [`go-shared-heap.md`](../../design/go-shared-heap.md#3-open-work)).
+([`roadmap.md` §5](../../design/roadmap.md#5-shared-heap-open-work)).
 
 ---
 

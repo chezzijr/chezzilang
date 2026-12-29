@@ -207,7 +207,7 @@ impl MnSched {
             sched_registry: Default::default(),
             // TICKET-112 — `None` by default; an Executor's sched sets it (`Vm::new_detached_sched`).
             detached: None,
-            // gaps.md W7-56 — empty by default; both `MnSched` construction sites assign the run's
+            // W7-56 — empty by default; both `MnSched` construction sites assign the run's
             // registry. An empty one is today's behaviour (no veto).
             quiesce,
             idle_cv: Condvar::new(),

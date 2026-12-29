@@ -1,4 +1,4 @@
-# Module-global FRESHNESS across nurseries (gaps.md W6-2 + W6-19).
+# Module-global FRESHNESS across nurseries (W6-2 + W6-19).
 #
 # M3.1 (Go model): a task reads and writes the run's one copy of each module global, at EVERY
 # depth — including a global first initialized AFTER an earlier nursery and a value mutated between

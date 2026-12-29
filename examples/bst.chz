@@ -5,7 +5,7 @@
 # struct field resolution, `Node?` construction (`?Node(...)` / `None`), in-place
 # field assignment to rebuild links (gap #2), and by-reference list accumulation.
 #
-# Friction noted in gaps.md: every child step needs a full `match` (no nested patterns,
+# Friction: every child step needs a full `match` (no nested patterns,
 # no `if let` — gap #15), so the tree code is wordier than it should be.
 
 struct Node {

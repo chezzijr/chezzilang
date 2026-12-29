@@ -1501,7 +1501,7 @@ fn bump(v: int) -> int {
     );
 }
 
-/// gaps.md W10-16 — a child task's fault must outrank a synthesized `Deadlocked` verdict for the
+/// W10-16 — a child task's fault must outrank a synthesized `Deadlocked` verdict for the
 /// nursery OWNER parked on a channel `recv`, exactly as `reduce_task_slots` already ranks
 /// `Exit` > `Fault` > `Deadlocked` for SIBLING slots (W7-47). Today the owner-parked path bypasses
 /// that ranking: the owner's parked `recv` synthesizes `deadlock` and the child's real fault
@@ -1629,7 +1629,7 @@ match t.get() {
     }
 }
 
-/// gaps.md W10-1 — a main-task `recv` inside a native re-entry (here: a generator resume) must not
+/// W10-1 — a main-task `recv` inside a native re-entry (here: a generator resume) must not
 /// fault `deadlock` while a live sibling can still send. Before TICKET-062 the block-in-place gate
 /// required a judged party (`native_reentry == 0`), so main-in-callback fell to the "fault, as
 /// before" arm even though the sender was alive; `block::mode` now blocks it in place. Go (main goroutine pulling through a
@@ -1688,7 +1688,7 @@ main()
     }
 }
 
-/// gaps.md W8-7 hang regression — DEMOTE x YIELD. A `recv` inside a native `xs.map` callback demotes
+/// W8-7 hang regression — DEMOTE x YIELD. A `recv` inside a native `xs.map` callback demotes
 /// the worker (`demote_recv_block` blocks it in place, spinning a REPLACEMENT thread that covers its
 /// `wid`); at demote time `runnable == 0`, so that replacement typically parks straight into
 /// `take_runnable`'s untimed `cv.wait` (mod.rs D4e). If the demoted fiber then runs long enough after
@@ -1782,7 +1782,7 @@ main()
         }
         Err(_) => panic!(
             "hung — a demoted worker's `Disp::Yield` (post-recv, CONTEXT_REDS-exhausted) left its \
-             REPLACEMENT worker stranded in an untimed `cv.wait` with no notify (gaps.md W8-7 hang \
+             REPLACEMENT worker stranded in an untimed `cv.wait` with no notify (W8-7 hang \
              regression: the departure-notify fix in `mn_worker_loop`'s `self.demoted` exit is \
              missing or broken)"
         ),

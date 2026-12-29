@@ -100,7 +100,7 @@ How `will_return` drives the deadlock accounting, and the cells judged against G
   no such case). Every other wait parks, and its deadlock is reported: `recv/main_cb/Nothing`
   (`[0].map(op)`), `recv/main_defer/Nothing`, a wait in a nested `==`/`str`/`<` hook, a
   `json.decode` default and a hard-halt `defer` drain alike (plan `2026-11-18-every-wait-parks`).
-  What still hangs is `docs/contributing/gaps.md` W23-1, pinned by the `Residual` kind of
+  What still hangs is `docs/contributing/backlog.md` W23-1, pinned by the `Residual` kind of
   `tests/callback_park_grid.rs` (`map_key_hash`).
 
 ---
@@ -407,4 +407,4 @@ outer.get()      # deadlock: every task is blocked, rc=1; the listing names main
 ```
 
 A PARTIAL deadlock (a subset stuck while the rest runs on) is not reported: it hangs, as in Go.
-Residuals are in [`gaps.md`](../../contributing/gaps.md).
+Residuals are in [`backlog.md`](../../contributing/backlog.md).

@@ -1,14 +1,38 @@
 # Chezzi — Design and Ergonomics Backlog
 
-Open limitations found while writing real programs: missing surface and deferred scope. Live BUG rows
-are in [`gaps.md`](gaps.md). Closed entries are in git. Speculative
+Open limitations found while writing real programs: missing surface, deferred scope and open bugs. Closed entries are in git. Speculative
 tracks are in [`roadmap.md`](../design/roadmap.md); the stdlib gap list and the binary-carrier
 standard are in [`stdlib-gaps.md`](../design/stdlib-gaps.md); perf numbers are in
 [`benchmarks.md`](benchmarks.md).
 
 Legend: 🔴 blocks apps · 🟡 friction · ⚪ latent (unreachable) · 🟢 works.
 
-Each entry was checked against the code on 2026-10-16.
+Each entry below "Open bugs" was checked against the code on 2026-10-16.
+
+## Open bugs
+
+The rest of the bug ledger that this file replaced on 2026-12-29. A closed `W<n>-<m>` id, here or in a code comment, is
+in git: `git log -S '<id>'`. `R1` to `R5` and `D1` to `D6` in a comment on generics or carriers are the rules of a finished
+design: `git log -- docs/design/generics-and-carriers.md`. Delete a line in the commit that fixes it.
+
+- **W25-1 (P2, checker):** a protocol's default body cannot call a static requirement through `Self` (`Self.make()`: `no
+  hidden type witness for 'Self'`). One default body is compiled for all types, so it does not know the type. Rust allows it.
+- **W23-1 (P3, scheduler):** a wait with no sender hangs, where Go reports a deadlock, in two places: a `hash`/`eq` that runs in
+  a map or set lookup, and an FFI callback. Pinned by the `Residual` kind of `tests/callback_park_grid.rs`.
+- **W17-1 (P2, scheduler):** `benches/sched/rendezvous_pingpong.chz` has two speeds when it is not pinned to cores: 16% (T=0) and
+  25% (T=4) slower than before TICKET-185. Accepted by the owner 2026-09-30; cause unknown, numbers in [`benchmarks.md`](benchmarks.md).
+- **W15-10 (P3, scheduler):** a seeded run at one worker does not always replay byte for byte: a nursery join or a `Shared` guard
+  wait in a native callback, a job start, and a `recv` or `wait` in a callback on a busy box. The fixtures are in
+  `tests/sched_seed/open/`. A fix ships only if unseeded runs pay nothing for it (owner, 2026-10-05).
+- **W15-5 (P3, tests):** `regex_test.chz` and `nested_nursery_open_outer_body_test.chz` assert a wall-clock limit and can fail on a busy
+  box. Fix: count the work.
+- **W15-4 (P3, tests):** six examples print in an order that is free by contract, so `schedfuzz` skips them (`KNOWN_TARGETS`,
+  `src/schedfuzz/mod.rs`). Nothing to fix.
+- **W13-28 (P2, tests):** debug binary only: a rendezvous ping-pong started inside a spawned task has two speeds at
+  `CHEZZI_THREADS=8`. Not re-measured since 2026-09.
+- **W8-19 (P2, std):** no `path.abs` and no `path.rel`. Helpers for `T?` are declined.
+- **`std.http`:** `serve` has no limit on open connections.
+- **`CHEZZI_GC_STRESS=1` (tests):** some files of `tests/chz` ran into the time limit in 2026-10. Not re-measured.
 
 ## Type system and runtime
 
@@ -78,6 +102,9 @@ The ranked list is in [`roadmap.md` §4](../design/roadmap.md); current numbers 
   `clippy::await_holding_lock`; BEAM has no shared locks). Rule: do not block on a value that needs the
   same box. `update` stays: it is the only atomic RMW, and dropping it brings back the lost-update
   race. A future option is a `share` binding modifier plus a lint.
+- **Generics:** no monomorphization (type erasure and hidden witnesses stay), no lifetimes, no `::<>`.
+- **Optional and error values:** no implicit wrap of a plain value, no force-unwrap operator, no `if v := x` (`else` leaves
+  instead), no `fail` keyword (`return !e`), no `void` (`()` is the type and the value), no return type inferred from `return`s.
 - **BEAM-flavored concurrency:** priority classes, restart/supervision (out of scope, C5); a contended
   shared channel (concurrent-divergent by design), inline-body blocking recv, eager-nursery cross-wake.
 - **`int32`/unsigned C ints as scalars:** none; FFI widens at the boundary.

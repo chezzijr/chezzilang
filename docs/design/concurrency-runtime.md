@@ -153,7 +153,7 @@ stays under three kinds of code (`Vm::reentered`, the Reentered context of `bloc
 callback (a C frame is under it, as under Go's cgo callback), a map/set probe hook (`hash`, or a
 key's `eq` during a lookup or a set algebra op), and the Rust-stack `defer` drain under one of
 them. A wait there demotes and waits in place, awake in the run's count, so a deadlock there hangs
-(`gaps.md` W23-1). An `Inline` native or a builtin callee of a HOF or box closure (`xs.map(math.abs)`,
+([`backlog.md`](../contributing/backlog.md) W23-1). An `Inline` native or a builtin callee of a HOF or box closure (`xs.map(math.abs)`,
 `ord`, `chr`, `panic`) also runs nested, because none can wait or call user code; a step frame
 for it cost +63% on `xs.map(math.abs)`. `tests/owner_guards.rs`
 `a_host_frame_is_counted_in_one_place` keeps the callers of `Vm::reentered`, `Vm::guarded` and
@@ -197,7 +197,7 @@ offer, as Go blocks — like a plain full `send` there.
 (`Vm::arm_timer`, which a plain `recv` on a timer uses too: once per timer, by
 `ChannelCore.timer_armed`) and falls through to the normal
 snapshot-park, so the timer is just another bucket. It must not sleep inline: that would pin the
-OS worker and strand a sibling `send` that lands mid-window (`docs/contributing/gaps.md` **W7-14**:
+OS worker and strand a sibling `send` that lands mid-window (**W7-14**:
 `timer(300)` must not beat a value that arrives at 50 ms, as Go's `select` takes the value). The
 `WaitPark` claimed-CAS sweep then picks **exactly one** of {a sibling `send`/`close` on any arm, the
 timer's own deadline `send_wake`} — a value arriving before the deadline wins the wait (the value is
@@ -321,7 +321,7 @@ Measured on 2000 tasks sleeping 2 s at 28 workers: 36,836 wakes and 2.2-2.5 s of
 ## One runner budget
 
 **The budget also preempts a CPU loop under a host frame** (an FFI callback, a map/set probe hook;
-`docs/contributing/gaps.md` **W14-14**, TICKET-141). That fiber cannot leave its thread — the
+**W14-14**, TICKET-141). That fiber cannot leave its thread — the
 callback's state is on the host stack — so the THREAD hands its runner slot to one replacement worker
 and takes a slot back in FIFO order (`src/vm/width.rs`, `Vm::slice_end_in_place`). `--threads=N`
 stays N runners, like Go's `GOMAXPROCS=1`: a callback spin does not starve a sibling, a sleeper or
@@ -399,7 +399,7 @@ until the loop ended (`os.exit` from a second executor's job landed after 23 s; 
   fiber still yields to `global`. Seeded mode keeps its replayed yield order.
 - **Seeded replay is exact only where that is free (owner decision 2026-10-05).** The seed is a
   fuzzer first. A nursery join in place, a `Shared` guard wait, an `Executor` join and job start,
-  and a `recv` or `wait` inside a native callback replay at a measured rate (`docs/contributing/gaps.md`
+  and a `recv` or `wait` inside a native callback replay at a measured rate (`docs/contributing/backlog.md`
   W15-10). A fix that makes one exact ships only if unseeded runs pay nothing for it, and never as
   a seeded-only gate, queue or park path. A direct guard hand-off (the releaser gives the guard to
   the first queued waiter) is ruled out: every contended update then costs one thread switch
@@ -433,7 +433,7 @@ shape correctly serial. The fix made the body and the drainer share one width pe
 (`src/vm/width.rs`, TICKET-141), so `--threads=1` runs at most one CPU runner including the
 main-thread body: fixed measured 96% on the same shape, matching Go `GOMAXPROCS=1`'s 100%. Since
 main runs as fiber 1 (2026-11-18) the body is a fiber of the root sched and there is no drainer.
-`docs/contributing/gaps.md` **W15-9** (a body that blocks once then burns ran n+1 runners at T>=2)
+**W15-9** (a body that blocks once then burns ran n+1 runners at T>=2)
 is closed by TICKET-230: the body's thread and every runner now hold one permit of the same N-wide
 gate at every worker count, so the runners that outlive the unblock wait for a permit instead of
 adding a core. Since TICKET-205 the gate is one per process and an `Executor` job is a party of it
@@ -478,7 +478,7 @@ Park and Reentered (the "Demote" context above), and every cell of the shapes in
 ## Concurrency — open items
 
 Known limits and deferred work in the concurrency runtime that no ticket closes yet. The
-open-row ledger is [`gaps.md`](../contributing/gaps.md). User-facing rules:
+open-bug list is [`backlog.md`](../contributing/backlog.md). User-facing rules:
 [`docs/reference/concurrency/`](../reference/concurrency/01-model.md).
 
 ### Limits that stay by design
@@ -486,7 +486,7 @@ open-row ledger is [`gaps.md`](../contributing/gaps.md). User-facing rules:
 | item | behaviour today | why it stays |
 |---|---|---|
 | Contended shared channel across nested nurseries | 2+ live receivers racing ONE channel across nested `parallel` scopes get a nondeterministic delivery order, or, once every task is blocked, the deadlock report. It must never panic and never hang (`parallel_cross_nursery_contended_never_panics`). | Concurrent by design; not gated, not special-cased. |
-| A wait under a host frame (an FFI callback, a map/set probe hook) with no possible sender | Demotes, waits in place and hangs, in `main` and in a spawned task (`gaps.md` W23-1). Every other wait parks its fiber, so its deadlock is reported (plan `2026-11-18-every-wait-parks`). | A wait in place counts awake in the run's deadlock count (owner, 2026-11-17), so every task is never asleep. A probe hook runs inside a map/set lookup on the Rust stack, and an FFI callback has a C frame under it, as in Go's cgo. |
+| A wait under a host frame (an FFI callback, a map/set probe hook) with no possible sender | Demotes, waits in place and hangs, in `main` and in a spawned task ([`backlog.md`](../contributing/backlog.md) W23-1). Every other wait parks its fiber, so its deadlock is reported (plan `2026-11-18-every-wait-parks`). | A wait in place counts awake in the run's deadlock count (owner, 2026-11-17), so every task is never asleep. A probe hook runs inside a map/set lookup on the Rust stack, and an FFI callback has a C frame under it, as in Go's cgo. |
 | Partial deadlock | Some tasks stuck while another runs on (a loop, a ticker, a server) is not reported: the run hangs. `chezzi test --timeout` is the backstop. | Go's rule: `checkdead` fires only when every goroutine is asleep (owner, 2026-11-17). |
 | `Shared.update` hold-and-wait | A closure that waits on something only another user of the same box can give deadlocks. | Won't-fix by design (Elixir `Agent` rule: keep the closure short). |
 | Restart / supervision for `Executor` | An `Executor` runs and reaps tasks; it does not restart them. | Out of scope. |
@@ -504,7 +504,7 @@ open-row ledger is [`gaps.md`](../contributing/gaps.md). User-facing rules:
   loop back-edge without it.
 - **Seeded replay is exact only where that is free.** A nursery join in place, a `Shared` guard wait,
   an `Executor` join and job start, and a `recv` or `wait` inside a native callback replay at a
-  measured rate (`gaps.md` W15-10). A fix ships only if unseeded runs pay nothing for it.
+  measured rate ([`backlog.md`](../contributing/backlog.md) W15-10). A fix ships only if unseeded runs pay nothing for it.
 - **`std.cancel` depth cost.** `cancelled()` is quadratic in token depth (2360 µs at depth 400, where
   Go's `ctx.Err()` is O(1)), and an uncancelled long-lived parent retains every derived child until it
   is cancelled (no token-drop hook).

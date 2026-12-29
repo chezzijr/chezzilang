@@ -124,7 +124,7 @@ test "arith method faults match operator faults" {
     assert msg_of(rm, "neg_m") == "integer overflow in negation"
 }
 
-# ---- MIN % -1 is representable (0), unlike MIN / -1 — Task 2 fix, docs/contributing/gaps.md:1950 ----
+# ---- MIN % -1 is representable (0), unlike MIN / -1 — Task 2 fix ----
 #
 # `i64::MIN % -1` mathematically IS `0`; Rust's `checked_rem` returns `None` there only to dodge the
 # x86 `IDIV` hardware trap, not because the answer overflows. `MIN / -1` is a REAL overflow (the true

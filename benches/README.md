@@ -82,7 +82,7 @@ under-measures (ignores off-heap `Vec`/`HashMap` capacity). Baseline table + rea
 `examples/primes_parallel.chz` (4-task CPU fan-out), each taking a worker-count argument
 (`GOMAXPROCS` env for Go, argv N for Rust, `max_workers` argv for Python) so a sweep lines up
 against `chezzi run --threads=N`. Used to check the M:N scheduler's idle-worker policy
-(`docs/contributing/gaps.md` W8-7/W8-8) against the owning ancestors instead of reasoning about it — see
+(W8-7/W8-8) against the owning ancestors instead of reasoning about it — see
 `docs/contributing/benchmarks.md` → "W8-7 / W8-8 idle-worker-policy fix".
 
 ## Scheduler cost shapes (`sched/`, no CPython twin)

@@ -6,7 +6,7 @@
 # `struct_in_map_alias 5`, `spawn_adopted_alias [1 2]`, `spawn_arg_alias [1 2]`, `two_hop [1 2]`).
 # History: TICKET-105/116 (carry-and-install), TICKET-137 (D2, per-task global copies) and
 # TICKET-169 (D4 layer C, a fault on the write) gave other answers; M3 deleted that copy model.
-# TICKET-111 (docs/contributing/gaps.md W12-5): a task-local alias of a global is the SAME object
+# TICKET-111 (W12-5): a task-local alias of a global is the SAME object
 # as the global.
 import Iterator from std.iter
 import Executor from std.concurrency.executor
@@ -170,7 +170,7 @@ test "local alias of a global generator is one generator" {
     assert got == "1 2", "generator alias is two live copies: {got}"
 }
 
-# W13-1 (docs/contributing/gaps.md) — a spawn-ADOPTED alias of a module global (`a := gl` in the parent,
+# W13-1 — a spawn-ADOPTED alias of a module global (`a := gl` in the parent,
 # `a.push(2)` in the task). M3.4: the adopted alias IS the global, so the write lands.
 gl2: List[int] = [1]
 
@@ -373,7 +373,7 @@ test "two hop closure alias write lands" {
     assert got == "[1, 2]", "two-hop forwarded closure read {got}"
 }
 
-# W13-2 (docs/contributing/gaps.md) — a receiver's OWN in-place mutation of a module global used to be silently
+# W13-2 — a receiver's OWN in-place mutation of a module global used to be silently
 # overwritten by an arriving closure whose sender also mutated it. M3.1: both writes land in the
 # run's one copy. The receiver writes after the sender's signal, so the two never race. Go: the
 # sender's `2`, then the receiver's `9`.

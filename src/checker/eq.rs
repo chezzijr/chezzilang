@@ -211,7 +211,7 @@ thread_local! {
 /// `checker-superset-of-compiler` hole — an over-budget compare was already a recoverable runtime
 /// fault, never a soundness break — but the correspondence is looser than a reader might infer.
 ///
-/// **`docs/contributing/gaps.md` W7-55 is closed by this.**
+/// **W7-55 is closed by this.**
 pub(super) const EQ_BOUNDS_MAX_NODES: usize = 50_000;
 
 /// The marker every budget refusal carries, so [`Checker::eq_where_unsatisfied`] can tell "the bound

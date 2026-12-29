@@ -4,7 +4,7 @@
 
 use super::*;
 
-// ---- gaps.md §2 wave-1: List value/ergonomics methods ----
+// ---- List value/ergonomics methods ----
 
 /// `remove` on a true out-of-range index faults byte-identically.
 #[test]
@@ -59,7 +59,7 @@ fn min_max_shrinking_comparator_no_panic() {
     assert_mc_parity(max_src, "3\n");
 }
 
-// ---- gaps.md §2 wave-2: List iter-ergonomics (unique/dedup/chunk/windows/take_while/drop_while/count/position) ----
+// ---- List iter-ergonomics (unique/dedup/chunk/windows/take_while/drop_while/count/position) ----
 
 /// `chunk`/`windows` with `n <= 0` fault byte-identically with a clear message.
 #[test]

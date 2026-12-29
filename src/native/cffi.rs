@@ -135,8 +135,8 @@ pub enum CType {
     /// returns it is DISARMED (armed flag cleared) but kept alive for the cache lifetime, and it
     /// checks the invoking thread, so a C library that STORED the pointer (`signal`, `atexit`,
     /// GLib) and calls back later — or calls it from its own thread at any time — hits a named
-    /// `abort()` instead of executing freed memory or re-entering the engine off-thread (gaps.md
-    /// W6-8); `ffi.pin` instead registers a process-lifetime [`PinnedTrampoline`] that C may call
+    /// `abort()` instead of executing freed memory or re-entering the engine off-thread
+    /// (W6-8); `ffi.pin` instead registers a process-lifetime [`PinnedTrampoline`] that C may call
     /// during a later extern call on the same thread. See [`CallbackClosure`], [`CallbackActivation`]
     /// and [`PinnedTrampoline`]. RETURN position is rejected by
     /// the checker (a callback can only be a parameter). The C signature is a plain `void*` to

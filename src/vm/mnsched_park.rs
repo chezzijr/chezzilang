@@ -476,7 +476,7 @@ impl MnSched {
     /// handle) and always requeues, so there is no park-gap/cancel re-check: a cancelled fiber requeued
     /// here re-runs and observes the flag at the next back-edge.
     ///
-    /// gaps.md W8-7 — deliberately **no** `cv.notify` here (was `notify_all`, 22nd-of-22 site,
+    /// W8-7 — deliberately **no** `cv.notify` here (was `notify_all`, 22nd-of-22 site,
     /// removed): preemption fires every `CONTEXT_REDS` dispatched ops per fiber, so with a
     /// multi-fiber CPU-bound scope this was a `notify_all` many times a second, each waking every
     /// idle worker into an O(W) `try_steal` probe that finds nothing and re-parks — O(W^2) mutex/futex
@@ -495,7 +495,7 @@ impl MnSched {
     ///    `take_runnable`'s untimed `cv.wait` well before this yield — so on the `demoted` exit no one
     ///    is left awake, unless something notifies. Fixed at the departure, not here: `mn_worker_loop`
     ///    now does `sched.notify_waiters()` on the `self.demoted` return (`sched.rs`), which is where
-    ///    the actual consumer gap is — see its doc for the enumeration. (This is the gaps.md W8-7 hang
+    ///    the actual consumer gap is — see its doc for the enumeration. (This is the W8-7 hang
     ///    regression fix.)
     /// 2. The owner-scope-completing case this argument used to cite separately is **vacuous**, not a
     ///    second live consumer: `take_runnable`'s owner-stop branch sits *after* the global batch-grab,
@@ -792,7 +792,7 @@ impl MnSched {
         let n = self.wake_bucket(&mut c, key, WakeKind::All);
         drop(c);
         self.notify_woken(n);
-        // gaps.md B5 — also wake a receiver parked on this channel in an ANCESTOR (parent) nursery's
+        // B5 — also wake a receiver parked on this channel in an ANCESTOR (parent) nursery's
         // sched (eager nested nursery only; no-op otherwise). Value is already queued above.
         self.wake_run_wide(key, WakeKind::All);
         // D5 owe #3 (Path C) — also wake any worker thread DEMOTED on this channel (blocked in place
@@ -816,7 +816,7 @@ impl MnSched {
         drop(c);
         self.notify_waiters();
         core.wake_all();
-        // gaps.md B5 — a close from inside an eager body must also wake a receiver ranging over this
+        // B5 — a close from inside an eager body must also wake a receiver ranging over this
         // channel in an ANCESTOR nursery so it observes the close and ends (no-op for ordinary scheds).
         self.wake_run_wide(key, WakeKind::All);
     }

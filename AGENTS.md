@@ -15,10 +15,10 @@ The agent implements directly. Ship working, tested code each session.
 - Every milestone lands with passing tests and a clean `cargo build` / `cargo clippy`.
 - Each compiler phase is its own module under `src/`. Keep modules focused.
 - Verify before claiming done: run the tests and the relevant `chezzi` subcommand, show real output.
-- Keep `PROGRESS.md` current after each session; commit in conventional, single-line messages.
+- Keep `PROGRESS.md` current when the phase, the next steps or a known bug change; commit in conventional, single-line messages.
 - **Docs are part of the change, not a follow-up.** When a change adds/alters/removes observable
   behavior — syntax, stdlib/builtin surface, engine semantics, a flag, a limit lifted/added, or a perf
-  delta — update the affected `.md` in the **same commit**: `PROGRESS.md` always, plus as relevant
+  delta — update the affected `.md` in the **same commit**: as relevant `PROGRESS.md` and
   the chapter that owns the topic under `docs/reference/{syntax,spec,concurrency}/`,
   the `std/*.chz` declaration doc comments (which generate `chezzi docs std.<module>`),
   `docs/reference/grammar.bnf`, `docs/design/roadmap.md`, `docs/contributing/benchmarks.md`. Grep the docs for any now-stale claim about what you changed (`deferred`,
@@ -38,7 +38,7 @@ The agent implements directly. Ship working, tested code each session.
 2. Add tests — **prefer Chezzi** (`tests/chz/`, see the testing-policy convention below); Rust
    `#[cfg(test)]` only for what `assert` can't express; a golden `examples/*.chz` for print-shape demos.
 3. `cargo test` + run the milestone's `chezzi` subcommand to verify end-to-end.
-4. Update `PROGRESS.md`, commit, move on.
+4. Update the docs, commit, move on.
 
 ## OpenCode workflow
 
@@ -114,6 +114,7 @@ read that rule's entry there.
 
 ## Status and roadmap
 
-In **[`PROGRESS.md`](PROGRESS.md)**: the current state, what is next, the known bugs, the flaky tests, the
-open questions for the owner and the open-row ledger. Read it before core work. It is the single source of truth
-for status. Dated entries go to `docs/history/progress/<YYYY-MM>.md`, newest first.
+In **[`PROGRESS.md`](PROGRESS.md)**: the current state, what is next, the known bugs, the flaky tests
+and the open questions for the owner. Read it before core work. It is the single source of truth
+for status. Open bugs are in
+[`docs/contributing/backlog.md`](docs/contributing/backlog.md). Finished work is in `git log` only.

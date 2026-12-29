@@ -691,7 +691,7 @@ fn module_global_method_call_mutation_lands() {
     assert_eq!(out, "2\n");
 }
 
-/// Task 1 — gaps.md §B3 (D): a task-local alias (`local := xs`) of a module-global aggregate is the
+/// Task 1 — §B3 (D): a task-local alias (`local := xs`) of a module-global aggregate is the
 /// global itself (M3.1), so a push through it lands. Go (go1.27.0, `m31go/rust`): `4`.
 #[test]
 fn module_global_task_local_alias_lands() {

@@ -5,8 +5,7 @@ This page holds the current numbers and the rules to measure them. Older dated m
 ## Where new entries go
 
 Put each new perf record in this file, in the section of the bench it measures. Give the date, the
-base commit and the command. Replace an older figure of the same bench; git keeps it. Put a one-line
-summary of the delta in the month's dated progress entry.
+base commit and the command. Replace an older figure of the same bench; git keeps it.
 
 ## Run the benches
 

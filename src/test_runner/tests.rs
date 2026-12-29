@@ -153,7 +153,7 @@ fn w8_37_fault_verdict_drops_stack_frames() {
     //   runtime error (g.chz:4:12): index 9 out of bounds (len 1)
     //     at boom (called at g.chz:5:5)
     // `chezzi test` must show the same frame line for a faulting test — it currently
-    // drops it (docs/contributing/gaps.md W8-37).
+    // drops it (W8-37).
     let d = TmpDir::new();
     let f = d.write(
             "f37_test.chz",
@@ -396,7 +396,7 @@ fn over_memory_bucket_for_runaway_alloc() {
     }
 }
 
-/// gaps.md W6-10 — the natural *concurrent* runaway — an unbounded channel backlog, or data
+/// W6-10 — the natural *concurrent* runaway — an unbounded channel backlog, or data
 /// parked in `Shared` boxes — trips the cap like any other. M3.2: a channel holds its values
 /// themselves, so a backlog of 200000 distinct 8-int lists is heap objects the slot walk counts
 /// (Go `membacklog.go`, M3.2 report: `distinct_lists_x200000 20.4 MB`, past the 8 MB cap).
@@ -506,7 +506,7 @@ fn over_memory_counts_an_executor_result_backlog() {
     // ~100 KB blob built once, CAPTURED by 300 jobs that each print it — 30 MB of buffered
     // output held until `shutdown()`. The capture is load-bearing: wiring it at each submit is
     // what paces the parent's sweeps (a job building its own payload leaves the parent with
-    // nothing to trigger a GC on; see the W7-26r sampling residual on the gaps.md row).
+    // nothing to trigger a GC on; see the W7-26r sampling residual).
     let ex = d.write(
         "ex_test.chz",
         "import Executor from std.concurrency.executor\n\ntest \"execres\" {\n    parts: List[str] = []\n    \
@@ -1288,7 +1288,7 @@ fn timeout_reaches_a_job_blocked_on_a_channel_and_on_wait() {
     // which trips the executor's cancel flag, and the blocked job can exit through THAT arm of the
     // same check. Isolating the eager read again needs a one-worker pool so the sibling never runs
     // at all, and `chezzi test` has no `--threads` (the worker count is a process-wide `OnceLock`,
-    // so it cannot be resized in-process either) — see gaps.md `W7-12r`.
+    // so it cannot be resized in-process either) — see `W7-12r`.
     for (name, body) in [
         (
             "blockrecv_test.chz",
@@ -1324,7 +1324,7 @@ fn timeout_reaches_a_job_blocked_on_a_channel_and_on_wait() {
 }
 
 /// The **netpoller** park — a nursery `l.accept()` with no op timeout — is covered separately, by
-/// the `timeout_aborts_a_netpoller_*` fences below (`gaps.md` **W7-18**, fixed). It cannot live
+/// the `timeout_aborts_a_netpoller_*` fences below (**W7-18**, fixed). It cannot live
 /// here: a regression there HANGS rather than fails, so those fixtures need a watchdog thread,
 /// which this test deliberately does not have.
 #[test]

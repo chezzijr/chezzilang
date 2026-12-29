@@ -381,7 +381,7 @@ impl Vm {
     /// A task now starts at its `spawn`, so on the M:N engine there are no unstarted tasks to count,
     /// and any residual count would be racy — a task injected into the run queue may or may not have
     /// been picked up before the escape. A confident wrong number on stdout is worse than no line
-    /// (`docs/contributing/gaps.md` W7-12: an uncertain verdict must decline). trio and `asyncio.TaskGroup` print
+    /// (W7-12: an uncertain verdict must decline). trio and `asyncio.TaskGroup` print
     /// nothing here either. The eager path never reported, so this also removes a pre-existing
     /// eager-vs-lazy observable split rather than creating one.
     ///
@@ -634,7 +634,7 @@ impl Vm {
         // nursery, a sibling, or a descendant — not just an ancestor, so it shares the run's registry
         // and `wake_run_wide` walks it directly rather than through a hierarchical chain.
         inner.sched_registry = Arc::clone(&self.sched_registry);
-        // gaps.md W7-58 — so an idle worker of this sched can JUDGE the process-wide verdict on
+        // W7-58 — so an idle worker of this sched can JUDGE the process-wide verdict on
         // behalf of a nursery owner, which never reaches `block_halts`.
         inner.join_run(&self.quiesce);
         inner.detached = Some(Arc::downgrade(core));

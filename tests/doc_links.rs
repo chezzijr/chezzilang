@@ -226,3 +226,46 @@ fn directory_and_file_links_are_checked_and_code_is_not() {
     assert!(is_external("1"));
     assert!(is_external("..."));
 }
+
+/// `docs/reference/concurrency/02-channel.md`'s deadlock-vs-Go's-`fatal error` bullet must say the Chezzi verdict is FATAL
+/// (TICKET-135, D1): a top-level `recover` around a `parallel` deadlock aborts at rc=1 like Go's
+/// `fatal error`. The bullet must name `recover` and state the verdict is fatal, next to the Go
+/// comparison. Since the one global check (plan 2026-11-17) it must also give the one header,
+/// say it fires only when every task is blocked, and say a partial deadlock hangs, as in Go.
+#[test]
+fn concurrency_doc_deadlock_bullet_states_the_verdict_is_fatal() {
+    let doc = read(Path::new("docs/reference/concurrency/02-channel.md"));
+    let start = doc
+        .find("**`recv` on an empty channel BLOCKS**")
+        .unwrap_or_else(|| {
+            panic!(
+                "docs/reference/concurrency/02-channel.md: no `recv on an empty channel BLOCKS` bullet found"
+            )
+        });
+    let rest = &doc[start..];
+    let end = rest[1..]
+        .find("\n- **")
+        .map(|i| i + 1)
+        .unwrap_or(rest.len());
+    let bullet = &rest[..end];
+    assert!(
+        bullet.contains("recover"),
+        "docs/reference/concurrency/02-channel.md's deadlock-vs-Go bullet must mention `recover`: {bullet}"
+    );
+    assert!(
+        bullet.contains("FATAL"),
+        "docs/reference/concurrency/02-channel.md's deadlock-vs-Go bullet must state the Chezzi verdict is FATAL: {bullet}"
+    );
+    for needle in [
+        "`deadlock: every task is blocked`",
+        "every task of the run is blocked",
+        "all goroutines are asleep",
+        "partial deadlock",
+        "hangs",
+    ] {
+        assert!(
+            bullet.contains(needle),
+            "docs/reference/concurrency/02-channel.md's deadlock-vs-Go bullet must contain {needle:?}: {bullet}"
+        );
+    }
+}

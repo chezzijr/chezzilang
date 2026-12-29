@@ -326,7 +326,7 @@ method and by `sort()`/`min`/`max` alike (CPython keeps `sorted([0.0, -0.0])` as
 
 **Exception to the equivalence:** `Iterator`'s `next` on a *raw* collection is granted but faults (a raw
 collection holds no cursor position); iterate it with `for`, or call `.iter()` for a real cursor. See
-[`gaps.md`](../../contributing/gaps.md).
+[`backlog.md`](../../contributing/backlog.md).
 
 **What does NOT exist:**
 

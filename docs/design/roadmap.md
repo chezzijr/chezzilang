@@ -12,7 +12,7 @@
 | [3](#3-language-and-tooling-gaps) | REPL, formatter, closed ideas | open / closed |
 | [3b](#3b-test-system-follow-ups) | subtests, skip/xfail, timeout watchdog | open |
 | [4](#4-optimizations-open-levers) | perf levers not yet landed | open |
-| (shared heap) | Go shared heap: [design](go-shared-heap.md) | done (one heap per run, tasks share values by handle); merged to `main` 2026-10-31 |
+| [5](#5-shared-heap-open-work) | concurrent mark, race detection | open |
 
 ---
 
@@ -40,7 +40,7 @@ bytes to fd 1. Chezzi (`io.stdout().write_bytes`) and Go (`os.Stdout.Write`) can
 Capture `Vec<u8>`. Use the decoded text for display and text heuristics only, never for a verdict.
 
 The seeded oracle does not replay byte-for-byte at T>=2, and at T=1 some wait kinds replay only at a
-measured rate. The open rows are in [`gaps.md`](../contributing/gaps.md) (W15-10).
+measured rate. The waits are listed in [`backlog.md`](../contributing/backlog.md) (W15-10).
 
 ---
 
@@ -157,3 +157,19 @@ counts, a measurement on `benches/run.chz`, and the delta recorded in `benchmark
   Under a 4-core `CPUQuota` with 28 hogs the debug CLI did not stall (11.6-13.6 s), so the trigger is
   whole-box contention, not the quota. The probable cause is a wait that spins instead of parking
   (not measured). The test moved to a fixed pool of 8 in its own process; the engine is unchanged.
+
+---
+
+## 5. Shared heap: open work
+
+Tasks share one heap since 2026-10-31 ([model](../reference/concurrency/01-model.md)). Two optional parts are not built.
+
+| work | what | exit check |
+|---|---|---|
+| Concurrent mark | Go's hybrid write barrier in the VM's store paths, mark workers, mark assists | GC pause on a 1 GB heap below a target that the owner sets. Until then the stop limit is 100 ms on `benches/chz/many_list.chz` (`heap_stats_report_stw_pause`) |
+| Race detection | a `--race` mode: a vector clock per slot, as in TSan | finds the races in a seeded test corpus |
+
+Go's barrier (`src/runtime/mbarrier.go`): on `*slot = ptr`, shade the old `*slot`; if the current stack is grey, shade `ptr` too.
+Two places need it: `Heap::write`, the sole write door (`src/vm/heap.rs`), and each store into a channel queue, a `Shared` box or
+an `Atomic` cell. The core walk drops its guard between cores, so a concurrent mark needs a new proof for that walk, or one lock
+across it.

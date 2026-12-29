@@ -211,7 +211,7 @@ s.x = 42                  # r.x is 42, as today
 5. **Every struct operation** (field get and set, `==`, hash, Display, `match`) handles an inline value and a slot. The rule "the representation never shows in output"
    stays.
 6. **A task shares a reference by handle**, as a struct is today and as Go shares a pointer: every task of a run
-   uses one heap ([`go-shared-heap.md`](go-shared-heap.md)).
+   uses one heap ([model](../reference/concurrency/01-model.md)).
 
 ### Two spellings to choose from
 

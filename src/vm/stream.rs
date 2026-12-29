@@ -88,7 +88,7 @@ fn spawn_writer<W: Write + Send + 'static>(mut w: W, is_stdout: bool) -> Sender<
 /// the bytes are dropped; the run is halted separately by [`super::Vm::print_halt`] at the print site.
 ///
 /// Takes the writing `Vm` because the bump of `Vm::stdout_writes` and the queue push are ONE
-/// statement here (`gaps.md` W7-5e): that counter is what gates the broken-pipe halt at native call
+/// statement here (W7-5e): that counter is what gates the broken-pipe halt at native call
 /// sites, so a write it cannot see leaves `chezzi run x.chz | head -1` spinning on a loop that calls
 /// the offending native. Routing every streamed write through this door makes the two impossible to
 /// separate — a bypass has no way to spell itself. The counter stays per-`Vm`, NOT a static beside

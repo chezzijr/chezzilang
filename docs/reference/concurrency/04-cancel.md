@@ -350,7 +350,7 @@ checkpoints (a spinning grandchild cannot wedge the teardown). A nested nursery 
 token for its own faults: an inner fault never cancels an *outer sibling*. One limit: a grandchild
 that is already **parked** (`recv`/`wait`) when the *outer* scope is cancelled is not re-driven, so it
 ends with the run's deadlock **without running its `defer`s** (the deadlock exception below;
-`gaps.md` **N5**). A grandchild that is *running* (or parks *after* the cancel) unwinds normally.
+**N5**). A grandchild that is *running* (or parks *after* the cancel) unwinds normally.
 
 A deadlock is one global check, so a nested nursery has none of its own: tasks stuck inside an
 inner nursery are reported only once every task of the run is blocked, and then every task is

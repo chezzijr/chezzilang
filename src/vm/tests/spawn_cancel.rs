@@ -630,7 +630,7 @@ fn parallel_cross_nursery_genuine_nested_deadlock_still_faults() {
     }
 }
 
-/// gaps.md B5 detector-accuracy guard — the child→parent wake routing must NOT weaken the deadlock
+/// B5 detector-accuracy guard — the child→parent wake routing must NOT weaken the deadlock
 /// detector. The B5 shape with NO send anywhere (the nested grandchild does other work, never sends)
 /// is a GENUINE deadlock: the outer receiver parks forever. It must STILL fault `deadlock` on M:N
 /// (`parent_wake` exists but is never triggered — no send). Proves the fix didn't turn the detector
@@ -662,7 +662,7 @@ fn parallel_cross_nursery_nested_no_send_still_deadlocks() {
     }
 }
 
-/// gaps.md B5 — a nested (eager) nursery whose grandchild raises a REAL fault (index-out-of-bounds)
+/// B5 — a nested (eager) nursery whose grandchild raises a REAL fault (index-out-of-bounds)
 /// while an outer sibling parks on the channel must surface the REAL fault, NOT a spurious `deadlock`
 /// (`reduce_task_slots` ranks Fault > Deadlocked). Guards that the wake-routing patch keeps the real
 /// error winning. 30s watchdog.
@@ -819,7 +819,7 @@ fn fibers_all_blocked_is_deadlock() {
 
 /// Native-reentry guard, M:N: a blocking `recv` reached inside a list-HOF callback (the HOF's loop
 /// state is on the Rust stack, so it cannot PARK in place) now completes via the M:N engine's
-/// DEMOTION path instead — same C5/N6g mechanism as a `defer`red `recv` (`docs/contributing/gaps.md` N6g): a
+/// DEMOTION path instead — same C5/N6g mechanism as a `defer`red `recv` (N6g): a
 /// replacement worker takes over scheduling while this thread blocks synchronously waiting for the
 /// sibling's send.
 #[test]

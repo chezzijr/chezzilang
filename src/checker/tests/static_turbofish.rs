@@ -641,8 +641,8 @@ fn embed_cycle_errors() {
     rejects("protocol A(B)\nprotocol B(A)\n", "cyclic");
 }
 
-// ===== M22 — the embed set is flattened at EVERY use site, not just at a bound (gaps.md's
-// "protocol embeds" row). `spec.md` always promised this; five lookup sites read the protocol's OWN
+// ===== M22 — the embed set is flattened at EVERY use site, not just at a bound.
+// `spec.md` always promised this; five lookup sites read the protocol's OWN
 // method list only, so an embedded method was invisible through an interface value, through a bound,
 // and to `<` / `in`. Go is the ancestor for interfaces and agrees on all of it (an embedded method is
 // callable through the interface value, and a `Person` value is assignable to a `Named` parameter);

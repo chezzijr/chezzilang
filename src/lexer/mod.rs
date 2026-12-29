@@ -166,7 +166,7 @@ pub enum Token {
 /// the CALLER's AST as a clone that keeps the DEFINING module's spans, so without `file` two
 /// unrelated call sites at the same `line:col` in two different files collapse onto one entry, the
 /// later `insert` wins, and the survivor's decision is applied to both — a silent wrong value under
-/// a green `chezzi check` (parity is blind to it). See `docs/contributing/gaps.md`
+/// a green `chezzi check` (parity is blind to it). See
 /// **W7-49** for the measured repro. Deleting this field re-opens that hole silently.
 ///
 /// A macro can place one quoted fragment many times in one module, and each copy needs its own

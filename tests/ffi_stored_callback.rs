@@ -1,4 +1,4 @@
-//! Real-PROCESS tests for gaps.md **W6-8**: a STORED FFI callback (one C keeps past the extern call
+//! Real-PROCESS tests for **W6-8**: a STORED FFI callback (one C keeps past the extern call
 //! that received it — `signal`, `atexit`, GLib, …) used to dangle into a SIGSEGV from checker-clean
 //! code, because the libffi trampoline was `ffi_closure_free`d when the extern call returned while C
 //! still held its code pointer.
@@ -89,7 +89,7 @@ fn field(key: str) -> int {
 }
 "#;
 
-/// The gaps.md W6-8 repro verbatim: `signal(10, handler)` STORES the trampoline, then `raise(10)`
+/// The W6-8 repro verbatim: `signal(10, handler)` STORES the trampoline, then `raise(10)`
 /// makes C invoke it after the `signal` extern call has already returned.
 const REPRO: &str = r#"import ptr from std.ffi
 

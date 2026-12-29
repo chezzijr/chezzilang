@@ -116,7 +116,7 @@ fn a_dotted_static_method_is_a_spawn_or_defer_target_ok() {
     }
 }
 
-/// **TICKET-008 / docs/contributing/gaps.md W8-16 — a struct failing a protocol reports differently through a
+/// **TICKET-008 / W8-16 — a struct failing a protocol reports differently through a
 /// value slot than through a generic bound.** Same program, same unmet requirement (`Dog` has no
 /// `name` method against `Named`): the generic-bound call names the missing method
 /// (`does not satisfy Named`), the value-slot argument call names only the
@@ -315,7 +315,7 @@ fn enum_variant_miss_carets_the_variant_name_ticket_021() {
 // TICKET-024 -- W8-32: `satisfies_args_d`'s final match falls to `_ => Err(...)` for any `Ty`
 // that is not Struct/Enum/Param/Protocol, so a built-in `List[int]` can never satisfy a
 // USER protocol even though the checker's own method table (`self.list_methods` / equivalent)
-// already answers `len()` for it on a direct call. Reproduces docs/contributing/gaps.md W8-32 verbatim.
+// already answers `len()` for it on a direct call. Reproduces W8-32 verbatim.
 #[test]
 fn builtin_list_satisfies_user_protocol_with_matching_method_ticket_024() {
     // NOMINAL: a built-in never satisfies a USER protocol, however many methods it has.

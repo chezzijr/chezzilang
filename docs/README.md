@@ -31,8 +31,7 @@ names from the text around it, or it shows an error) is marked ` ```chezzi fragm
 | [dev-commands.md](contributing/dev-commands.md) | Build, test, lint and bench commands; build-time measurements for the crate split |
 | [lessons.md](contributing/lessons.md) | Engineering rules learned from past defects |
 | [special-cases.md](contributing/special-cases.md) | Special-case rules in the language and the owner decision for each |
-| [gaps.md](contributing/gaps.md) | Open bug ledger |
-| [backlog.md](contributing/backlog.md) | Open design and ergonomics items |
+| [backlog.md](contributing/backlog.md) | Open bugs, open design and ergonomics items |
 | [bug-discovery.md](contributing/bug-discovery.md) | Bug-hunt strategy, oracles, fuzz/difftest/judge/schedfuzz harnesses |
 | [benchmarks.md](contributing/benchmarks.md) | Current performance numbers and how to measure |
 | [benchmarks-jit.md](contributing/benchmarks-jit.md) | JIT coverage numbers and the compile threshold |
@@ -49,9 +48,3 @@ names from the text around it, or it shows an error) is marked ` ```chezzi fragm
 | [runtime-interface.md](design/runtime-interface.md) | What of std is native and why, how to add a primitive, and the next moves (path built 2026-12-27; the moves are a proposal) |
 | [value-structs.md](design/value-structs.md) | Proposal, not started; §9 explicit value/ref structs is the owner-preferred route; packed storage experiment |
 | [ffi-and-packaging.md](design/ffi-and-packaging.md) | Proposal, not started |
-| [generics-and-carriers.md](design/generics-and-carriers.md) | Accepted and implemented |
-| [go-shared-heap.md](design/go-shared-heap.md) | Done: M1 to M5, merged to `main` 2026-10-31 |
-
-## History
-
-[progress/2026-12.md](history/progress/2026-12.md) is this month's dated log of finished work, newest first; [2026-12-late.md](history/progress/2026-12-late.md) keeps the 2026-12-15..24 entries, [2026-12-mid.md](history/progress/2026-12-mid.md) the 2026-12-09..13 entries and [2026-12-early.md](history/progress/2026-12-early.md) the 2026-12-08-and-older ones ([2026-11](history/progress/2026-11.md) keeps November). Older records are in git: `git log -- docs/history`.

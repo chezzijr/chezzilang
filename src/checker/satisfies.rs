@@ -15,7 +15,7 @@ impl Checker {
     }
 
     /// The value-slot twin of the generic-bound conformance sentence (`satisfies_args`'s `Err`
-    /// string) — TICKET-008 / `docs/contributing/gaps.md` W8-16. Called only from an already-failing
+    /// string) — TICKET-008 / W8-16. Called only from an already-failing
     /// `assignable` branch, so it cannot change what the checker accepts: it only appends WHY a
     /// value slot rejected a type, when that type was rejected because it fails a protocol.
     /// Empty when `expected` is not a protocol, and empty when `actual` DOES satisfy the

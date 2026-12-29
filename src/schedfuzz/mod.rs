@@ -56,7 +56,7 @@ pub fn target_for(path: &Path) -> Target {
     }
 }
 
-/// A corpus target whose schedfuzz divergence is already understood and tracked in `docs/contributing/gaps.md`,
+/// A corpus target whose schedfuzz divergence is already understood and tracked in `docs/contributing/backlog.md`,
 /// so a routine clean-tree sweep does not keep re-reporting the same explained behaviour as a NEW
 /// finding every run. Matched BY FILE NAME, never by a source keyword (the keyword approach is what
 /// the owner dropped from `target_for`, review 2026-09-22) — each entry is hand-picked and cites the

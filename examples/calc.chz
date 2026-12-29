@@ -6,7 +6,7 @@
 # A `Parser` struct carries the token list + a mutable cursor; methods advance `self.pos`
 # in place (gap #2). Mutual recursion between methods (expr -> term -> factor -> expr).
 #
-# DELIBERATE LIMITATION (gaps.md #10): the input is SPACE-SEPARATED ("3 + 4 * 2") so we can
+# DELIBERATE LIMITATION: the input is SPACE-SEPARATED ("3 + 4 * 2") so we can
 # tokenise with `.split(" ")`. A real lexer over "3+4*2" is impossible today — there is no
 # char type, no `ord`/`chr`, and `s[i]` yields a 1-char `str` you cannot turn into a codepoint
 # or digit. So the scanner stage has to be faked by the caller.
