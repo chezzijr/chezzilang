@@ -165,3 +165,21 @@ inside the repo and the split tree, one edit each in turn, so machine load hits 
   measured a test-file edit at 6.0 s (`checker/tests/basics.rs`) and 4.7 s (`vm/tests/lang_basics.rs`)
   against 18.3 s and 11.6 s before. The scoped loop `cargo test -p chezzi-front --no-run` after a checker edit is
   8.2 s.
+
+# Time of `chezzi test` with files at the same time (2026-12-29)
+
+`chezzi test --jobs=N tests/chz` (370 files, 2,997 tests), release, base `65fc5965` + plan `2026-12-29-test-blocks`,
+28 cores, 15 GB, 3 runs each, load average 3 to 16. Memory is the `memory.peak` of a cgroup with every process of the run
+(`systemd-run --user --scope -p MemoryMax=8G`).
+
+| `--jobs` | wall time (s) | peak memory (MB) |
+|---|---|---|
+| 1 | 61.1, 61.4, 61.5 | 549, 492, 479 |
+| 4 | 17.9, 18.0, 18.0 | 485, 493, 516 |
+| 8 | 11.4, 11.4, 11.5 | 701, 706, 736 |
+| 14 | 10.9, 11.0, 11.0 | 722, 724, 819 |
+| 20 | 10.8, 10.8, 10.9 | 844, 846, 858 |
+| 28 | 10.7, 10.8, 10.8 | 1,020, 1,070, 1,075 |
+
+From 14 on, the slowest file alone sets the time (`cancel_join_and_defer_fault_test.chz`, 10.0 s). So the default is half of the cores, at most 16
+(`default_jobs`, `src/test_runner/jobs.rs`): 14 here.

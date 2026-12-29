@@ -30,7 +30,7 @@ pub const REPORT_FD: &str = "--report-fd=";
 
 /// `--jobs` when it is not given. Each file has as many workers as the machine has cores, so more files
 /// than half of them gain little; the cap bounds the memory on a big machine (measured:
-/// `docs/contributing/benchmarks.md`).
+/// `docs/contributing/dev-commands.md`).
 pub fn default_jobs() -> usize {
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
     (cores / 2).clamp(1, 16)

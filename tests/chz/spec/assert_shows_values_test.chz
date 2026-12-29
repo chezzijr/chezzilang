@@ -2,7 +2,6 @@
 
 import std.meta
 import std.path
-import std.time
 import Eq from std.cmp
 import Iterator from std.iter
 
@@ -103,7 +102,6 @@ struct Slow {
     n: int
 
     fn str(self) -> str {
-        time.sleep_ms(5)
         ch := Channel[int]()
         spawn ch.send(self.n)
         return "slow {ch.recv().unwrap()}"
