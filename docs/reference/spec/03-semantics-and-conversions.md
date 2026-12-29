@@ -10,7 +10,7 @@
 
 `int` is 64 bits, signed. An overflow never wraps: it is a fault that `recover` catches, `integer overflow in <op>`.
 
-| Operation | Result |
+| Operation | Gives |
 |---|---|
 | `+ - * /`, negation, `MIN / -1`, `math.abs(MIN)`, `xs.sum()` of `int`s, a `<<` that loses a significant bit | overflow is a fault |
 | `/` and `%` by zero, a shift by an amount outside `0..64` | fault |

@@ -58,7 +58,7 @@ there is `unmatched '}'`), and an all-digit hole is text (`"a{4}b"` is `a{4}b`).
 {expr:[[fill]align][sign][z][#][0][width][grouping][.precision][type]}
 ```
 
-| Example | Result | Meaning |
+| Example | Gives | Meaning |
 |---|---|---|
 | `{"ab":<6}` `{"ab":>6}` `{"ab":^6}` | `ab    ` `    ab` `  ab  ` | left, right, center |
 | `{"ab":*^6}` | `**ab**` | fill character |

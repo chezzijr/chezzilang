@@ -218,7 +218,7 @@ print(Point(1, 2).describe())    # struct Point
 The macro gets the signature of the member and the declaration of the type, `Item.Struct(s)` or `Item.Enum(e)`. It
 returns one of:
 
-| Result | Meaning |
+| Returned | Meaning |
 |---|---|
 | `Expr` | the body of the member; an `ExprKind.Block` is a body of statements |
 | `Member` | the member with its own signature (parameters, return type, type parameters, bounds) |
@@ -395,7 +395,7 @@ The types and helpers for a macro. `chezzi docs std.meta` lists their fields.
   `Item`, `Attr`, and `Decl`, which a macro above a `fn` returns.
 - `to_source()` gives the source text. `ExprKind`, `Stmt`, `Pat`, `Arm` and `Item` do not have it.
 
-| Helper | Result |
+| Helper | Gives |
 |---|---|
 | `ident(name)` | the identifier `name` of the caller |
 | `gensym(prefix)` | an identifier that no other code has |
@@ -432,7 +432,7 @@ other statement is a `Plain` of one.
 
 Turns the views of `std.meta` into Markdown, for a derive that writes documentation:
 
-| Function | Result |
+| Function | Gives |
 |---|---|
 | `std.doc.field(f: std.meta.Field) -> str` | a list item ``- `name: type` — doc`` |
 | `std.doc.variant(v: std.meta.Variant) -> str` | a list item ``- `Name(T)` — doc`` |

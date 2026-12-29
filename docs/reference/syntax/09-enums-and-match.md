@@ -225,7 +225,7 @@ if n > 0: print("pos") else: print("neg")                  # as a statement: the
 **All branches and arms must have one type** where the value is used. Nothing is converted or wrapped to make them agree
 ([join](02-variables-and-types.md#built-in-types)).
 
-| Code | Result |
+| Code | Gives |
 |---|---|
 | `x := if c: 1 else: 2.5` | `branches have incompatible types: int and float — write 1.0 (or x.to_float())` |
 | `x: float = if c: 1 else: 2` | an error too: write `1.0` |

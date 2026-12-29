@@ -143,7 +143,7 @@ print(apply(10, fn(n: int) -> int: n * n))          # 101
   for each call. Very many different closures end with the fault `cannot allocate a callback trampoline for argument N to
   'f': the FFI closure pool is exhausted`.
 
-**Stored callbacks: `ffi.pin` / `ffi.unpin`.** Some C libraries keep the pointer and call it later (`signal`, GLib/GTK). Pin
+**Stored callbacks: `ffi.pin` / `ffi.unpin`.** A few C libraries keep the pointer and call it later (`signal`, GLib/GTK). Pin
 such a callback first. C may then call it during a **later extern call on the same thread**:
 
 ```chezzi
