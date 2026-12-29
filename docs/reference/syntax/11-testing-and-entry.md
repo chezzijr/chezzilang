@@ -93,6 +93,7 @@ FAIL users (users_test.chz) 1 nested test did not pass
   - `cleanup(f)` runs `f` when the test ends, however it ended, after the test's own `defer`s. The last
     registered one runs first. A cleanup that faults fails the test: `cleanup failed: …`.
   - `skip(reason)` ends the test as `SKIP`. A skipped test does not fail the run.
+    In a `defer` of a test that already failed, `skip` changes nothing: the failure stays.
   - Both act on the test whose body calls them, directly or through a function. A task belongs to the
     test that spawned it. Outside a test both fault.
 - `test fn` and `test` in a `struct` or an `enum` are compile errors.

@@ -78,12 +78,22 @@ impl Vm {
     /// `rte`, so no `recover` catches it; `has_next_deferred` already stops the
     /// remaining `defer`s (DEC-152). `rte` keeps its message, so a delivered cause still outranks
     /// its stuck cleanup in the report (DEC-147). Every route that binds a `recover`'s `Err`
-    /// reads it: `finish_catch` and the recover-scoped `?` catch in `stmt.rs`.
+    /// reads it through [`Vm::recovered`]: `finish_catch` and the recover-scoped `?` catch in `stmt.rs`.
     pub(super) fn cleanup_halt(&self, rte: RuntimeError) -> Result<RuntimeError, RuntimeError> {
         if self.pending_exit.is_some() || escapes_recover(&rte) || self.deadlocked() {
             return Err(rte);
         }
         Ok(rte)
+    }
+
+    /// [`Vm::cleanup_halt`] for a fault a `recover` takes: one whose cleanup called a test's `skip`
+    /// ends the test with that `skip`, which no `recover` stops.
+    pub(super) fn recovered(&self, rte: RuntimeError) -> Result<RuntimeError, RuntimeError> {
+        let mut rte = self.cleanup_halt(rte)?;
+        match rte.met_skip.take() {
+            Some(skip) => Err(*skip),
+            None => Ok(rte),
+        }
     }
 
     /// Run frame `fi`'s pending `defer`s down to `marker`, LIFO, on the Rust stack, each asked for
@@ -95,9 +105,8 @@ impl Vm {
         loop {
             match self.has_next_deferred(fi, marker) {
                 Ok(true) => {
-                    if let Err(e) = self.run_one_deferred(fi) {
-                        err = Some(e);
-                    }
+                    let ran = self.run_one_deferred(fi);
+                    err = later_fault(err, ran.err());
                     self.frames[fi].deferred.pop();
                 }
                 Ok(false) => return err,
@@ -141,7 +150,8 @@ impl Vm {
     }
 
     /// TICKET-195 — THE defer ranking of an unwind that has a cause: `cause` is the fault that
-    /// started the unwind, `replaced` the fault its cleanup raised, if any. In order:
+    /// started the unwind, `replaced` the fault its cleanup raised, if any. A `skip` replaces no
+    /// fault, it goes along with the one that stands ([`RuntimeError::after`]). In order:
     /// 1. a hard-halt cause (`--timeout`, `--max-heap`) keeps the cleanup's fault, whatever the cut
     ///    (the caller re-stamps the marker, so the halt stays a halt);
     /// 2. a [`Cut::Delivered`] party reports the delivered fault — its own cleanup's fault or stuck
@@ -161,21 +171,21 @@ impl Vm {
         replaced: Option<RuntimeError>,
         report_escaped: bool,
     ) -> RuntimeError {
+        let Some(new) = replaced else {
+            return cause;
+        };
         if cause.is_over_memory || cause.is_timed_out {
-            return replaced.unwrap_or(cause);
+            return new.after(cause);
         }
         match self.cut {
-            Some(Cut::Delivered { .. } | Cut::RunFault) => match replaced {
-                Some(r) if r.is_over_memory || r.is_timed_out => r,
-                _ => cause,
-            },
+            Some(Cut::Delivered { .. } | Cut::RunFault) if !hard_halt(&new) => cause.after(new),
+            Some(Cut::Delivered { .. } | Cut::RunFault) | None => new.after(cause),
             Some(Cut::Cancelled) => {
-                if report_escaped && replaced.is_some() && !self.deadlocked() {
+                if report_escaped && !new.is_skip && !self.deadlocked() {
                     self.cancel_unwind_faulted = true;
                 }
-                replaced.unwrap_or(cause)
+                new.after(cause)
             }
-            None => replaced.unwrap_or(cause),
         }
     }
 
@@ -345,7 +355,7 @@ impl Vm {
     ) -> Result<(), RuntimeError> {
         self.restore_outer_trace(outer);
         let fault = match drained {
-            Some(e) => Some(self.cleanup_halt(e)?),
+            Some(e) => Some(self.recovered(e)?),
             None => body,
         };
         // With no fault, the propagated Result/Option value, already in place, IS the result.

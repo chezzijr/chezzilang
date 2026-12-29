@@ -509,6 +509,7 @@ impl Vm {
             is_timed_out: false,
             is_panic: false,
             is_skip: false,
+            met_skip: None,
         }
     }
 

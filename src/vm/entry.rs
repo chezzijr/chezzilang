@@ -52,6 +52,7 @@ pub(super) fn test_program(src: &str) -> Result<Program, RuntimeError> {
         is_timed_out: false,
         is_panic: false,
         is_skip: false,
+        met_skip: None,
     })
 }
 
@@ -438,6 +439,7 @@ pub fn run_built_with_fuel(
                     is_timed_out: false,
                     is_panic: false,
                     is_skip: false,
+                    met_skip: None,
                 })),
                 None,
             );
@@ -530,6 +532,7 @@ pub fn run_built_entries_with_fuel(
                 is_timed_out: false,
                 is_panic: false,
                 is_skip: false,
+                met_skip: None,
             }));
         }
     };

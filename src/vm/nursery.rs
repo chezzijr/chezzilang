@@ -495,7 +495,7 @@ impl Vm {
     ) -> Result<(), RuntimeError> {
         match then {
             LevelThen::Return { err: prior } => {
-                let mut err = err.or(prior);
+                let mut err = later_fault(prior, err);
                 if self.escape_level_parks(top, &mut err) {
                     return Ok(());
                 }
@@ -505,8 +505,8 @@ impl Vm {
             LevelThen::Catch(c) => self.catch_level_drained(top, *c, err),
             LevelThen::Try { span, err: prior } => {
                 // A hard halt in a body defer cuts the cleanup: it unwinds, which leaves the rest.
-                let mut err = match err.or(prior) {
-                    Some(e) => Some(self.cleanup_halt(e)?),
+                let mut err = match later_fault(prior, err) {
+                    Some(e) => Some(self.recovered(e)?),
                     None => None,
                 };
                 if self.escape_level_parks(top, &mut err) {

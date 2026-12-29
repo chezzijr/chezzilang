@@ -17,7 +17,8 @@ import std.path
 # reported as `cleanup failed: …` and fails the test.
 native fn cleanup(f: fn() -> ())
 # End the running test now and report it as `SKIP` with `reason`. Its `defer`s and cleanups still
-# run, no `recover` stops it, and a skipped test does not fail the run.
+# run, no `recover` stops it, and a skipped test does not fail the run. A `skip` in a `defer` does not
+# hide a failure: a test that already failed stays failed.
 native fn skip(reason: str) -> never
 
 # A new empty directory for the running test. A cleanup removes it, with everything in it.

@@ -966,9 +966,8 @@ impl Vm {
         while self.frames.len() > u.target {
             let fi = self.frames.len() - 1;
             if self.frames[fi].proto == DRAIN_PROTO {
-                if let Some(e) = self.drop_drain_frame(fi) {
-                    u.defer_err = Some(e);
-                }
+                let e = self.drop_drain_frame(fi);
+                u.defer_err = later_fault(u.defer_err, e);
                 self.pop_unwound_frame();
                 continue;
             }
@@ -986,9 +985,8 @@ impl Vm {
                 {
                     return self.leave_level(LevelThen::Unwind(Box::new(u)));
                 }
-                if let Some(e) = self.leave_level_now(fi) {
-                    u.defer_err = Some(e);
-                }
+                let e = self.leave_level_now(fi);
+                u.defer_err = later_fault(u.defer_err, e);
                 if park && let Some(origin) = self.park_abort_origin(top) {
                     self.join_suspend = Some(origin);
                     self.fault_park = Some(FaultPark::Unwind(u));
@@ -1001,9 +999,8 @@ impl Vm {
             if self.drains_on_frames() && !self.frames[fi].deferred.is_empty() {
                 return self.drain_then(0, DrainCont::Unwind(Box::new(u)));
             }
-            if let Some(e) = self.drain_deferred(fi, 0) {
-                u.defer_err = Some(e);
-            }
+            let e = self.drain_deferred(fi, 0);
+            u.defer_err = later_fault(u.defer_err, e);
             self.pop_unwound_frame();
         }
         match u.then {
@@ -1042,7 +1039,7 @@ impl Vm {
         mut u: Unwind,
         drained: Option<RuntimeError>,
     ) -> Result<(), RuntimeError> {
-        u.defer_err = drained.or(u.defer_err);
+        u.defer_err = later_fault(u.defer_err, drained);
         self.pop_unwound_frame();
         self.unwind_on(u)
     }
@@ -1054,7 +1051,7 @@ impl Vm {
         mut u: Unwind,
         drained: Option<RuntimeError>,
     ) -> Result<(), RuntimeError> {
-        u.defer_err = drained.or(u.defer_err);
+        u.defer_err = later_fault(u.defer_err, drained);
         self.unwind_on(u)
     }
 
@@ -1257,7 +1254,7 @@ impl Vm {
             self.eager_scheds.len() <= nursery_len,
             "reclaim_caught left every level"
         );
-        let rte = match self.cleanup_halt(rte) {
+        let rte = match self.recovered(rte) {
             Ok(rte) => rte,
             Err(e) => return self.cleanup_met_halt(base_level, e),
         };

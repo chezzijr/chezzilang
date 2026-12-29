@@ -684,6 +684,7 @@ impl MnSched {
                     is_timed_out: false,
                     is_panic: false,
                     is_skip: false,
+                    met_skip: None,
                 }),
                 Err(p) => Err(panic_to_fault(p, span)),
             };

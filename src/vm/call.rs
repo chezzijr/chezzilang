@@ -509,6 +509,7 @@ impl Vm {
                     is_timed_out: false,
                     is_panic: false,
                     is_skip: false,
+                    met_skip: None,
                 })?;
                 self.lower_native(ret).map_err(|m| self.err(m, span))
             }
@@ -815,6 +816,7 @@ impl Vm {
             is_timed_out: false,
             is_panic: false,
             is_skip: false,
+            met_skip: None,
         })?;
         // A streamed `io.print`/`io.flush` whose stdout died emitted into a dead sink
         // ([`Vm::emit_out`], a no-op there) and still returned `Ok` — so the deterministic

@@ -14,6 +14,7 @@ pub(super) fn plain_err(message: String, span: Span) -> RuntimeError {
         is_timed_out: false,
         is_panic: false,
         is_skip: false,
+        met_skip: None,
     }
 }
 
@@ -128,6 +129,7 @@ impl Vm {
             is_timed_out: false,
             is_panic: false,
             is_skip: false,
+            met_skip: None,
         })
     }
 

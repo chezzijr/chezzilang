@@ -270,6 +270,107 @@ fn no_recover_and_no_task_stops_a_skip() {
     );
 }
 
+/// A `skip` in a `defer` hides no fault: the test keeps the one it had. With no fault, or one a
+/// `recover` takes, in this task or around it, the test is skipped.
+#[test]
+fn a_skip_in_a_defer_hides_no_fault() {
+    let opts = RunOpts {
+        timeout_ms: 300,
+        ..RunOpts::default()
+    };
+    let cut = "TIMED-OUT t (blocks_test.chz) test exceeded --timeout (300ms)";
+    for (body, want) in [
+        (
+            "defer skip(\"x\")\nassert false, \"real\"",
+            "FAIL t (blocks_test.chz:14:1) assertion failed: real",
+        ),
+        (
+            "defer skip(\"x\")\nr := recover { boom() }\nboom()",
+            "ERROR t (blocks_test.chz:4:13) real",
+        ),
+        (
+            "defer {\n    needs()\n}\nboom()",
+            "ERROR t (blocks_test.chz:4:13) real",
+        ),
+        ("late_skip()", "ERROR t (blocks_test.chz:4:13) real"),
+        (
+            "defer skip(\"x\")\ndefer boom()",
+            "ERROR t (blocks_test.chz:4:13) real",
+        ),
+        (
+            "if true {\n    defer skip(\"x\")\n    defer boom()\n}",
+            "ERROR t (blocks_test.chz:4:13) real",
+        ),
+        (
+            "defer skip(\"x\")\nxs := [1].map(fn(x) -> int {\n    defer skip(\"y\")\n    boom()\n    return x\n})",
+            "ERROR t (blocks_test.chz:4:13) real",
+        ),
+        (
+            "defer skip(\"x\")\nparallel {\n    defer skip(\"y\")\n    boom()\n}",
+            "ERROR t (blocks_test.chz:4:13) real",
+        ),
+        (
+            "parallel {\n    spawn late_skip()\n}",
+            "ERROR t (blocks_test.chz:4:13) real",
+        ),
+        ("defer skip(\"x\")\nwhile true { }", cut),
+        ("defer skip(\"x\")\nsleep_ms(5000)", cut),
+        ("defer skip(\"x\")", "SKIP t (blocks_test.chz) x"),
+        (
+            "defer skip(\"x\")\nskip(\"first\")",
+            "SKIP t (blocks_test.chz) x",
+        ),
+        (
+            "r := recover { late_skip() }\nassert false, \"not here {r}\"",
+            "SKIP t (blocks_test.chz) x",
+        ),
+        (
+            "r := recover {\n    defer skip(\"x\")\n    boom()\n}\nassert false, \"not here {r}\"",
+            "SKIP t (blocks_test.chz) x",
+        ),
+        (
+            "r := recover {\n    defer skip(\"x\")\n    defer boom()\n    boom()\n}\nassert false",
+            "SKIP t (blocks_test.chz) x",
+        ),
+        (
+            "r := recover {\n    defer late_skip()\n    boom()\n}\nassert false",
+            "SKIP t (blocks_test.chz) x",
+        ),
+        (
+            "r := recover {\n    defer boom()\n    defer skip(\"x\")\n    boom()\n}\nassert false",
+            "SKIP t (blocks_test.chz) x",
+        ),
+        (
+            "r := recover {\n    parallel { spawn late_skip() }\n}\nassert false",
+            "SKIP t (blocks_test.chz) x",
+        ),
+        (
+            "r := recover {\n    parallel {\n        defer skip(\"x\")\n        defer boom()\n        boom()\n    }\n}\nassert false",
+            "SKIP t (blocks_test.chz) x",
+        ),
+    ] {
+        // Line 13 is the first line of the body.
+        let src = format!(
+            "import sleep_ms from std.time\nimport skip from std.testing\n\nfn boom() {{ panic(\"real\") }}\nfn needs() {{ skip(\"x\") }}\nfn late_skip() {{\n    defer needs()\n    boom()\n}}\n\n\ntest \"t\" {{\n{body}\n}}\n"
+        );
+        let report = report_with(&src, opts.clone());
+        assert_eq!(lines(&report)[0], want, "{body}\n{}", report.text);
+    }
+    let nested = report_of(
+        "import skip from std.testing\n\ntest \"o\" {\n    r := recover {\n        test \"n\" {\n            defer skip(\"x\")\n            assert false, \"real\"\n        }\n    }\n}\n",
+    );
+    assert_eq!(
+        lines(&nested),
+        [
+            "FAIL o (blocks_test.chz) 1 nested test did not pass",
+            "  FAIL n (blocks_test.chz:7:13) assertion failed: real",
+            "2 test(s): 0 passed, 2 failed, 0 errored",
+        ],
+        "{}",
+        nested.text
+    );
+}
+
 #[test]
 fn each_cleanup_runs_and_a_fault_in_one_is_reported() {
     let report = report_of(

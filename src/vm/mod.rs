@@ -106,6 +106,10 @@ pub struct RuntimeError {
     /// `std.testing.skip`: not a failure, but the end of the test's body, with `message` the
     /// reason. No `recover` binds it, as no `recover` binds a hard halt ([`escapes_recover`]).
     pub is_skip: bool,
+    /// The `skip` a cleanup of this fault's unwind called. The fault stands, as the test failed
+    /// already. A `recover` that would take the fault ends the test with this instead
+    /// ([`Vm::recovered`]).
+    pub met_skip: Option<Box<RuntimeError>>,
 }
 
 impl RuntimeError {
@@ -123,6 +127,29 @@ impl RuntimeError {
     pub(crate) fn timed_out(mut self) -> Self {
         self.is_timed_out = true;
         self
+    }
+
+    /// The fault that stands when a cleanup raised `self` after `old`: the later one (Go's rule),
+    /// but a `skip` only goes along with a fault ([`RuntimeError::met_skip`]).
+    pub(crate) fn after(self, old: RuntimeError) -> Self {
+        let (mut stands, other) = if self.is_skip && !old.is_skip {
+            (old, self)
+        } else {
+            (self, old)
+        };
+        if !stands.is_skip && stands.met_skip.is_none() {
+            stands.met_skip = other.skip();
+        }
+        stands
+    }
+
+    /// The `skip` this is, or carries.
+    fn skip(self) -> Option<Box<RuntimeError>> {
+        if self.is_skip {
+            Some(Box::new(self))
+        } else {
+            self.met_skip
+        }
     }
 
     /// This verdict's fault, sited at one waiter's wait: the header at `span`, every marker kept.
@@ -177,6 +204,14 @@ impl RuntimeError {
 /// this fault a hard halt", not "is this an Executor".
 pub(super) fn hard_halt(err: &RuntimeError) -> bool {
     err.is_over_memory || err.is_timed_out
+}
+
+/// [`RuntimeError::after`] over a cleanup that may raise nothing.
+fn later_fault(old: Option<RuntimeError>, new: Option<RuntimeError>) -> Option<RuntimeError> {
+    match (old, new) {
+        (Some(old), Some(new)) => Some(new.after(old)),
+        (old, new) => new.or(old),
+    }
 }
 
 /// Does `err` pass every `recover`? A hard halt does, and a test's `skip`.

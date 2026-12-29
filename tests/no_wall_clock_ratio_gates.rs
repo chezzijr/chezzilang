@@ -368,7 +368,7 @@ fn sleep_synchronised_tests() -> BTreeSet<String> {
 /// rejected it (the walk returns 68). Obtain it by compiling once with an empty array and copying
 /// the "sleeps but is not listed" list `no_new_rust_test_sleeps_to_order_two_events` reports,
 /// verbatim, the same way `stack_trace_reports_call_chain`'s golden was obtained.
-const SLEEP_SYNCHRONISED_TESTS: [&str; 106] = [
+const SLEEP_SYNCHRONISED_TESTS: [&str; 107] = [
     // `tests/signal_cli.rs`. The sleep is the input under test: each round sends the Ctrl-C a few
     // microseconds later, to hit every moment of a child's start (`fork`, `exec`). Nothing can signal
     // from there. The assertions hold for every moment.
@@ -590,7 +590,7 @@ const SLEEP_SYNCHRONISED_TESTS: [&str; 106] = [
     // signal either. In the last two the sleeps only mix the order in which tests end, and the report
     // is the same for every order.
     // `a_timer_…`: the time itself is under test, a `timer(ms)` against `--timeout`; the one sleep before
-    // a `send` only has to end before the timeout.
+    // a `send` only has to end before the timeout. `a_skip_…`: a sleep that `--timeout` cuts.
     "a_timeout_cuts_one_test",
     "the_clock_of_a_test_stops_while_parallel_ones_run",
     "a_failed_parallel_test_cancels_no_other",
@@ -598,6 +598,7 @@ const SLEEP_SYNCHRONISED_TESTS: [&str; 106] = [
     "a_hundred_parallel_tests",
     "parallel_tests_nest_and_have_their_own_names",
     "a_timer_under_a_timeout_ends_only_the_test_that_waits_on_it",
+    "a_skip_in_a_defer_hides_no_fault",
 ];
 
 #[test]

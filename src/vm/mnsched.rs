@@ -942,6 +942,7 @@ fn sleep_halt(honours: bool, t: &TimerSleep, span: Span) -> Option<RuntimeError>
         is_timed_out: false,
         is_panic: false,
         is_skip: false,
+        met_skip: None,
     })
 }
 

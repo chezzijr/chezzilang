@@ -163,7 +163,10 @@ impl Vm {
         err: Option<RuntimeError>,
     ) -> Result<(), RuntimeError> {
         match then {
-            DrainCont::Return { err: prior } => self.return_finish(err.or(prior)),
+            DrainCont::Return { err: prior } => {
+                let err = later_fault(prior, err);
+                self.return_finish(err)
+            }
             DrainCont::Level { top, then } => self.level_drained(top, then, err),
             DrainCont::Op => match err {
                 Some(e) => Err(e),
@@ -251,7 +254,8 @@ impl Vm {
     /// the drain's latest fault and the drain goes on with the next record.
     pub(super) fn drain_fault(&mut self, e: RuntimeError) {
         debug_assert_eq!(self.frames.last().map(|f| f.proto), Some(DRAIN_PROTO));
-        self.drain_mut().err = Some(e);
+        let prior = self.drain_mut().err.take();
+        self.drain_mut().err = later_fault(prior, Some(e));
         self.jump(DrainStep::Next as usize);
     }
 
