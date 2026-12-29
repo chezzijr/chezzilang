@@ -5,8 +5,10 @@
 # cancelled only by hand; `timeout(ms)` adds a deadline. `derive()` links a child to a parent
 # so cancelling or timing out a parent cancels every descendant, never the reverse.
 #
-# `tok.run(f)` ends `f` when the token is done, whatever `f` waits for. A task that runs outside of
-# `run` is only told: its CPU loops must poll `cancelled()` and its IO loops must wait on `done()`.
+# `tok.run(f)` ends `f` when the token is done, in a loop or in a wait: a sleep, a channel, a socket, a
+# request, a child process. A read of stdin, a call of `std.fs`, a whole-file call of `std.io` and a C call
+# are not cut: `run` returns after they do. A task that runs outside of `run` is only told: its CPU loops must
+# poll `cancelled()` and its IO loops must wait on `done()`.
 
 # Written entirely in Chezzi over existing primitives: `Shared[bool]` (the manual-cancel bit),
 # `monotonic()` (the deadline, checked AT POLL TIME so it is deterministic on every run — no

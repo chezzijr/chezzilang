@@ -24,7 +24,7 @@ child := c.derive()              # a CHILD token — cancelled when c (or any an
 | `derive()` | `Token` | a child token: cancelled when self (or an ancestor) is; tightest deadline; one-directional. **O(1)** — one send into self's registry. Also `cancel.derive(parent)`. |
 | `deadline_at()` | `float` | absolute monotonic secs, or `0.0` if none. |
 
-**`run` puts a limit on any wait.** No I/O function takes a token; write the call in `run`:
+**`run` puts a limit on a wait.** No I/O function takes a token; write the call in `run`:
 
 ```chezzi
 import std.cancel
@@ -46,6 +46,7 @@ parallel {
 
 - `f` runs in a task of its own and ends at its next [cancellation point](#cancellation-points): a wait
   for a socket, a request, a child or a channel ends at once. Its `defer`s have run when `run` returns.
+- A read of stdin, `fs.*`, `io.*` on a whole file and a C call are not cut: `run` returns after they do.
 - A token that is done already does not start `f`. A function that cannot fail returns `?x`.
 - A fault in `f` is a fault of `run`, so a `recover` around it sees it.
 - One `run` costs about 0.2 ms, so put it around a call or a whole job, not inside a hot loop.
