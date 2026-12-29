@@ -262,6 +262,6 @@ recompile-from-source        = pip sdist fallback
 
 - [`spec.md`](../reference/spec/01-overview-and-features.md): "Native FFI" (Level-2/3 detail, v1 limits FFI-2/3/7) and
   "Still deferred".
-- [`roadmap.md` §4](roadmap.md#4-optimizations-open-levers): perf levers and the Cranelift JIT.
+- [`backlog.md`](../contributing/backlog.md#performance): perf levers and the Cranelift JIT.
 - `src/native/mod.rs`: the `Host`/`NativeRet`/`NativeFn` seam.
 - `src/checker/mod.rs` `seed_stdlib_structs`: the nominal opaque-type mechanism.

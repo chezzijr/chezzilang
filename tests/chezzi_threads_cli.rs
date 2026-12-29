@@ -16,7 +16,7 @@
 //!
 //! **This differential is over the ~550 Chezzi behavioural tests in `tests/chz`, not the ~4150 Rust
 //! lib tests** — the lib suite has no such gate (measured above: starves, or is impractically slow at
-//! `RUST_TEST_THREADS=1`). It is NOT `docs/design/roadmap.md` §2b's Go-paired-programs differential and NOT a
+//! `RUST_TEST_THREADS=1`). It is NOT the Go paired-program oracle (`docs/contributing/backlog.md`) and NOT a
 //! seeded/interleaving M:N mode; both remain unbuilt and separately planned.
 //!
 //! **`chezzi test` did not honor `CHEZZI_THREADS` at all before this task** — only `cmd_run` read it;

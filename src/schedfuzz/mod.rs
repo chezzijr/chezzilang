@@ -1,4 +1,4 @@
-//! The seeded-scheduler oracle harness (TICKET-167, `docs/design/roadmap.md` §2b). Runs the corpus under
+//! The seeded-scheduler oracle harness (TICKET-167, `docs/contributing/bug-discovery.md`). Runs the corpus under
 //! `CHEZZI_SCHED_SEED` at one or more worker counts and flags a hang, a panic, a changed exit code
 //! or (where the program's output is schedule-independent) a changed stdout, judged against an
 //! UNSEEDED run of the same target on the fixed baseline binary — never against a mutant's own

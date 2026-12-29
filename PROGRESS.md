@@ -45,8 +45,8 @@ a default build, and `--no-default-features` builds without the JIT.
 - A call of a small function or method runs as its body, with no frame (at most 24 ops, no call, no loop).
 - In a loop, an `int` or `float` local of a known type keeps its plain number in a register, with no tag test.
 - A new opcode ships with its JIT arm and a parity cell (`jit-abi.md` §10 and §11).
-- Levers, landed and open: [`jit-optimizations.md`](docs/design/jit-optimizations.md). Numbers:
-  [`benchmarks-jit.md`](docs/contributing/benchmarks-jit.md).
+- Open levers and their rules: [`backlog.md`](docs/contributing/backlog.md#performance). Numbers:
+  [`benchmarks.md`](docs/contributing/benchmarks.md).
 
 ## What is next
 
@@ -73,7 +73,7 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
 
    First step: let the rule cover structs, protocol defaults and native std modules. After that: cache the
    check and the compile of std (parsing is already done at build time, `crates/chezzi-native/build.rs`).
-3. **Byte streams, the next parts** ([`stdlib-gaps.md`](docs/design/stdlib-gaps.md) §1.1): gzip and hash streams, CSV
+3. **Byte streams, the next parts** ([the standard](docs/contributing/code-conventions.md#the-binary-carrier-standard)): gzip and hash streams, CSV
    rows, tar. HTTP bodies are streams since 2026-12-28 (`request.stream`). Known limits of part 1:
    - `io.read_line()` hands its worker over on each call, 70 us at 28 workers. `io.stdin().lines()` takes a line that is
      in the buffer without that (`_buffered_line`); `read_line` can do the same.
@@ -155,8 +155,8 @@ only, is a bug. Figures against CPython are in [`docs/contributing/benchmarks.md
   `Value`, the method-call inline cache, hot opcodes inlined in `run_until`, binop quickening and the
   4-way adaptive `CallMethod` cache.
 - **Open:** the longest stop-the-world pause is bounded at 100 ms until concurrent mark (`heap_stats_report_stw_pause`,
-  design: [`docs/design/roadmap.md`](docs/design/roadmap.md) §5).
-- Ranked levers are in [`docs/design/roadmap.md`](docs/design/roadmap.md) §4.
+  design: [`backlog.md`](docs/contributing/backlog.md#shared-heap)).
+- Open levers are in [`backlog.md`](docs/contributing/backlog.md#performance).
 
 To do a perf task:
 
@@ -172,9 +172,6 @@ bench than predicted.
 
 - **Bug discovery:** a cargo-fuzz parser target, Miri and sanitizers, proptest, metamorphic tests.
   Plan: [`docs/contributing/bug-discovery.md`](docs/contributing/bug-discovery.md).
-- **Stdlib gaps:** the binary-carrier standard and the open surface list (sync primitives, data
-  structures, compression, servers, serialization) are in
-  [`docs/design/stdlib-gaps.md`](docs/design/stdlib-gaps.md), with suggested batches.
 - **FFI:** callback trampolines are cached per closure identity/signature/thread (repeated calls
   reuse one; closures and captures stay rooted for the run); same-thread stored callbacks use
   `ffi.pin`/`ffi.unpin` (the pin table roots the closure; `unpin` poisons its process-lifetime
@@ -183,17 +180,15 @@ bench than predicted.
   NULL/non-UTF-8 is a callback fault), while callback returns stay scalar/`ptr`/void. The
   remaining surface is `str` struct fields, cross-thread callbacks / VM re-entry, pointer-deref
   builtins and a Rust userdata handle.
-- Open bugs, design and ergonomics backlog: [`docs/contributing/backlog.md`](docs/contributing/backlog.md).
+- Everything open (bugs, std gaps, tools, tests, levers) is one list: [`docs/contributing/backlog.md`](docs/contributing/backlog.md).
 - **Go `test/chan` ports:** 17 of 20 files are in `tests/chz/go/`; select3 has 15 of its 24 cases. Not ported: select5
   (a generator), perm (directional channels), select2's heap check.
-- **`Set.map` / `Set.filter`.**
 
 ## Key links
 
 | what | where |
 |---|---|
 | index of all docs | [`docs/README.md`](docs/README.md) |
-| open bugs and the backlog | [`docs/contributing/backlog.md`](docs/contributing/backlog.md) |
+| all open work: bugs, std gaps, tools, levers | [`docs/contributing/backlog.md`](docs/contributing/backlog.md) |
 | owner of each fact | [`docs/contributing/owners.md`](docs/contributing/owners.md) |
 | engineering lessons | [`docs/contributing/lessons.md`](docs/contributing/lessons.md) |
-| roadmap and design proposals | [`docs/design/roadmap.md`](docs/design/roadmap.md) |

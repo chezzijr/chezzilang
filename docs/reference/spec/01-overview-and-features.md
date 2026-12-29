@@ -131,9 +131,8 @@ trailing positional args into a `List[T]`, sugar over "pass an explicit `list`".
 **`Any`**: the top type, satisfied by every type, scalars included. It is the element type of a
 universal display slot (`print(...args: Any)`); it carries no methods, so it is not dynamic typing.
 A USER empty protocol (`protocol Name {}`) is a MARKER and must be listed;
-only the reserved `Any` is the top type. A checked downcast off `Any`,
-`cast[T](val: Any) -> T?`, is **deferred** (it needs runtime type tags; see
-[`roadmap.md`](../../design/roadmap.md)).
+only the reserved `Any` is the top type. There is no checked downcast off
+`Any` (`cast[T](val: Any) -> T?`).
 
 **Named arguments through a function value** (Swift-style labels: a `fn(...)` type carries its
 parameter labels, so `g := greet; g(name="Bob")` works):

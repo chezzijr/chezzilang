@@ -325,8 +325,7 @@ same by-name dispatch as a concrete call.
 method and by `sort()`/`min`/`max` alike (CPython keeps `sorted([0.0, -0.0])` as `[0.0, -0.0]`).
 
 **Exception to the equivalence:** `Iterator`'s `next` on a *raw* collection is granted but faults (a raw
-collection holds no cursor position); iterate it with `for`, or call `.iter()` for a real cursor. See
-[`backlog.md`](../../contributing/backlog.md).
+collection holds no cursor position); iterate it with `for`, or call `.iter()` for a real cursor.
 
 **What does NOT exist:**
 
@@ -335,8 +334,8 @@ collection holds no cursor position); iterate it with `for`, or call `.iter()` f
   `c: From[int]` as an annotation is rejected, since a value cannot invoke a static ctor.
   `Into[T]` and `TryInto[T]` are bounds too: `[S: Into[float]]` / `[S: TryInto[float]]` select by
   the target, and the type lists the target it provides (`struct Rat(Into[float])`).
-- `cast[T](val: Any) -> T?` (a checked downcast off `Any`) is **deferred**: it needs runtime type tags,
-  because generics are erased ([`roadmap.md`](../../design/roadmap.md)).
+- There is no checked downcast off `Any` (`cast[T](val: Any) -> T?`): generics are erased, so a value has no type tag to
+  test.
 
 **`From[S]`: bound-only conversion protocol.** A reserved builtin protocol. A type satisfies
 `From[S]` by LISTING it in its declaration (`struct Rat(From[int], From[str])`) and writing a
@@ -357,8 +356,7 @@ satisfy it.
 - It does not work for: a type parameter of the enclosing TYPE, a witness-taking fn read as a function
   VALUE, and an undetermined `T`. A `spawn`/`defer` statement target is an ordinary call site. Surface:
   `syntax.md §7a`.
-- Direct `Type.from(x)` needs no protocol and is the right spelling when the type is known. See
-  [`roadmap.md` §3](../../design/roadmap.md).
+- Direct `Type.from(x)` needs no protocol and is the right spelling when the type is known.
 - **`TryFrom[S]`** is the fallible twin (Rust `TryFrom`): a type witnesses it by a static
   `fn try_from(x: S) -> Self!` (or `Self!E`), called `T.try_from(x)`. A `from` returns `Self`, so a
   conversion that can fail is a `try_from`; `[T: From[str]]` never reaches a `Self!` method.

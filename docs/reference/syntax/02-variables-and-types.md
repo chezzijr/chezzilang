@@ -364,8 +364,7 @@ main()
 - `fn` declarations nest at most **100** deep (a top-level `fn`, a test or a method is level 1). The
   101st level is a resolve error: `fn 'f100' is nested 101 deep; fn declarations nest at most 100 deep
   (declare it at an outer level)`, the same bound as CPython's indentation limit. Check time is not
-  exponential in depth (a 30-deep chain checks in 0.04 s; see
-  [`benchmarks.md`](../../contributing/benchmarks.md)).
+  exponential in depth (a 30-deep chain checks in 0.04 s).
 - A nested fn may not be generic (`fn id[T](x: T)` inside a body is rejected).
 - Mutual recursion between sibling nested fns is unsupported: a nested fn is in scope only after its
   declaration, so `a` calling a later `b` is `unknown name 'b'`. Declare such a pair at the top level.

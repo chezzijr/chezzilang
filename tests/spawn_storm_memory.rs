@@ -33,7 +33,7 @@ parallel {
 print(\"done\")
 ";
 
-/// The bound. Measured in `docs/contributing/benchmarks.md` (TICKET-213): one snapshot shared by every task
+/// The bound. Measured (TICKET-213): one snapshot shared by every task
 /// stayed under a tenth of this (M3.1 copies none); one snapshot per task was several times over.
 const MAX_RSS_KB: i64 = 300 * 1024;
 

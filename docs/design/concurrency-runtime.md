@@ -315,7 +315,7 @@ A sched's workers wait in three places, and each wake reaches only the waiters t
   `MnSched::notify_waiters`: every waiter on all three condvars.
 
 Measured on 2000 tasks sleeping 2 s at 28 workers: 36,836 wakes and 2.2-2.5 s of CPU before,
-~5,200 wakes and 0.33 s after (`docs/contributing/benchmarks.md`). Grid:
+~5,200 wakes and 0.33 s after. Grid:
 `tests/cancel_wake_grid.rs` (the sleeper, quick-task and task-end cells count `wakes=`).
 
 ## One runner budget
@@ -415,7 +415,7 @@ until the loop ended (`os.exit` from a second executor's job landed after 23 s; 
   each thread separately: 0.90 s serial, 1.52 s with hand-overs, 0.91 s pinned to one core with
   `taskset`. A longer hand-over quantum (64 slices) measured worse (2.24 s); there is none.
   A T=1 channel hand-off costs more too: `rendezvous_pingpong` measured 1.10x pinned and 1.22x not
-  pinned, accepted by the owner on 2026-10-03 (`docs/contributing/benchmarks.md` §TICKET-205).
+  pinned, accepted by the owner on 2026-10-03.
 
 Grid: `tests/runner_handover_grid.rs` (spinner kind x victim kind x action x worker count, 672
 cells; 36 were red before the fix, all job-versus-job at one worker).
@@ -437,8 +437,7 @@ main runs as fiber 1 (2026-11-18) the body is a fiber of the root sched and ther
 is closed by TICKET-230: the body's thread and every runner now hold one permit of the same N-wide
 gate at every worker count, so the runners that outlive the unblock wait for a permit instead of
 adding a core. Since TICKET-205 the gate is one per process and an `Executor` job is a party of it
-too (see above); the body has no gate of its own. Full tables: `docs/contributing/benchmarks.md`
-§TICKET-168.
+too (see above); the body has no gate of its own.
 
 ## Blocking-table accounting
 

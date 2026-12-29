@@ -350,7 +350,7 @@ if is_null(f) {
 `std.ffi` exports the values `null()` / `is_null(p)` and nine width type names: `int8`/`int16`/`int32`/
 `int64`/`uint8`/`uint16`/`uint32`/`uint64` and `float32`. Type names are imported per name
 (`import int32, uint32 from std.ffi`), like `ptr` and `owned_str`; a module that does not import one
-cannot use it, in an annotation or an `extern` signature.
+cannot use it, in an annotation or an `extern` signature. All of these are types only: `ffi.ptr(...)` is rejected.
 
 The memory behind a `ptr` is readable and writable with `std.ffi` `load_*`/`store_*` (every C scalar
 width plus `load_str`, each with an `_at(p, off)` byte-offset form). `load_bytes(p, n)` copies `n` bytes

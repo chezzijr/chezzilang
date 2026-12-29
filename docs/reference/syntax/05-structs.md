@@ -114,7 +114,7 @@ the field and `p.str()` still reaches the intrinsic. A fn-typed field shadows th
 invokes the stored value). Like a native method it has no proto, so `P.str` is not a value: *'str' is an intrinsic
 method of 'P' -- an intrinsic method is not a value*; wrap it (`fn(x): x.str()`).
 
-A struct is snapshotted only as a `Map`/`Set` **key** or a `Set` **element** (see [Hashing](08-protocol-hooks.md#hashing-hashable)). A `spawn`/`parallel` boundary copies nothing: a task gets the struct by handle (M3.4, §11b).
+A struct is snapshotted only as a `Map`/`Set` **key** or a `Set` **element** (see [Hashing](08-protocol-hooks.md#hashing-hashable)). A `spawn`/`parallel` boundary copies nothing: a task gets the struct by handle ([what crosses a task boundary](../concurrency/05-blocking-tasks.md#7-what-crosses-a-task-boundary)).
 
 **A bound method is not a value; a method named through its type is** (Rust's path rule). Reading
 `p.dist` is a check-time error (Rust E0615): `type Point has no field 'dist' ('dist' is a method — a

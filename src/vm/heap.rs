@@ -262,7 +262,7 @@ pub enum Obj {
     /// `kind` is the member's [`crate::native::Kind`], copied off its registry entry when the module
     /// binds (`vm/exec.rs`). It travels with the value so `Vm::invoke_native` knows how to RUN this
     /// native (inline / dirty-pool offload / timed wait / engine-intercepted) without comparing its
-    /// name to a string — `docs/design/roadmap.md` §3c.
+    /// name to a string — `docs/contributing/code-conventions.md`.
     Native {
         /// First, so it sits beside the tag: a later place grows `Obj` to 48 bytes.
         kind: crate::native::Kind,

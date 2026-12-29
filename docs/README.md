@@ -16,7 +16,7 @@ names from the text around it, or it shows an error) is marked ` ```chezzi fragm
 
 | Topic | Chapters |
 |---|---|
-| Spec | [overview and features](reference/spec/01-overview-and-features.md) · [imports and architecture](reference/spec/02-imports-and-architecture.md) · [semantics and conversions](reference/spec/03-semantics-and-conversions.md) |
+| Spec | [overview and features](reference/spec/01-overview-and-features.md) · [imports](reference/spec/02-imports.md) · [semantics and conversions](reference/spec/03-semantics-and-conversions.md) |
 | Syntax | [lexical and literals](reference/syntax/01-lexical-and-literals.md) · [variables and types](reference/syntax/02-variables-and-types.md) · [operators and functions](reference/syntax/03-operators-and-functions.md) · [function values and control flow](reference/syntax/04-function-values-and-control-flow.md) · [structs](reference/syntax/05-structs.md) · [generics](reference/syntax/06-generics.md) · [protocols](reference/syntax/07-protocols.md) · [protocol hooks](reference/syntax/08-protocol-hooks.md) · [enums and match](reference/syntax/09-enums-and-match.md) · [errors](reference/syntax/10-errors.md) · [testing and entry](reference/syntax/11-testing-and-entry.md) · [strings](reference/syntax/12-strings.md) · [concurrency](reference/syntax/13-concurrency.md) · [imports](reference/syntax/14-imports.md) · [FFI](reference/syntax/15-ffi.md) · [macros](reference/syntax/16-macros.md) · [native declarations](reference/syntax/17-native-decls.md) · [function macros](reference/syntax/18-function-macros.md) |
 | Stdlib | Generated on demand from the embedded `std/**/*.chz` declarations: `chezzi docs std` (index) and `chezzi docs std.<module>` (one module page, e.g. `std.math`, `std.concurrency.collection`). The chapters that used to live under `docs/reference/stdlib/` are gone; the declarations own their API docs. |
 | Concurrency | [model](reference/concurrency/01-model.md) · [channel](reference/concurrency/02-channel.md) · [shared state and timers](reference/concurrency/03-shared-and-timers.md) · [cancellation](reference/concurrency/04-cancel.md) · [blocking, sendability and executor](reference/concurrency/05-blocking-tasks.md) |
@@ -27,23 +27,19 @@ names from the text around it, or it shows an error) is marked ` ```chezzi fragm
 | File | Contents |
 |---|---|
 | [owners.md](contributing/owners.md) | The one owner of each fact, and the file for each topic. Read it before you search. |
-| [code-conventions.md](contributing/code-conventions.md) | Code rules in full (AGENTS.md has the one-line versions) |
+| [code-conventions.md](contributing/code-conventions.md) | Code rules in full (AGENTS.md has the one-line versions), and the binary-carrier standard for std |
 | [dev-commands.md](contributing/dev-commands.md) | Build, test, lint and bench commands; build-time measurements for the crate split |
 | [lessons.md](contributing/lessons.md) | Engineering rules learned from past defects |
-| [special-cases.md](contributing/special-cases.md) | Special-case rules in the language and the owner decision for each |
-| [backlog.md](contributing/backlog.md) | Open bugs, open design and ergonomics items |
+| [special-cases.md](contributing/special-cases.md) | The unifying rules `U1` to `U18` and the owner's language decisions |
+| [backlog.md](contributing/backlog.md) | The one list of open work: bugs, language, tools, tests, std, performance; and what is declined |
 | [bug-discovery.md](contributing/bug-discovery.md) | Bug-hunt strategy, oracles, fuzz/difftest/judge/schedfuzz harnesses |
 | [benchmarks.md](contributing/benchmarks.md) | Current performance numbers and how to measure |
-| [benchmarks-jit.md](contributing/benchmarks-jit.md) | JIT coverage numbers and the compile threshold |
 
 ## Design (open proposals and accepted decisions)
 
 | File | Status |
 |---|---|
-| [roadmap.md](design/roadmap.md) | Open ideas, not scheduled |
-| [stdlib-gaps.md](design/stdlib-gaps.md) | Stdlib gaps, the binary-carrier standard, and suggested batches (open) |
 | [jit-abi.md](design/jit-abi.md) | Frozen: the JIT ABI (DEC-301); its title carries the revision |
-| [jit-optimizations.md](design/jit-optimizations.md) | Survey and fit verdict for the next JIT/VM levers (2026-12-09) |
 | [concurrency-runtime.md](design/concurrency-runtime.md) | Scheduler and runtime internals; open concurrency items |
 | [runtime-interface.md](design/runtime-interface.md) | What of std is native and why, how to add a primitive, and the next moves (path built 2026-12-27; the moves are a proposal) |
 | [value-structs.md](design/value-structs.md) | Proposal, not started; §9 explicit value/ref structs is the owner-preferred route; packed storage experiment |

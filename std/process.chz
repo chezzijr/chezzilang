@@ -40,7 +40,7 @@
 # terminal (it stops on SIGTTIN), and Ctrl-C would not reach it. So a cancel cannot kill the processes that
 # the child started, as in Go and Python.
 #
-# The two streams are RAW BYTES (the binary-carrier standard, docs/design/stdlib-gaps.md §1). Text is
+# The two streams are RAW BYTES (the binary-carrier standard, docs/contributing/code-conventions.md). Text is
 # `.decode()` (strict, `str!`) or `.decode_lossy()` (display only). `cmd` is the text convenience and
 # decodes strictly; `run_bytes`/`run_args_bytes` stay as the "succeed or fail" stdout-only twins.
 #

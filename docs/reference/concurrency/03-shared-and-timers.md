@@ -239,8 +239,7 @@ main()
 Every op uses `SeqCst` ordering (the same sequential consistency `Atomic`'s Mutex gives).
 `add`/`sub` keep the i64-overflow fault via a checked `compare_exchange` CAS-loop (not a
 silently-wrapping `fetch_add`). Reach for `AtomicInt` over `Atomic(0)` for a hot int counter/flag
-under contention — it measured **~2.7× faster** than the Mutex-backed `Atomic` on an 8-way counter
-(see [`benchmarks.md`](../../contributing/benchmarks.md)); uncontended it is a wash.
+under contention — it measured **~2.7× faster** than the Mutex-backed `Atomic` on an 8-way counter; uncontended it is a wash.
 
 ---
 
@@ -375,7 +374,8 @@ timeout is another channel you can receive from — and race against real channe
 ([§6d](#6d-wait--racing-multiple-channel-receives)).
 
 `timer` is an ordinary `std.time` function: `time.timer(ms)` after `import std.time`, or
-`import timer from std.time` (an alias works, and `f := time.timer` is a function value).
+`import timer from std.time` (an alias works, and `f := time.timer` is a function value). It is not a type: `x: time.timer`
+is `module 'time' has no type 'timer'`.
 
 ```chezzi
 import timer from std.time
@@ -485,7 +485,8 @@ ready).
   error). The `<chanExpr>` can be any expression (`ch`, `chans[i]`, `get_chan()`, `timer(500)`),
   evaluated **once**. The target is `:=` (a fresh arm-scoped binding), `=` (assign an existing outer
   lvalue of type `T!RecvError` — arm bodies are lexical sub-scopes, not closures, so outer mutation
-  is normal), or `_` (discard).
+  is normal), or `_` (discard). A tuple target (`a, (b, c) := ch.recv()`) is a parse error, since a `T!RecvError` is
+  not a tuple: bind the result, then unpack it in the body (`r := ch.recv()`, then `a, (b, c) := r?`).
 - a **send-arm** — a *bare* `<chanExpr> ".send(" <value> ")"` (no `:=`/`=`), with
   `chan: Channel[T]`, `value: T`. A send-arm binds nothing.
 - `else` — optional, at most one, and must be **last**.

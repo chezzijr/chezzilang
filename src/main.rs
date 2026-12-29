@@ -2,10 +2,7 @@
 //!
 //! Design spec: docs/reference/spec/
 //!
-//! Pipeline (built incrementally — see roadmap in docs/reference/spec/):
-//!   source.chz → lexer → parser → checker → compiler → bytecode VM
-//!
-//! Status: pre-M1 scaffold. Subcommands below are stubs.
+//! Pipeline: source.chz → lexer → parser → desugar → checker → compiler → bytecode VM
 
 // `src/main.rs` is a thin CLI shim over the `chezzi` **library** crate (`src/lib.rs`): the front-end
 // modules live there as `pub mod`s and compile once, so this binary declares no modules of its own —
@@ -1135,7 +1132,7 @@ const DOC_TOPICS: &[(&str, &str)] = &[
         concat!(
             include_str!("../docs/reference/spec/01-overview-and-features.md"),
             "\n",
-            include_str!("../docs/reference/spec/02-imports-and-architecture.md"),
+            include_str!("../docs/reference/spec/02-imports.md"),
             "\n",
             include_str!("../docs/reference/spec/03-semantics-and-conversions.md"),
             "\n"

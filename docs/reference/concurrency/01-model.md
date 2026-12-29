@@ -49,7 +49,7 @@ Until 2026-10, each task had its own heap, and a value that crossed a task bound
 The shared heap replaced that model with Go's (M1 to M3, 2026-10). The old reason to reject Go was the cost of
 `Rc`→`Arc` on every value. That reason did not hold: a `Value` is one word with no reference count,
 so a shared heap needed atomic slots and a stop-the-world collector, not a new value model. The open
-work: [`roadmap.md` §5](../../design/roadmap.md#5-shared-heap-open-work).
+work: [`backlog.md`](../../contributing/backlog.md#shared-heap).
 
 ### Memory picture: one heap per run, channel between
 
@@ -189,7 +189,7 @@ two tasks write concurrently, use `Shared[T]` / `RwShared[T]` / `Atomic[T]`
 
 **The trade:** a send, a spawn argument and a box store cost one word whatever the value's size,
 and a race is your bug, as in Go. Go finds a race with `go run -race`; Chezzi has no race detector
-([`roadmap.md` §5](../../design/roadmap.md#5-shared-heap-open-work)).
+([`backlog.md`](../../contributing/backlog.md#shared-heap)).
 
 ---
 
@@ -209,6 +209,26 @@ spawn {                     # form 2: spawn an anonymous block (a statement, not
 A one-line `spawn f(args)` and the block form run the same way: the receiver and the arguments are
 evaluated in the parent at the `spawn`, the call runs in the task, and a call that waits
 (`spawn ch.send(v)`, `spawn ch.recv()`, `spawn l.accept()`) parks like any other.
+
+The target is a call or a block, as for `defer`: `spawn x` is a parse error, ``spawn requires a function or method call
+(`spawn f(x)`) or a block (`spawn { … }`) ``. What can be called:
+[`10-errors.md`](../syntax/10-errors.md), "What `defer` (and `spawn`) can call".
+
+**What cannot leave a `spawn` block.** A task has no caller, so each of these is a compile error, also in an `if`, `for`,
+`match` or `wait` arm in the block. The error names the innermost block that the statement is in.
+
+| in the block | error |
+|---|---|
+| `return` | `'return' is not allowed inside a spawn block: a spawned task has no caller to return to` |
+| `break`, `continue` | `'break' is not allowed inside a spawn block: a spawned task runs outside the loop` |
+| `?`, `?.` on a `T!E` | `'?' is not allowed inside a spawn block: a spawned task has no caller to propagate to` |
+
+- The `?` error does not depend on what the enclosing function returns, and holds under a `recover` or `defer` around the
+  `spawn`. Send the error on a channel, or `match` it in the task.
+- Legal: a `break` of a loop inside the task; a `return` or `?` in a `parallel` body or in a nested `fn` or closure
+  declared in the task; a `?` in a `recover` inside the task; a `?` in an argument of `spawn f(g()?)`, which runs in the
+  parent.
+- A `?` in a `defer` inside the task is the `defer` error.
 
 An explicit `parallel` nursery joins all children at its `}`:
 

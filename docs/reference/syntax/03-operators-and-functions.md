@@ -594,7 +594,6 @@ labeled("dash: ", 4, 5, 6, sep="-")    # keyword-only `sep`
 marker and must be listed). It is the
 element type of a universal slot such as `print(...args: Any)`, and can annotate any binding or
 parameter (`x: Any = 42`, `fn log(v: Any)`). An `Any` value has no methods: you can pass and
-display it, not call methods on it (a downcast `cast[T]` is future work, see
-[`roadmap.md`](../../design/roadmap.md)). The prelude defines it as `protocol Any {}`.
+display it, not call methods on it (there is no downcast `cast[T]`). The prelude defines it as `protocol Any {}`.
 A user empty protocol is only a MARKER (see [the empty body](04-function-values-and-control-flow.md#the-empty-body-)).
 A module that declares its own `Any` shadows it.

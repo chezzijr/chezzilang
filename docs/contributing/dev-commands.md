@@ -14,7 +14,7 @@ cargo test -p chezzi-front       # one crate's tests (also -p chezzi-syntax / ch
 #   pool is ONE process-wide `OnceLock`, so forcing a count inside `cargo test --lib` either no-ops or
 #   (worse) pins the WHOLE run's pool and starves concurrently-running tests (measured: 8
 #   failures/hangs at `RUST_TEST_THREADS=4`, >54 min unfinished at `=1`) — don't re-attempt an
-#   in-process version of this gate. Also NOT `docs/design/roadmap.md` §2b's Go-paired-programs differential,
+#   in-process version of this gate. Also NOT the Go paired-program oracle (`docs/contributing/backlog.md` "Tests and oracles"),
 #   which is still unbuilt and separately planned (the seeded/interleaving M:N mode shipped under
 #   TICKET-167 — see `CHEZZI_SCHED_SEED` and `schedfuzz` below).
 cargo nextest run               # SAME full suite, test binaries in parallel (~3 min vs ~13; config .config/nextest.toml; the pipeline's verifying gate uses this)

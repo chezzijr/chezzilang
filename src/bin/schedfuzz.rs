@@ -1,5 +1,5 @@
 #![cfg_attr(test, allow(clippy::wildcard_enum_match_arm))]
-//! Unattended seeded-scheduler fuzzer (TICKET-167, `docs/design/roadmap.md` §2b). Runs `tests/chz` and the
+//! Unattended seeded-scheduler fuzzer (TICKET-167, `docs/contributing/bug-discovery.md`). Runs `tests/chz` and the
 //! concurrency-flavored `examples/*.chz` under a seed range at one or more worker counts and flags
 //! a hang, a panic, a changed exit code, or (where schedule-independent) a changed stdout.
 //!

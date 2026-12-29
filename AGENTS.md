@@ -21,7 +21,7 @@ The agent implements directly. Ship working, tested code each session.
   delta — update the affected `.md` in the **same commit**: as relevant `PROGRESS.md` and
   the chapter that owns the topic under `docs/reference/{syntax,spec,concurrency}/`,
   the `std/*.chz` declaration doc comments (which generate `chezzi docs std.<module>`),
-  `docs/reference/grammar.bnf`, `docs/design/roadmap.md`, `docs/contributing/benchmarks.md`. Grep the docs for any now-stale claim about what you changed (`deferred`,
+  `docs/reference/grammar.bnf`, `docs/contributing/backlog.md`, `docs/contributing/benchmarks.md`. Grep the docs for any now-stale claim about what you changed (`deferred`,
   `experimental`, `not yet`, `follow-up`, `mooted`) and fix or delete it. A green build with stale docs
   is not done.
 - Match the existing code's style and patterns; reuse before adding new abstractions.
@@ -112,7 +112,7 @@ read that rule's entry there.
 - Merge to `main` only after the full gate is green; then remove the worktree, prune, and delete
   the branch.
 
-## Status and roadmap
+## Status
 
 In **[`PROGRESS.md`](PROGRESS.md)**: the current state, what is next, the known bugs, the flaky tests
 and the open questions for the owner. Read it before core work. It is the single source of truth
