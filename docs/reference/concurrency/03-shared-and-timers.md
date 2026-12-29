@@ -1,25 +1,14 @@
 ## 6. `Shared[T]` — the cross-task mutable box
 
-> **Members of `std.concurrency`.** `Shared`, `RwShared`, `Atomic` and `AtomicInt` are ordinary
-> members of `std.concurrency` (`Executor` and `Task` live in `std.concurrency.executor`): `import Shared from std.concurrency` (an alias works) binds the
-> bare name, and `import std.concurrency` gives `concurrency.Shared(0)`. A whole-module import binds no
-> bare name. `Channel` is global; `timer(ms)` is an ordinary `std.time` function
-> ([03-shared-and-timers.md](03-shared-and-timers.md)). The small sync helpers (`Once[T]`, `Semaphore`, `Event`,
-> `Ticker`) live in `std.concurrency.sync`
-> (`chezzi docs std.concurrency.sync`).
-> The constructors lower to dedicated opcodes, so the import costs nothing at run time.
-
-A task shares the parent's captured locals and arguments by handle ([§7](05-blocking-tasks.md#7-what-crosses-a-task-boundary),
-M3.4, the Go rule), so two tasks that write one value without a lock race. For mutable state that
-several tasks write, use **`Shared[T]`** — a box whose writes run under its guard (Go's
-`mu.Lock(); f(v); mu.Unlock()`).
+Tasks share values by handle ([§7](05-blocking-tasks.md#7-what-crosses-a-task-boundary)), so two tasks that write one value
+without a lock race. Put state that several tasks write in a `Shared[T]`: a box with one value and one guard (a lock).
 
 ```chezzi
 import Shared from std.concurrency
 
-s := Shared(0)             # one owner holds the value
+s := Shared(0)
 parallel {
-    spawn bump(s)          # each task gets the box by handle: one box, one guard
+    spawn bump(s)          # each task gets the same box
     spawn bump(s)
 }
 print(s.get())             # 2
@@ -29,86 +18,66 @@ fn bump(s: Shared[int]) {
 }
 ```
 
-| Method | Signature | Notes |
-|--------|-----------|-------|
-| `get`    | `get(self) -> T` | the live value, by handle (takes the guard for the read) |
-| `set`    | `set(self, v: T)` | store `v` (by handle) |
-| `update` | `update(self, f: fn(T) -> T)` | read-modify-write: `f` runs in the caller's task on the live value while the task holds the guard; `f`'s result is the new value |
-| `read`   | `read(self, f: fn(T) -> R) -> R` | run `f` on the live value under the guard; return `f`'s result |
+| Method | Meaning |
+|--------|---------|
+| `get(self) -> T` | the live value, by handle; takes the guard for the read |
+| `set(self, v: T)` | stores `v`, by handle |
+| `update(self, f: fn(T) -> T)` | runs `f` on the live value under the guard; the result of `f` is the new value |
+| `read(self, f: fn(T) -> R) -> R` | runs `f` on the live value under the guard and returns its result |
 
-> **`get()` returns the live value; write it only inside `update`.** M3.3: a box holds ONE value by
-> handle (Go `struct { mu sync.Mutex; v T }`). `x := s.get()` then `x["z"] = 1` changes the box's
-> value, outside the guard: a race with another task's `update` is the user's bug, as in Go. Write
-> under the guard with `update` (or `set` a whole new value).
-
-**The ladder:** a value one task writes → a value tasks share and order by a join or a `Channel` →
-`Shared[T]` (a cross-task box). A mutable value (a one-field `struct`, a `List`, …) is one object
-in every task that holds it (M3.4); `Shared[T]` adds the guard that orders the writes.
+- **Imports.** `Shared`, `RwShared`, `Atomic` and `AtomicInt` are members of `std.concurrency`: `import Shared from
+  std.concurrency` (an alias works), or `import std.concurrency` and `concurrency.Shared(0)`. A whole-module import binds no
+  bare name. `Channel` needs no import. `Executor` and `Task` are in `std.concurrency.executor`; `Once[T]`, `Semaphore`,
+  `Event` and `Ticker` are in `std.concurrency.sync` (`chezzi docs std.concurrency.sync`).
+- **The type.** `T` comes from the value, or from a declared type: `x: RwShared[Error] = RwShared(E1("a"))`. You can also
+  write it: `Shared[int](0)`, and the value is checked against it. This holds for all the boxes.
+- **`get()` copies nothing.** After `x := s.get()`, the write `x["z"] = 1` changes the value in the box without the guard: a
+  race. Write inside `update`, or `set` a whole new value.
+- **Do you need a box?** Not if one task writes the value, or if a join or a `Channel` puts the writes in order.
 
 ### Where the value lives
 
-A `Shared[T]` holds its value by handle, in the run's one heap. `update(f)` and `read(f)` run `f` in
-the caller's task, on the live value, while the task holds the box's guard:
+The box holds one value. `update` and `read` make no copy:
 
 ```chezzi fragment
 s := Shared(Table(keys, 0))            # keys: 100000 items
-s.update(fn(t): hit(t))                # hit: t.hits += 1; return t   -- in place, no copy
-n := s.read(fn(t): t.hits)             # f's result, no copy
+s.update(fn(t): hit(t))                # hit: t.hits += 1; return t
+n := s.read(fn(t): t.hits)
 ```
 
-**The closure is an ordinary call in the caller's task.** Its captures are the caller's bindings, so a
-write to one lands (Go: a closure under `mu.Lock()`). It reads and writes the run's one copy of each
-module global (M3.1). A closure that stores a global or a capture into the state (`s.update(fn(_):
-G)`) makes the state that object; store `G.copy()` to keep the box's own value. A closure may block
-(a channel wait, a sleep): the guard belongs to the task and stays with it, and every other user of
-the box waits.
+- **The closure is an ordinary call in the caller's task.** It can write the caller's variables and the module globals.
+- A mutation inside `read` stays in the box too.
+- `s.update(fn(_): G)` makes the object `G` itself the state. Store `G.copy()` to keep the two apart.
+- The closure may wait (a channel, a sleep). The task keeps the guard, and every other user of the box waits, so keep it
+  short.
 
 **Re-entry and faults.**
 
-- `get` / `read` / `set` / `update` of a `Shared` from inside that box's own `update` or `read`
-  closure blocks on the guard its own task holds, as Go's `Lock` inside `Lock` does. So does a lock
-  cycle (two tasks that take two boxes in opposite order). There is no fault of its own: once every
-  task is blocked, the run's one deadlock check ends it with `deadlock: every task is blocked`, each
-  task listed as `waiting for the Shared guard` at its inner call; exit status 1, and no `recover`
-  catches it (Go: `fatal error: all goroutines are asleep - deadlock!`). If another task still runs,
-  the run hangs, as in Go. A `print` of the box takes no guard (Go's `fmt` takes no lock): it shows
-  the box's value as it is.
-- A fault inside the closure is raised in the caller, `recover` catches it, the box keeps serving
-  and the state is what the closure left.
-- In `chezzi test`, a guard held by a task of a test that deadlocked is released cut when that test's
-  tasks are dropped: a cut box refuses every later acquire for the rest of the run (Go: a `Mutex`
-  nobody unlocks blocks every later `Lock`).
-- A slow closure blocks every user of the box and holds its worker (the Elixir `Agent` warning
-  applies: keep it short). A child of a `parallel` inside the closure that reads or writes the
-  **same** box can never be served (the closure holds the box until the nursery joins), so the run
-  stops with a `deadlock` that lists the child as `waiting for the Shared guard` at its own `get`; it
-  does not hang. Pass
-  the child the value it needs instead of the box.
-- A task's open nurseries stay its own inside a box closure: when a child of an enclosing `parallel`
-  faults, an owner that waits inside the closure is cut there, and a `recover` inside the closure
-  does not catch the child's fault. A `parallel` opened inside the closure joins the scheduler of the
-  task's enclosing `parallel`, so a nursery deadlock there is reported the same way
-  (`deadlock: every task is blocked`, then each task, exit 1).
-- A reader of a `RwShared` whose writer is blocked for good is listed as `waiting for the RwShared
-  guard` at its own `read` / `get`, as a `Shared` user is.
-
-`Shared.read(f)` runs `f` on the live value, so a mutation `f` makes persists. `RwShared` (§6f) is the
-same one-value box behind a read-write guard.
+- **A box used inside its own closure blocks for good**: `get`, `read`, `set` or `update` in an `update` or `read` of the
+  same `Shared`. So do two tasks that take two boxes in opposite order. Once every task is blocked, the run ends with
+  `deadlock: every task is blocked`, and lists each task as `waiting for the Shared guard` at its inner call. The exit
+  status is 1 and no `recover` catches it. While another task still runs, the run hangs, as in Go.
+- **A `parallel` in the closure must not use the same box in a child**: the closure holds the guard until the block ends, so
+  this is the same deadlock. Pass the child the value it needs.
+- A fault in the closure reaches the caller, and `recover` catches it. The box still works, with the state that the closure
+  left.
+- When a child of an enclosing `parallel` faults, a closure that waits is cut there. A `recover` inside the closure does not
+  catch that fault.
+- In `chezzi test`, a guard that a task of a deadlocked test held stays locked for the rest of the file
+  ([the deadlock report](04-cancel.md#the-deadlock-report)).
 
 **When to pick which box.**
 
-| | `Shared[T]` | `RwShared[T]` |
+| | `Shared[T]` | `RwShared[T]` ([§6f](#6f-rwsharedt--the-cross-task-read-write-box)) |
 |---|---|---|
 | lock | one user at a time | many readers or one writer |
-| `update` / `write` | closure runs on the live value, in place | the same, exclusive |
-| `read(f)` | `f` runs on the live value under the guard; readers queue | `f` runs on the live value under the read guard; readers run in parallel; a `write` inside it blocks for good (a deadlock) |
-| `get()` | the live value, by handle | the live value, by handle |
-| pick it when | you mostly write, or read a small part of a big value (`read`) | reads dominate and readers must not queue |
+| change | `update(f)` | `write(f)` |
+| `read(f)` | readers queue | readers run in parallel |
+| pick it when | you mostly write, or the reads are short | reads dominate and must not queue |
 
-**Display rule.** `print` and interpolation of a `Shared` / `RwShared` / `Atomic` render what
-the box holds structurally, with no user `str` hook: `"{Shared(P(1))}"` is `Shared(P(x=1))` even when
-`P` defines `str`. A box that holds itself, directly or through a container or a struct, prints the
-cycle marker like any other container cycle:
+**Display rule.** `print` and interpolation show what the box holds, by structure and without a user `str` hook:
+`"{Shared(P(1))}"` is `Shared(P(x=1))` also when `P` defines `str`. This holds for every box and for fault messages. It takes
+no guard, so it never waits. A box that contains itself prints a cycle marker:
 
 ```
 b: Shared[N?] = Shared(None)
@@ -117,21 +86,12 @@ b.set(?n)
 print(n)        # N(id=1, box=Shared(N(id=1, box=Shared(...))))
 ```
 
-The renderer takes no lock and no guard: it reads the box's one slot and renders that value, as
-Go's `fmt` reads a struct's fields. A box that holds one list twice renders it twice
-(`Shared([[1], [1]])`, as CPython prints `[[1], [1]]`). A fault message renders a box the same way,
-so it never waits for a box that another task holds.
-
 ---
 
 ## 6b. `Atomic[T]` — the cross-task atomic box
 
-`Atomic[T]` is `Shared[T]`'s sibling for **atomic operation primitives** (compare-and-swap, exchange,
-fetch-add) rather than `Shared`'s closure-based `update`. Same shape: one box, many tasks, each with
-the box by handle; the box holds the value itself, so `store` and `load` copy one word
-under a lock and every task shares the stored object (Go `atomic.Value`); constructed value-first (`Atomic(v)`,
-`T` inferred — an optional `Atomic[T](v)` turbofish pins it and is checked against the value). Generic
-over any `T`; the arithmetic methods are restricted to numeric `T`.
+`Atomic[T]` is a box with single-step operations in place of a closure. Use it for a counter, a flag or a compare-and-swap
+loop. Use `Shared` when the change is a function of your own.
 
 ```chezzi
 import Atomic from std.concurrency
@@ -142,311 +102,207 @@ parallel {
         spawn bump(a)
     }
 }
-print(a.load())            # 100 — every add is atomic, no lost update
+print(a.load())            # 100
 
 fn bump(a: Atomic[int]) {
     a.add(1)
 }
 ```
 
-| Method | Signature | Notes |
-|--------|-----------|-------|
-| `load`     | `load(self) -> T` | read out |
-| `store`    | `store(self, v: T)` | overwrite |
-| `exchange` | `exchange(self, v: T) -> T` | swap; returns the **old** value |
-| `cas`      | `cas(self, expected: T, new: T) -> bool` | compare-and-swap; swaps iff the box equals `expected`; returns whether it did |
-| `add`      | `add(self, x: T) -> T` | numeric `T` only; returns the **new** value |
-| `sub`      | `sub(self, x: T) -> T` | numeric `T` only; returns the **new** value |
+| Method | Meaning |
+|--------|---------|
+| `load(self) -> T` | the value, by handle |
+| `store(self, v: T)` | replaces the value |
+| `exchange(self, v: T) -> T` | replaces the value and returns the **old** one |
+| `cas(self, expected: T, new: T) -> bool` | stores `new` only if the box equals `expected`; returns whether it did |
+| `add(self, x: T) -> T`, `sub(self, x: T) -> T` | numeric `T` only; returns the **new** value |
 
-`add`/`sub` use the language's checked integer arithmetic (an overflow faults, exactly like `+`/`-`)
-and plain float arithmetic. Each method is a single lock-op-unlock, so the read-modify-write is atomic
-across threads with no separate update lock. Reach for `Atomic` when a counter/flag/CAS-loop is
-clearer than `update(closure)`; reach for `Shared` when the update is an arbitrary transformation.
+Each operation is atomic. An int overflow in `add` or `sub` faults, as in `+` and `-`.
 
-**`cas` compares *structurally* — it never calls a user `eq`.** The compare happens under the value's
-lock, and re-entering user code there could deadlock. So that `a == b` and `atom.cas(a, …)` never
-disagree, the checker rejects a payload type that **reaches** a user `eq`:
+**`cas` compares as a structural `==` does, and never calls a user `eq`.** So a payload that reaches a user `eq` is a compile
+error. Use `Shared[K]` for it.
 
-- its own: `Atomic[K] payload defines its own 'eq' …`;
-- one on any element, entry, tuple slot, struct field or enum payload the structural compare would
-  recurse into: `Atomic[List[K]] payload reaches 'K', which defines its own 'eq' …`.
+| payload | error starts with |
+|---|---|
+| a type with its own `eq` | `Atomic[K] payload defines its own 'eq'` |
+| an element, entry, tuple slot, field or enum payload of such a type | `Atomic[List[K]] payload reaches 'K', which defines its own 'eq'` |
 
-Use `Shared[K]`, which has no `cas`. "Defines its own `eq`" means the type has the `Eq` hook: a method
-named `eq` that is static, misnames its parameter or returns another type is an ordinary method, `==`
-on that type stays structural, and the type is a legal payload.
+- Only the `Eq` hook counts. A method named `eq` that is static, names its parameter wrongly or returns another type is an
+  ordinary method, and the type is legal.
+- A payload behind a protocol type is not visible to the checker. `cas` then compares it by structure, without its `eq`.
+- A function compares by identity: the same `fn` read twice is equal, two closures from two calls are not. A builtin function
+  compares by name. So `a.cas(a.load(), f)` works on `Atomic[fn() -> int]`, where Go's `CompareAndSwap` panics.
+- A `Channel` or another handle, an iterator and a generator also compare by identity.
 
-**A type parameter as the payload must carry the sealed bound `StructuralEq`.**
-`fn mk[T](v: T) -> Atomic[T]` is rejected
-(`Atomic[T] payload 'T' must carry the bound StructuralEq (import it from std.concurrency)`), and so is
-`Atomic(v)` on a `v: T` inside a generic body. Write `fn mk[T: StructuralEq](v: T) -> Atomic[T]`;
-each call then checks its own `T`, and `mk(K(1))` for a `K` with the `eq` hook reports
-`type K does not satisfy StructuralEq (it has the 'eq' hook)`. `StructuralEq` is declared in
-`std/concurrency.chz` and imported like any member: `import Atomic, StructuralEq from std.concurrency`,
-or `concurrency.StructuralEq` after `import std.concurrency`. Without it the bound reports
-``unknown name 'StructuralEq' in bound on 'T'; import it from std.concurrency (`import StructuralEq from std.concurrency`)``.
-A module's own `protocol StructuralEq` is its own protocol. No type can implement the bound: the
-checker answers it from the payload's shape. No checker walk can see through a protocol existential
-payload, so the VM also switches the `eq` hook off for the compare.
+**A type parameter as payload needs the bound `StructuralEq`:**
 
-**`cas` compares as `==` does, a `fn` value included** (wave 24 F4, owner 2026-11-14). A function
-value compares by identity everywhere (CPython functions, Rust fn pointers): the same fn read twice is
-equal, two closures made by two calls are not. So `Atomic[fn() -> int]`, a struct field or `List`
-element of `fn` type, and a generic `fn f[T](a: Atomic[T], …)` are legal `cas` payloads, and
-`a.cas(a.load(), f)` swaps. A named fn, a builtin fn (`ord`, compared by name), a std native fn
-(`math.sqrt`) and an `extern` fn answer as `==` does. (Go's `atomic.Value.CompareAndSwap` panics on a
-func; Chezzi follows its own `==`.)
+```chezzi
+import Atomic, StructuralEq from std.concurrency
 
-- A handle payload (`Atomic(ch)`) compares by its core, so `cas(a.load(), …)` on it succeeds.
-- An iterator or a generator payload compares by its object, as `==` does (Go: a pointer compares by
-  address): `load()` returns the stored one, so `cas(a.load(), …)` on it succeeds, and `cas` with
-  another iterator answers `false`.
+fn mk[T: StructuralEq](v: T) -> Atomic[T] {
+    return Atomic(v)
+}
+```
+
+- Without the bound: `Atomic[T] payload 'T' must carry the bound StructuralEq (import it from std.concurrency)`. This
+  holds for `Atomic(v)` in a generic body too.
+- Without the import: ``unknown name 'StructuralEq' in bound on 'T'; import it from std.concurrency (`import StructuralEq
+  from std.concurrency`)``. `concurrency.StructuralEq` works after `import std.concurrency`.
+- Each call checks its own `T`: `type K does not satisfy StructuralEq (it has the 'eq' hook)`.
+- No type can implement the bound; the checker decides it from the shape of the type. A `protocol StructuralEq` of your
+  own is another protocol.
 
 ### `AtomicInt` — the monomorphic **lock-free** int atomic
 
-`AtomicInt` is `Atomic[T]`'s monomorphic-int sibling. It is statically `int`, so it is backed by a
-lock-free `std::sync::atomic::AtomicI64` — no `Mutex`, no runtime type-sniffing — like Rust's
-`AtomicI64`, Java's `AtomicInteger`, or Go's `atomic.Int64`. A `std.concurrency` member like
-`Atomic`; constructed `AtomicInt(v)` with one int arg. The method surface is `Atomic`'s, all
-int-typed, and `add`/`sub` are **always** available:
+`AtomicInt(v)` has the methods of `Atomic[int]`, with the same results and the same overflow fault, but takes no lock. Use it
+for an int counter that many tasks change: it is about 2.7 times faster than `Atomic(0)` with 8 tasks on one counter, and the
+same without contention. Its operations are sequentially consistent, as those of `Atomic` are.
 
 ```chezzi
 import AtomicInt from std.concurrency
+
 a := AtomicInt(0)
-fn main() {
-    parallel {
-        for _ in 0..8 {
-            spawn {
-                for _ in 0..100000 {
-                    a.add(1)
-                }
+parallel {
+    for _ in 0..8 {
+        spawn {
+            for _ in 0..100000 {
+                a.add(1)
             }
         }
     }
-    print(a.load())            # 800000 — lock-free, no lost update
 }
-main()
+print(a.load())            # 800000
 ```
-
-| Method | Signature | Notes |
-|--------|-----------|-------|
-| `load`     | `load(self) -> int` | read out |
-| `store`    | `store(self, v: int)` | overwrite |
-| `exchange` | `exchange(self, v: int) -> int` | swap; returns the **old** value |
-| `cas`      | `cas(self, expected: int, new: int) -> bool` | compare-and-swap; swaps iff the box equals `expected` |
-| `add`      | `add(self, x: int) -> int` | returns the **new** value; overflow **faults** |
-| `sub`      | `sub(self, x: int) -> int` | returns the **new** value; overflow **faults** |
-
-Every op uses `SeqCst` ordering (the same sequential consistency `Atomic`'s Mutex gives).
-`add`/`sub` keep the i64-overflow fault via a checked `compare_exchange` CAS-loop (not a
-silently-wrapping `fetch_add`). Reach for `AtomicInt` over `Atomic(0)` for a hot int counter/flag
-under contention — it measured **~2.7× faster** than the Mutex-backed `Atomic` on an 8-way counter; uncontended it is a wash.
 
 ---
 
 ## 6f. `RwShared[T]` — the cross-task read-write box
 
-`RwShared[T]` is `Shared[T]`'s read-write counterpart: **MANY concurrent readers OR one exclusive
-writer**. Same shape as `Shared` — one box, many tasks, each with the box by handle; constructed
-value-first (`RwShared(v)`: `T` comes from the value, or from the declared type as in
-`x: RwShared[Error] = RwShared(E1("a"))`; `Shared` and `Atomic` are the same — an optional `RwShared[T](v)` turbofish pins it and is
-checked against the value) — but the lock is a `RwLock` instead of a `Mutex`. **Reach for `RwShared`
-over `Shared` when reads dominate** (a shared config/registry/map read on every request): read guards
-don't exclude each other. Reach for `Shared` when access is write-heavy (one lock is simpler).
+`RwShared[T]` is a `Shared[T]` with a read-write lock: many readers at once, or one writer. Use it when reads dominate, such
+as a config or a registry that every request reads. With many writes, `Shared` is simpler.
 
 ```chezzi
 import RwShared from std.concurrency
 
 fn put(r: RwShared[Map[str, int]], k: str, v: int) {
-    r.write(fn(m): m.merge({k: v}))      # exclusive write lock
+    r.write(fn(m): m.merge({k: v}))         # one writer
 }
 
 fn total(r: RwShared[Map[str, int]]) -> int {
-    return r.read(fn(m): m.values().sum())  # shared read lock (concurrent with other readers)
+    return r.read(fn(m): m.values().sum())  # many readers at once
 }
 ```
 
-| Method | Signature | Notes |
-|--------|-----------|-------|
-| `get`   | `get(self) -> T` | shared read guard; the live value, by handle (== `read(identity)`); write it only inside `write` |
-| `set`   | `set(self, v: T)` | exclusive write guard; overwrite |
-| `read`  | `read(self, f: fn(T) -> R) -> R` | **shared** read guard: run `f` against the current value, return `f`'s result; **no** write-back. Many `read`s run concurrently |
-| `write` | `write(self, f: fn(T) -> T)` | **exclusive** write guard: `Shared.update` under the write lock — read-modify-write, store `f`'s return |
+| Method | Guard | Meaning |
+|--------|-------|---------|
+| `get(self) -> T` | read | the live value, by handle; write it only inside `write` |
+| `set(self, v: T)` | write | replaces the value |
+| `read(self, f: fn(T) -> R) -> R` | read | runs `f` on the live value and returns its result |
+| `write(self, f: fn(T) -> T)` | write | runs `f` on the live value; its result is the new value |
 
-`write`'s read-modify-write is atomic across threads, exactly like `Shared.update`: the whole
-`write`/`set` is serialised by the box's **update guard** (a process-wide wait-for graph, not a bare
-lock), so concurrent writers can't lose each other's updates — a `set` racing an in-flight `write`
-**blocks** behind the guard and lands; it is never silently overwritten.
+- The closure rules of [§6](#where-the-value-lives) hold here too. A mutation inside `read` reaches the box, and it races
+  with the other readers.
+- No write is lost: a `set` during another task's `write` waits, then lands.
+- **A waiting writer goes before new readers.** When a write ends, all readers that waited during it go before the next
+  writer, so neither side starves.
+- **These block for good**, as a re-entry of `Shared` does, and the deadlock report says `waiting for the RwShared guard`:
+  any method inside `write` of the same box; `write` or `set` inside `read`; `get` or `read` inside `read` while a writer
+  waits (with no writer waiting it works); two boxes that two tasks write in opposite order.
 
-**Where the value lives.** As with `Shared`, the box holds one value by handle (Go `sync.RWMutex`).
-`write(f)` runs `f` in the caller's task on the live value, under the write guard; the closure rule of
-§6 applies, and a fault inside `f` leaves the value as `f` left it. A reader (`get`, `read`, a
-collection read) takes the read guard; `read`'s closure, and a key's `eq`, run on the live value under
-it, so readers run in parallel and a mutation inside a `read` closure reaches the box (a race with the
-other readers is the user's bug). A reader waits while a writer holds the box, or waits for it (Go
-writer preference: a writer counts as waiting from its first failed acquire to its take, so no
-reader slips in at the handoff). A write release admits every reader that waited during the write,
-ahead of the writers that wait too (Go `sync.RWMutex.Unlock`), so back-to-back writers cannot
-starve a reader. A nested `read` by a reader is granted while no writer waits; with
-a writer waiting for the outer read it blocks behind that writer, as Go's recursive `RLock` does. A
-`print` takes no guard. The fast path is one atomic operation on the box's lock word.
-
-> **Re-locks block (same class as `Shared.update`):** a closure passed to `write` (or `set`) that
-> re-acquires the **same** `RwShared`'s guard (`write`, `set`, `get` or `read` inside `write`)
-> blocks on its own task's guard, as Go's `Lock` in `Lock` does. So do `write` or `set` nested in the
-> same task's **`read`** (Go `RLock(); Lock()`), `get` / `read` nested in `read` past a waiting
-> writer, and a cross-box cycle (two boxes each written from inside the other's closure). None of
-> them is a fault of its own: once every task is blocked, the run's one deadlock check lists each
-> blocked task as `waiting for the RwShared guard` (or `the Shared guard`) at its inner call. Two
-> tasks that merely contend for different boxes are not a cycle and complete normally.
-
-> **A guard wait in a task parks, as a goroutine's `sync.Mutex` wait does.** A contended
-> `set`/`update`/`write` in a spawned task or a pool job retries for a few microseconds, then
-> parks the task: no OS thread per waiter, and a task that holds the guard can be preempted. `main`
-> waits in place on its own thread. Details:
-> [`concurrency-runtime.md`](../../design/concurrency-runtime.md#guard-waits).
+A task that waits for a guard, of a `Shared` or an `RwShared`, holds no thread (except in a
+[host callback](05-blocking-tasks.md#blocking-context-table)).
 
 ### Fan out big shared data — use a collection
 
-`get`/`read` hand out the live value (M3.3), so a reader that walks it outside the guard races the
-writers. `RwShared[T]` itself has exactly four methods for every `T` — `get`, `set`, `read`, `write`
-— so for a shared **container** use a collection from `std.concurrency.collection`:
+`RwShared[T]` has only the four methods above, for every `T`. For a shared container use `std.concurrency.collection`:
 
 | collection | methods |
 |---|---|
-| `ConcurrentList[E]` | `len`/`at`/`slice`/`for_each`/`fold`/`push` |
-| `ConcurrentMap[K, V]` | `get`/`contains`/`len`/`for_each_entry`/`fold_entries`/`insert`/`remove`/`get_or_insert` |
-| `ConcurrentSet[E]` | `contains`/`len`/`for_each`/`fold`/`insert`/`remove` |
+| `ConcurrentList[E]` | `len`/`at`/`slice`/`for_each`/`fold`/`push`/`snapshot` |
+| `ConcurrentMap[K, V]` | `get`/`contains`/`len`/`for_each_entry`/`fold_entries`/`insert`/`remove`/`get_or_insert`/`snapshot` |
+| `ConcurrentSet[E]` | `contains`/`len`/`for_each`/`fold`/`insert`/`remove`/`snapshot` |
 | `ConcurrentCounter[K]` | `increment`/`add`/`count`/`total` |
-
-The container is the box's one live `List` / `Map` / `Set`. The single-entry readers (`len`, `at`,
-`slice`, `get`, `contains`) take the read guard and return elements by handle. The writers (`push`,
-`insert`, `remove`, `get_or_insert`) are the plain container operation under the write guard; they
-store their arguments by handle. `get`/`contains`, `insert` and `get_or_insert` are O(1) expected.
-
-**The walk rule.** `for_each`, `fold`, `for_each_entry` and `fold_entries` take a shallow copy of the
-collection under the read guard (`inner.read(fn(c): c.copy())`) and loop over the copy with no guard
-held. A walk therefore visits **exactly the entries present when it starts, each once**, whatever the
-callback or another task removes or adds meanwhile, and the callback may call any method of the
-collection it walks. The elements are the live ones, by handle. To reduce a big container without
-the shallow copy, reduce inside `xs.inner.read(..)`.
 
 ```chezzi
 import ConcurrentList, ConcurrentMap from std.concurrency.collection
 import RwShared from std.concurrency
 
-# Each spawned worker reduces its own view of the SAME shared container — no per-worker copy of the inner.
-fn sum_shard(xs: ConcurrentList[int]) -> int {
-    return xs.fold(0, fn(a: int, x: int) -> int: a + x)   # one shallow copy of the list, then a loop
-}
+hits := ConcurrentMap[str, int].new()                          # an empty one
+big := ConcurrentList(RwShared(List.from_iter(0..1000000)))    # wraps data you have; `big.inner` is the box
 
-fn sum_values(m: ConcurrentMap[str, int]) -> int {
-    return m.fold_entries(0, fn(a: int, k: str, v: int) -> int: a + v)   # per-entry reduce over a shared map
+parallel {
+    spawn { _ := hits.get_or_insert("a", 1) }
+    spawn { print(big.fold(0, fn(acc: int, x: int) -> int: acc + x)) }
 }
-
-big := ConcurrentList(RwShared(List.from_iter(0..1000000)))   # wrap existing data; `big.inner` is the box
 ```
 
-Reduce into a **different** box — an `AtomicInt` counter or a local accumulator — which is the
-fan-out pattern anyway. Calling a container method on the box itself (`r.fold(...)`, `r.at(i)`) is a
-checker "no method" error whose help line names the collection
-(`use ConcurrentMap from std.concurrency.collection`).
+- Tasks share one collection by handle. Elements go in and come out by handle.
+- **Each method is atomic**, also the ones that look and then write (`get_or_insert`, `increment`). With a raw box you
+  must do both steps inside one `write`. Reads run at the same time as other reads; writes are exclusive.
+- `get`, `contains`, `insert` and `get_or_insert` take constant time on average.
+- **The walk rule.** `for_each`, `fold`, `for_each_entry` and `fold_entries` make a shallow copy under the read guard,
+  then loop over it with no guard. A walk visits exactly the entries that were there at its start, each once. The callback
+  may call any method of the same collection. To reduce a big container without the copy, use `xs.inner.read(..)`.
+- To collect from many tasks, write into a **different** box, such as an `AtomicInt`.
+- A container method on the box itself (`r.fold(...)`, `r.at(i)`) is a "no method" error, with the help
+  `use ConcurrentList from std.concurrency.collection`.
 
-> **GC cost of holding a big container in a box.** M3.2 / M3.3: a box and a channel hold one word
-> per value, so a store is O(1) and the collector traces the value like any other heap value.
-
-**The collections — `std.concurrency.collection`.** A raw `RwShared[Map[...]]` box is the primitive
-for a shared table, but the `read`/`write` closures are verbose and the *compound* mutations
-(insert-if-absent, increment a count) must be done inside a **single** `write` lock or they race. The
-pure-Chezzi `std.concurrency.collection` module bakes the single-lock idiom into four generic
-structs — **`ConcurrentList[E]`**, **`ConcurrentMap[K, V]`**, **`ConcurrentSet[E]`** and
-**`ConcurrentCounter[K]`** — each over one `RwShared` box (`c.inner`), built with `X.new()` or
-`X(RwShared(data))`. A task gets the wrapper struct by handle, like
-every value (M3.4), so the wrappers keep the cross-task sharing; `get`/`len`/`count`/`snapshot` are
-concurrent reads and `insert`/`push`/`add`/`increment`/`get_or_insert` are exclusive writes (the compound
-ones atomic in one lock). See
-`chezzi docs std.concurrency.collection` and `tests/golden/concurrency/concurrent_collection.chz`.
+Signatures: `chezzi docs std.concurrency.collection`.
 
 ## 6c. `timer(ms)` — the one-shot timeout channel
 
-`timer(ms)` returns a `Channel[()]` that becomes ready (`recv()` → `?()`) once `ms` milliseconds have
-elapsed. It is the **composable timeout primitive**: instead of a bespoke timeout argument on `recv`, a
-timeout is another channel you can receive from — and race against real channels in a `wait`
-([§6d](#6d-wait--racing-multiple-channel-receives)).
-
-`timer` is an ordinary `std.time` function: `time.timer(ms)` after `import std.time`, or
-`import timer from std.time` (an alias works, and `f := time.timer` is a function value). It is not a type: `x: time.timer`
-is `module 'time' has no type 'timer'`.
+`timer(ms)` returns a `Channel[()]` that is ready after `ms` milliseconds. Use it as an arm of a
+[`wait`](#6d-wait--racing-multiple-channel-receives) to put a limit on other channels.
 
 ```chezzi
 import timer from std.time
+
 t := timer(500)
-print(t.recv())            # () — blocks ~500ms; recv gives `?()`, which prints as `()`
+print(t.recv())            # () after about 500 ms (`recv` gives `?()`)
 ```
 
-It is **level-triggered**: any `recv` at or after the deadline yields `?()` (the typical use recvs it
-once). Delivery is handled at `recv` time, in the receiver's own engine, so a `timer` created at the top
-level can be `recv`'d inside a spawned task. A fiber receiver parks and a background job (on the
-netpoller timer thread) `send`s `()` at the deadline, accounted so it can't trip a false deadlock. A timer keeps the run
-awake only while a task waits on it, as in Go 1.23: after a `wait` whose other arm won, the pending
-timer does not hide a later deadlock (`deadlock: every task is blocked` at once). Every waiter is a
-fiber (`main`, a task, a pool job), so a live timer arm is one more bucket of its park, and a
-sibling value that arrives first wins.
+- It is a function of `std.time`: `time.timer(ms)`, `import timer from std.time` (an alias works), or a value `f :=
+  time.timer`. It is not a type: `x: time.timer` is `module 'time' has no type 'timer'`.
+- Once the time has passed, **every** `recv` gives `?()`, in any task.
+- A timer keeps the run alive only while a task waits on it. A timer whose `wait` took another arm does not hide a later
+  deadlock.
 
 ---
 
 ## 6d. `wait` — racing multiple channel receives
 
-`wait` is Chezzi's `select`: block until **whichever of several channels is ready first**, run that
-arm. Both directions are supported — **recv-arms** (`r := ch.recv()`, bind what `ch.recv()` returns,
-`T!RecvError`) and
-**send-arms** (`ch.send(v)`, no `:=`/`=`, run the body once the send goes through). A send-arm is ready
-when the channel can accept the value: a **bounded** channel with a free slot, an **unbounded** channel
-(always), or a **closed** channel — a send-arm on a closed channel is *selected and faults*
-`"send on a closed channel"` (Go's panic-on-send-to-closed), never skipped. Combined with `timer`,
-`wait` subsumes a bounded-wait `recv` (`ch.recv_timeout(500)` ≡ a `wait` over `ch` and `timer(500)`),
-which is why no separate `recv_timeout` exists. See `examples/concurrency/wait_select.chz` and
-`tests/golden/concurrency/wait_send.chz`.
+`wait` is Go's `select`: it blocks until one of several channels is ready, then runs that arm. An arm receives or sends.
 
 ```chezzi fragment
 fn step(orders: Channel[Order], cancels: Channel[str], outbox: Channel[Msg], next: Msg) -> !RecvError {
     wait {
-        r := orders.recv():        handle(r?)       # recv-arm: arm-local `r: Order!RecvError`; `?` passes a close up
-        last = cancels.recv() { n += 1 }           # `=` assigns an existing outer `last: str!RecvError` instead
-        outbox.send(next) { sent += 1 }        # SEND-arm: fires once `outbox` can accept `next`; binds nothing
-        _ := timer(500).recv():    on_timeout()     # `_` discards; a timer arm is just a recv
-        else:                      poll_miss()      # optional, non-blocking; if no arm is ready, run this
+        r := orders.recv():        handle(r?)       # recv-arm: `r` is an `Order!RecvError`
+        last = cancels.recv() { n += 1 }            # `=` assigns an outer `last: str!RecvError`
+        outbox.send(next) { sent += 1 }             # send-arm: runs once the value went out; binds nothing
+        _ := timer(500).recv():    on_timeout()     # `_` drops the value
+        else:                      poll_miss()      # optional: runs if no arm is ready, so nothing waits
     }
 }
 ```
 
-**A recv-arm binds what `recv` returns, `T!RecvError`.** `?v` is a received value; `!RecvError` means
-the channel is closed and drained. A closed channel's arm is **ready**: it is picked like any ready arm
-(the first ready arm in source order) and binds `!RecvError`. Buffered values drain first.
+There is no `recv_timeout`: a `wait` over a channel and a `timer` does it.
 
-```chezzi
-c := Channel[int](1)
-c.send(5)
-c.close()
-idle := Channel[int](0)
-for _ in 0..2 {
-    wait {
-        r := c.recv() {
-            match r {
-                ?v: print("got", v)          # got 5 — the buffered value first
-                !e: print(e.error())       # receiving on a closed channel
-            }
-        }
-        _ := idle.recv(): print("idle")      # never: the closed arm above is ready
-    }
-}
-```
+**The first ready arm in source order wins**, for receives and sends. Go picks at random. With the same arms ready, a `wait`
+always makes the same choice.
 
-This is Go's rule (`select` picks `case v, ok := <-closed:` with zero and `false`) and crossbeam's
-(`select!` gives a `RecvError`). A `wait` whose recv channels are all closed does not fault: it
-takes the first one.
+| arm | ready when | then |
+|---|---|---|
+| recv | the channel has a value | binds `?v` |
+| recv | the channel is closed and empty | binds `!RecvError` |
+| send | the channel is unbounded, or has room, or a receiver waits | sends the value |
+| send | the channel is closed | faults `send on a closed channel` |
+| off (its guard is false) | never | |
 
-**A closed arm in a loop fires on every pass**, as in Go: nothing makes a closed channel un-ready. To
-stop taking it, switch the arm off with a guard (see **Guards**) — Go sets the channel to `nil`:
+If no arm is ready, `else` runs. With no `else`, the task waits on all arms: a send or a close wakes a recv-arm, a receiver
+that frees a place wakes a send-arm. If a value and a deadline race, a value that comes before the deadline wins.
+
+**A closed channel.** Values still in the channel come first. After that the arm is ready on **every** pass of a loop, so
+switch it off with a guard (Go sets the channel to `nil`):
 
 ```chezzi fragment
 a_open := true
@@ -469,52 +325,27 @@ while a_open or b_open {
 }
 ```
 
-**Selection is deterministic SOURCE ORDER** (first ready arm wins, recv OR send), **not** Go's
-uniform-random `select` fairness. This is a deliberate divergence from Go: a `wait` over
-already-ready arms gives the same answer on every run and at every worker count, which makes a
-`wait`-using program goldenable. All arm channel handles and send values are evaluated **once**,
-top to bottom, on entry (Go's rule). `else` runs only if **no** arm is ready — so a `wait`
-containing an unbounded or closed send-arm, or a closed recv-arm, never blocks (that arm is always
-ready).
+**Syntax.** `wait { <arm>+ }`, one arm on each line. An arm is a head, then `: <expr>` or `{ … }`. `wait` is a statement and
+needs at least one recv or send arm. The heads:
 
-**Surface & grammar.** A compound statement (sibling to `match`/`parallel`):
-`wait { <arm>+ }`, one arm per line. An arm is a head, then `: <expr>` or `{ … }`. A head is one of:
+- **recv-arm**: `<target> := <chan>.recv()` or `<target> = <chan>.recv()`.
+  - `:=` makes a variable of the arm, `=` assigns an outer variable of type `T!RecvError`, `_` drops the value.
+  - Use the result as you use that of a plain `recv`: with `?`, `match` or `_ :=`.
+  - A tuple target (`a, (b, c) := ch.recv()`) is a parse error. Unpack in the body: `r := ch.recv()`, then `a, (b, c) := r?`.
+- **send-arm**: `<chan>.send(<value>)`, with no `:=` or `=`. The value must be assignable to the `T` of the channel.
+- **`else`**: at most one, and last.
 
-- a **recv-arm** `<target> ( ":=" | "=" ) <chanExpr> ".recv()"` — the RHS **must** be a
-  `.recv()` on an expression of type `Channel[T]` (a non-`.recv()` RHS like `v := f()` is a parse
-  error). The `<chanExpr>` can be any expression (`ch`, `chans[i]`, `get_chan()`, `timer(500)`),
-  evaluated **once**. The target is `:=` (a fresh arm-scoped binding), `=` (assign an existing outer
-  lvalue of type `T!RecvError` — arm bodies are lexical sub-scopes, not closures, so outer mutation
-  is normal), or `_` (discard). A tuple target (`a, (b, c) := ch.recv()`) is a parse error, since a `T!RecvError` is
-  not a tuple: bind the result, then unpack it in the body (`r := ch.recv()`, then `a, (b, c) := r?`).
-- a **send-arm** — a *bare* `<chanExpr> ".send(" <value> ")"` (no `:=`/`=`), with
-  `chan: Channel[T]`, `value: T`. A send-arm binds nothing.
-- `else` — optional, at most one, and must be **last**.
+`<chan>` is any expression of type `Channel[T]`: `ch`, `chans[i]`, `get_chan()`, `timer(500)`. An arm body can change outer
+variables.
 
-The **parser** decides an arm's shape, one error per malformation for both directions:
-`` `recv` in a wait arm takes no arguments `` / `` `send` in a wait arm takes one argument ``, and any
-other head (`try_recv`, `try_send`, an arbitrary call or value) is
-``a wait arm must be a recv (`v := ch.recv()`), a send (`ch.send(v)`), or `else` ``. The
-**checker** decides that the channel is a `Channel`, for both directions:
-`a wait arm must recv from or send to a Channel, found Box` (a user type with a `recv`/`send` method
-is not a channel).
+| wrong head | error |
+|---|---|
+| `x := c.recv(1)` | `` `recv` in a wait arm takes no arguments `` |
+| `c.send()` | `` `send` in a wait arm takes one argument `` |
+| `try_recv`, `try_send`, any other call or value | ``a wait arm must be a recv (`v := ch.recv()`), a send (`ch.send(v)`), or `else` `` |
+| `recv` or `send` of a type that is not a channel | `a wait arm must recv from or send to a Channel, found Box` |
 
-**Guards.** A recv-arm or send-arm may end its head with `if <guard>` —
-`j := jobs.recv() if not paused`, `n = c.recv() if ok`, `_ := c.recv() if g`,
-`out.send(v) if ready`. `else` takes no guard (`else if c` is a parse error). A false guard switches
-the arm **off** for this `wait`, the way Go switches a `select` case off with a `nil` channel; the
-rule is tokio `select!`'s precondition (`, if cond`) and Ada's `when` guard.
-
-- The guard is a `bool` (`wait guard must be bool` otherwise). It is checked before the arm binds, so
-  it cannot see the arm's own binding (`j := c.recv() if j > 0` is `unknown name 'j'`).
-- Guards run **once** on entry, top to bottom, interleaved with the operands: arm 1's guard, then
-  (only if true) arm 1's channel and value, then arm 2's guard, and so on. An off arm's channel and
-  value expressions do not run.
-- An off arm is never ready, even when its channel is closed: a guard is how a loop stops taking a
-  closed arm.
-- With every arm off: an `else` runs; with no `else`, the `wait` faults at once, before any park,
-  `"wait: every arm is off (its guard is false) and there is no else"` — guards are not re-checked,
-  so nothing could ever finish it (tokio panics here too). The fault is recoverable.
+**Guards.** A recv-arm or a send-arm may end its head with `if <guard>`. A false guard switches the arm off for this `wait`:
 
 ```chezzi fragment
 paused := false
@@ -526,46 +357,15 @@ while true {
 }
 ```
 
-**`break` and `continue` in an arm** act on the enclosing loop, as in Rust's `select!`: a `wait` is
-not a loop, so `while true { wait { _ := c.recv() { break } } }` leaves the `while`. With no enclosing loop,
-`break` is the `break outside loop` type error. Go's `break` in a `select` case leaves only the
-`select`, so a Go port drops a `break` that ends a case.
+- The guard is a `bool` (`wait guard must be bool` otherwise). It cannot see the variable of its own arm: `j := c.recv()
+  if j > 0` is `unknown name 'j'`. `else` takes no guard (`else if c` is a parse error).
+- **Guards, channels and send values are evaluated once, at the start**, from top to bottom: the guard of arm 1, then its
+  channel and value, then arm 2. An arm that is off does not evaluate its channel and value.
+- With every arm off and no `else`, the `wait` faults at once: `wait: every arm is off (its guard is false) and there is no
+  else`. `recover` catches it.
 
-**Type-check.** A recv-arm's `chanExpr: Channel[T]` → the target binds/assigns `T!RecvError`, the
-type `chanExpr.recv()` returns (use `?`, `match` or `_ :=` on it, as on a bare `recv`); a send-arm's
-`chan: Channel[T]` → its `value` must be assignable to `T` (same check as a plain `ch.send(v)`). `wait`
-is **not** exhaustive (it's a runtime race, not a type match); ≥1 recv or send arm is required.
+**`break` and `continue` in an arm** act on the loop around the `wait`; with no loop, `break` is the error `break outside
+loop`. In Go, `break` leaves only the `select`, so drop a `break` that ends a case when you port Go code.
 
-**Runtime semantics.**
-
-1. Evaluate each arm's guard, then (if it is true) its channel handle (and, for a send-arm, its
-   value) once, in source order. A false guard switches the arm off (see **Guards**).
-2. Poll arms in **source order**: the first **ready** arm wins. A recv-arm is ready with a queued
-   value → pop, bind `?v`, run its block. A send-arm is ready when the channel can accept the value
-   (bounded-with-space / unbounded / closed) → enqueue (or, if closed, *fault*
-   `"send on a closed channel"`), run its block, bind nothing.
-3. A **closed + drained** channel's *recv*-arm is **ready** → bind `!RecvError`, run its block (Go's
-   `select` takes `<-closed`). A closed *send*-arm is ready too, and *faults* (Go's
-   panic-on-send-to-closed). An off arm is never ready; with every arm off and no `else` it faults
-   `"wait: every arm is off (its guard is false) and there is no else"`.
-4. If no arm is ready: with an `else`, run it (non-blocking); otherwise **block** — park on *all* live
-   arm channels and re-poll on the first wake. A recv-arm wakes on a **sender** or a **close**; a
-   bounded send-arm wakes on a **receiver** freeing a slot.
-
-**Where a blocking `wait` waits.** The mode depends on the waiter (full table:
-[05-blocking-tasks.md](05-blocking-tasks.md#blocking-context-table)):
-
-| waiter | untimed `wait` | `wait` with a live timer arm |
-|---|---|---|
-| a fiber (`main`, a spawned task, a pool job), inside any callback that runs as a frame too (a `Shared.update` closure, a list HOF, a hook or a nested `==`/`str`/`<` walk, a sort comparator, a generator, a `json.decode` default, a `defer` drain) | parks on every arm's channel | parks; the timer is one more bucket |
-| a fiber under a host frame (an FFI callback, a hook reached from a map/set probe) | demotes and blocks in place | demotes; the deadline bounds the wait |
-
-- A value that arrives before the deadline wins the wait; the deadline wins only if nothing else did.
-- A send-arm that cannot move its value under a host frame demotes and blocks on its offer, as Go
-  blocks — like a plain full `send` there.
-- A wait in place stays awake in the run's deadlock count, so a `wait` under a host frame that
-  nothing can satisfy hangs (a deliberate difference from Go, see
-  [05-blocking-tasks.md](05-blocking-tasks.md#blocking-context-table)).
-
-Implementation notes (`Op::WaitPoll`, the multi-channel park, the timer arm):
-[`concurrency-runtime.md`](../../design/concurrency-runtime.md#wait-implementation).
+A `wait` in an FFI callback, or in a `hash` or `eq` that a map lookup calls, blocks its thread. If nothing can end it, the
+run hangs with no deadlock report ([blocking-context table](05-blocking-tasks.md#blocking-context-table)).
