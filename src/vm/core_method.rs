@@ -432,6 +432,7 @@ impl Vm {
                 match which {
                     StrMethod::Len => {
                         self.arity_err("len", args, 0, span)?;
+                        self.heap.index_str(s);
                         return Ok(Value::int(s.char_len() as i64));
                     }
                     StrMethod::StartsWith => {
@@ -452,29 +453,23 @@ impl Vm {
                         self.arity_err("index_of", args, 2, span)?;
                         let sub = str_arg(self, 0)?;
                         let start = self.int_arg("index_of", &args[1], span)?;
-                        let ascii = s.ascii_bytes().is_some();
-                        let chars = |t: &str| if ascii { t.len() } else { t.chars().count() };
+                        self.heap.index_str(s);
                         let start = if start < 0 {
-                            start.saturating_add(chars(s) as i64).max(0)
+                            start.saturating_add(s.char_len() as i64).max(0)
                         } else {
                             start
                         } as usize;
-                        // The byte offset of codepoint `start`; past the end is a miss.
-                        let from = if ascii {
-                            Some(start).filter(|&b| b <= s.len())
-                        } else {
-                            s.char_indices().map(|(b, _)| b).chain([s.len()]).nth(start)
-                        };
-                        let hit = from.and_then(|b| {
+                        // Past the end is a miss.
+                        let hit = s.byte_of(start).and_then(|b| {
                             let at = s[b..].find(sub.as_str())?;
-                            Some((start + chars(&s[b..b + at])) as i64)
+                            Some(s.cp_of(b + at) as i64)
                         });
                         return Ok(Value::int(hit.unwrap_or(-1)));
                     }
                     StrMethod::Get => {
                         self.arity_err("get", args, 1, span)?;
                         let i = self.int_arg("get", &args[0], span)?;
-                        let c = char_at(s, i).ok();
+                        let c = char_at(&self.heap, s, i).ok();
                         let v = c.map(|c| self.alloc_char(c));
                         return Ok(self.option_of(v));
                     }

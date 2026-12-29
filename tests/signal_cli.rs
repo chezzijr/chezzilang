@@ -250,7 +250,6 @@ os.exit(0)
 #[test]
 fn a_signal_ignored_at_the_start_can_be_asked_for_and_is_ignored_again() {
     let src = r#"
-import std.io
 import std.os
 import std.signal
 _ := signal.send(os.getpid(), signal.INT)
@@ -354,10 +353,15 @@ fn calls(before: &str, child: &str) -> String {
 }
 
 fn calls_program(before: &str, program: &str, args: &[&str]) -> String {
+    let signal = if before.is_empty() {
+        ""
+    } else {
+        "import std.signal"
+    };
     format!(
         r#"
 import std.process
-import std.signal
+{signal}
 fn main() {{
     {before}
     match process.call({program:?}, {args:?}) {{
@@ -488,7 +492,7 @@ fn ctrl_c_in_a_call_leaves_the_program_alive_when_the_child_or_the_program_takes
 #[test]
 fn a_child_that_alone_dies_of_int_is_a_result() {
     let src = calls("", "kill -INT $$")
-        + "import std.io\nprint(\"ready\")\nio.flush()\n_ := signal.notify([signal.USR1]).recv()\n";
+        + "import std.io\nimport std.signal\nprint(\"ready\")\nio.flush()\n_ := signal.notify([signal.USR1]).recv()\n";
     let mut p = start(&src, "4");
     p.wait_line("returned -1");
     p.wait_line("after");

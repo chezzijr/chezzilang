@@ -1,8 +1,6 @@
 # T14: a macro DEPENDENCY at a nested path (`vendor.derive`) and the other-language patterns it
 # ships (Rust `assert_eq!`, Julia `@unroll`, a serde-like derive), all applied from the entry.
 
-import std.meta
-import Item from std.meta
 import Eq from std.cmp
 import assert_eq, unroll, tag from vendor.derive
 

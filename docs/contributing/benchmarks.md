@@ -18,7 +18,7 @@ cargo run --release --bin chezzi -- run benches/run.chz --jit  # plus the JIT-on
 `benches/run.chz` needs `hyperfine` and `python3` on `PATH`. It runs `hyperfine --warmup 2 -N` per pair,
 writes `benches/last-<name>.md` (gitignored), and covers `fib`, `str`, `primes`, `loop`, `list`, `struct`,
 `poly_method`, `map`, `map_str`, `map_remove`, `map_methods`, `set`, `unique`, `for_range`, `float`, `str_scan`, `toplevel`, `mixed_ops`, `small_fn`, `recurse`,
-`live_list`, `empty`. The default release binary includes the JIT (since 2026-12-08); `--jit` also times each bench
+`live_list`, `virtual_obj`, `option_fn`, `empty`. The default release binary includes the JIT (since 2026-12-08); `--jit` also times each bench
 against `CHEZZI_JIT=0`.
 
 The other files in `benches/chz/` have no CPython twin: `./target/release/chezzi run benches/chz/closure.chz`.
@@ -222,6 +222,32 @@ A type that lists `Schema`, same fields, best of 7 rounds of 20,000 calls: `json
 
 A native parse runs to its end with no safepoint, so the 10 MB document holds its worker, and any
 collection another task waits for, for 0.3 s.
+
+### Letter positions in non-ASCII text (2026-12-29)
+
+Base `61e14aec` against the position table (`CpIndex`, `src/vm/chzstr.rs`), release, load average 7-20 on
+28 cores. The read is `for i in 0..s.len() { if s[i] == ch { n += 1 } }` over one string, median of 3 (base)
+and 5 runs.
+
+| string | base | table |
+|---|---|---|
+| 40,000 `a` | 9 ms | 10 ms |
+| 20,000 `é` | 633 ms | 4.4 ms |
+| 40,000 `é` | 2,483 ms | 8.5 ms |
+| 80,000 `é` | 9,114 ms | 16 ms |
+
+The cost is one more allocation for a non-ASCII string of 256 bytes or more. 500,000 strings built with
+`"{base}{i}"`, whole process, `hyperfine`, median:
+
+| strings | base | table |
+|---|---|---|
+| ~54 bytes, kept (30 runs) | 432 ms | 435 ms |
+| ~54 bytes, dropped (30 runs) | 324 ms | 333 ms |
+| ~306 bytes, kept (8 runs) | 701 ms | 822 ms |
+| ~306 bytes, dropped (8 runs) | 408 ms | 487 ms |
+
+With the table's box on every non-ASCII string over 22 bytes, the first row took 50% longer and the second
+24%, so shorter strings have none.
 
 ### One global deadlock check (2026-11-18)
 

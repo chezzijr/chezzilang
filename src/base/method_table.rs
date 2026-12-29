@@ -619,6 +619,15 @@ impl MethodTable {
         }
     }
 
+    /// Whether a struct or an enum of the program answers `method`, in any way.
+    pub fn is_on_user_type(&self, id: MethodId) -> bool {
+        let user = &self.entries[MethodRow::ALL.len() * self.width..];
+        user.iter()
+            .skip(id.0 as usize)
+            .step_by(self.width)
+            .any(|entry| *entry != MethodEntry::Miss)
+    }
+
     /// Every proto a compiled body answers `method` for, over the struct rows then the enum rows,
     /// distinct by pid. `None` (the generic `host_method` path) when the set is empty or when any
     /// row — fixed (except `Module`, whose every column is a member intrinsic and never a

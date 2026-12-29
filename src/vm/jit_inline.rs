@@ -5,6 +5,7 @@
 //! entry operands only, so a check that fails anywhere in the body leaves at the call and the interpreter
 //! runs the whole call again: the fault, its line and its stack trace are the interpreter's own.
 
+use super::virtuals::Carrier;
 use super::*;
 use crate::base::method_table::MethodId;
 use cranelift_codegen::ir::Value as Word;
@@ -27,7 +28,7 @@ enum Refusal {
     Generator,
     /// The call leaves out a default argument.
     ArgCount,
-    /// An op that [`effect`] does not take.
+    /// An op that [`body_effect`] does not take.
     Op,
     Loop,
     /// An op that can fail comes after a write.
@@ -37,7 +38,7 @@ enum Refusal {
 
 /// What an op does in an inlined body, besides its operands.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     /// It cannot fail.
     Safe,
     /// It can fail, and then the interpreter runs the whole call again.
@@ -50,7 +51,7 @@ enum Kind {
 
 /// The operands `op` pops and pushes and its [`Kind`], or `None` for an op that an inlined body cannot
 /// have: a call, an op that can collect (the body's words are no GC roots) or one that reads its frame.
-fn effect(op: &Op) -> Option<(usize, usize, Kind)> {
+pub(super) fn effect(op: &Op) -> Option<(usize, usize, Kind)> {
     let effect = match op {
         // A wide literal is boxed.
         Op::ConstInt(n) if !fits_inline(*n) => return None,
@@ -158,6 +159,33 @@ fn effect(op: &Op) -> Option<(usize, usize, Kind)> {
     Some(effect)
 }
 
+/// [`effect`] in an inlined body, which can also have these ops: their lowering there neither collects nor puts
+/// the caller's operands on `vm.stack`. `effect` leaves them out, because in a frame they are safepoints or
+/// make an object.
+fn body_effect(program: &Program, op: &Op) -> Option<(usize, usize, Kind)> {
+    if let Op::NewEnum {
+        variant_id, argc, ..
+    } = op
+    {
+        let carrier = Carrier::of(*variant_id).is_some();
+        let def = program.variants_by_id.get(*variant_id as usize)?;
+        // With its right arity it cannot fail.
+        return (carrier && def.arity == *argc).then_some((*argc, 1, Kind::Safe));
+    }
+    if let Op::CallMethod { method, .. } = op {
+        let len = map::is_len(program, op);
+        // A user's own `len` would leave at every call.
+        return (len && !program.methods.is_on_user_type(*method)).then_some((1, 1, Kind::Check));
+    }
+    if matches!(op, Op::ConstStr(_)) {
+        return Some((0, 1, Kind::Safe));
+    }
+    if matches!(op, Op::GetIndex) {
+        return Some((2, 1, Kind::Check));
+    }
+    effect(op)
+}
+
 /// The body of `pid` when a call with `argc` arguments (a receiver counts) can inline it. The walk takes
 /// each path of the body, and no path has an op that can fail after a write, so nothing runs twice.
 fn inline_body(program: &Program, pid: ProtoId, argc: usize) -> Result<InlineBody, Refusal> {
@@ -176,7 +204,7 @@ fn inline_body(program: &Program, pid: ProtoId, argc: usize) -> Result<InlineBod
             continue;
         }
         let op = &proto.code[ip];
-        let (pops, pushes, kind) = effect(op).ok_or(Refusal::Op)?;
+        let (pops, pushes, kind) = body_effect(program, op).ok_or(Refusal::Op)?;
         ops.insert(ip, depth);
         if ops.len() > MAX_OPS {
             return Err(Refusal::TooLong);
@@ -245,6 +273,55 @@ pub(super) fn is_inlined(program: &Program, op: &Op) -> bool {
     inline_callee(program, op).is_some()
 }
 
+/// The carrier that the inlined call `op` gives, when each of its bodies makes one as its result.
+pub(super) fn inlined_carrier(program: &Program, op: &Op) -> Option<Carrier> {
+    let bodies = if let Op::CallMethod { method, argc, .. } = op {
+        inline_implementors(program, *method, *argc)?
+    } else {
+        vec![inline_callee(program, op)?]
+    };
+    let mut all = None;
+    for body in bodies {
+        let code = &program.protos[body.pid].code;
+        let mut made = (body.ops.keys())
+            .filter_map(|&ip| result_variant(code, ip))
+            .peekable();
+        made.peek()?;
+        for carrier in made.map(|(id, _)| Carrier::of(id)) {
+            if carrier? != *all.get_or_insert(carrier?) {
+                return None;
+            }
+        }
+    }
+    all
+}
+
+/// The variant that the op at `ip` makes when the body returns it at once, and whether the op records where
+/// an error comes from.
+fn result_variant(code: &[Op], ip: usize) -> Option<(u32, bool)> {
+    let Op::NewEnum {
+        variant_id, origin, ..
+    } = &code[ip]
+    else {
+        return None;
+    };
+    let mut next = ip + 1;
+    while let Op::Jump(t) = code[next] {
+        next = t;
+    }
+    matches!(code[next], Op::Return).then_some((*variant_id, *origin))
+}
+
+/// Where an inlined body goes.
+struct Exits {
+    /// With its result and the slot base ([`Lower::value_and_base_block`]).
+    real: Block,
+    /// With the slot base, after it set the variables of the virtual result with this site.
+    made: Option<(usize, Block)>,
+    /// When a check fails.
+    fail: Block,
+}
+
 /// The state while an inlined body is lowered. A slot and an operand that a jump carries are variables:
 /// Cranelift makes the block parameters.
 pub(super) struct Inlined {
@@ -282,19 +359,49 @@ impl Lower<'_, '_> {
         let mut args: Vec<Word> = (0..argc).map(|_| self.pop()).collect();
         args.reverse();
         let below = mem::take(&mut self.vst);
-        let (join, fail) = self.inline_blocks();
-        self.lower_inline_body(body, &args, join, fail);
-        self.leave_at_call(fail, ip);
-        self.bcx.switch_to_block(join);
+        let exits = self.inline_exits(ip);
+        self.lower_inline_body(body, &args, &exits);
+        self.leave_at_call(exits.fail, ip);
         self.vst = below;
-        self.vst.push(self.bcx.block_params(join)[0]);
-        self.rejoin(ip);
+        self.finish_inlined(&exits, None, ip);
     }
 
-    /// The call at `ip` gave its result, the last operand. The interpreter comes back here too after it made
-    /// the call, with every operand on `vm.stack`: take off the ones this run keeps in SSA.
-    fn rejoin(&mut self, ip: usize) {
+    /// Go on after the bodies of the call at `ip`, with its result on top. `len` is where `vm.stack` ends
+    /// without the call's operands, when they are still there.
+    fn finish_inlined(&mut self, exits: &Exits, len: Option<Word>, ip: usize) {
+        let truncate = |l: &mut Self| {
+            if let Some(len) = len {
+                let f = declare(l.module, l.bcx, l.helpers.truncate);
+                l.bcx.ins().call(f, &[l.vm, len]);
+            }
+        };
+        self.bcx.switch_to_block(exits.real);
+        let word = self.bcx.block_params(exits.real)[0];
+        self.slot_base = self.bcx.block_params(exits.real)[1];
+        truncate(self);
+        let Some((site, made)) = exits.made else {
+            self.vst.push(word);
+            return self.rejoin(ip, None);
+        };
+        let done = self.bcx.create_block();
+        self.bcx.append_block_param(done, types::I64);
+        self.take_apart(site, word, &self.vst.clone(), ip);
+        self.bcx.ins().jump(done, &[barg(self.slot_base)]);
+        self.bcx.switch_to_block(made);
+        truncate(self);
+        let base = self.bcx.block_params(made)[0];
+        self.bcx.ins().jump(done, &[barg(base)]);
+        self.bcx.switch_to_block(done);
+        self.slot_base = self.bcx.block_params(done)[0];
+        self.rejoin(ip, Some(site));
+    }
+
+    /// The call at `ip` gave its result: the last operand, or the virtual object `made`, which this pushes.
+    /// The interpreter comes back here too after it made the call, with every operand on `vm.stack`: take off
+    /// the ones this run keeps in SSA.
+    pub(super) fn rejoin(&mut self, ip: usize, made: Option<usize>) {
         let Some(&back) = self.rejoins.get(&(ip + 1)) else {
+            assert!(made.is_none(), "a block starts after the call at {ip}");
             return;
         };
         for depth in 0..self.vst.len() {
@@ -315,6 +422,11 @@ impl Lower<'_, '_> {
         self.bcx.ins().jump(next, &args);
         self.bcx.switch_to_block(back);
         let pop = declare(self.module, self.bcx, self.helpers.pop_bits);
+        if let Some(site) = made {
+            let call = self.bcx.ins().call(pop, &[self.vm, self.floor]);
+            let word = self.bcx.inst_results(call)[0];
+            self.take_apart(site, word, &[], ip);
+        }
         let mut vst = Vec::new();
         for _ in &self.vst {
             let call = self.bcx.ins().call(pop, &[self.vm, self.floor]);
@@ -326,14 +438,24 @@ impl Lower<'_, '_> {
         self.bcx.switch_to_block(next);
         self.slot_base = self.bcx.block_params(next)[0];
         self.vst = self.bcx.block_params(next)[1..].to_vec();
+        if let Some(site) = made {
+            self.push_object(site);
+        }
         self.start_run(ip + 1);
     }
 
-    /// Where an inlined body goes with its result, and where it goes when a check fails.
-    fn inline_blocks(&mut self) -> (Block, Block) {
-        let join = self.bcx.create_block();
-        self.bcx.append_block_param(join, types::I64);
-        (join, self.cold_block())
+    /// The blocks after the bodies of the call at `ip`.
+    fn inline_exits(&mut self, ip: usize) -> Exits {
+        let made = self.makes_virtual().then(|| {
+            let block = self.bcx.create_block();
+            self.bcx.append_block_param(block, types::I64);
+            (ip, block)
+        });
+        Exits {
+            real: self.value_and_base_block(),
+            made,
+            fail: self.cold_block(),
+        }
     }
 
     /// Fill `fail`: the interpreter runs the call at `ip`, with the operands it had there.
@@ -372,9 +494,9 @@ impl Lower<'_, '_> {
         self.slot_base = self.bcx.block_params(cont)[0];
     }
 
-    /// Lower `body` with `args` in its first slots. Each `Return` goes to `join` with the result, and
-    /// each check that fails goes to `fail`. The builder is left with no open block.
-    fn lower_inline_body(&mut self, body: &InlineBody, args: &[Word], join: Block, fail: Block) {
+    /// Lower `body` with `args` in its first slots. Each way out of it goes to a block of `exits`. The
+    /// builder is left with no open block.
+    fn lower_inline_body(&mut self, body: &InlineBody, args: &[Word], exits: &Exits) {
         let proto = &self.program.protos[body.pid];
         let deepest = body.ops.values().max().copied().unwrap_or(0);
         let slots: Vec<Variable> = (0..proto.n_slots)
@@ -413,7 +535,7 @@ impl Lower<'_, '_> {
         self.inline = Some(Inlined {
             slots,
             operands,
-            fail,
+            fail: exits.fail,
         });
         let mut open = true;
         for (&ip, &depth) in &body.ops {
@@ -428,10 +550,22 @@ impl Lower<'_, '_> {
                 self.vst = (0..depth)
                     .map(|d| self.bcx.use_var(inline.operand(d)))
                     .collect();
+            } else if !open {
+                // The result was made and has left the body.
+                continue;
             }
+            let base = barg(self.slot_base);
             if matches!(proto.code[ip], Op::Return) {
                 let word = self.pop();
-                self.bcx.ins().jump(join, &[barg(word)]);
+                self.bcx.ins().jump(exits.real, &[barg(word), base]);
+                self.terminated = true;
+            } else if let Some((site, made)) = exits.made
+                && let Some((id, false)) = result_variant(&proto.code, ip)
+            {
+                let arity = self.program.variants_by_id[id as usize].arity;
+                let word = (arity == 1).then(|| self.pop());
+                self.set_carrier(site, id, word);
+                self.bcx.ins().jump(made, &[base]);
                 self.terminated = true;
             } else {
                 self.lower_op(&proto.code[ip], ip, proto.lines[ip]);
@@ -486,7 +620,7 @@ impl Lower<'_, '_> {
         let args: Vec<Word> = (0..=argc as i32)
             .map(|k| self.load(types::I64, (first, k * 8)))
             .collect();
-        let (join, fail) = self.inline_blocks();
+        let exits = self.inline_exits(ip);
         for body in bodies {
             let (arm, next) = (self.bcx.create_block(), self.bcx.create_block());
             let hit = self
@@ -495,19 +629,16 @@ impl Lower<'_, '_> {
                 .icmp_imm_s(IntCC::Equal, pid, body.pid as i64);
             self.bcx.ins().brif(hit, arm, &[], next, &[]);
             self.bcx.switch_to_block(arm);
-            self.lower_inline_body(body, &args, join, fail);
+            self.lower_inline_body(body, &args, &exits);
             self.bcx.switch_to_block(next);
         }
-        self.bcx.ins().jump(fail, &[]);
-        self.leave_at_call(fail, ip);
-        self.bcx.switch_to_block(join);
-        let f = declare(self.module, self.bcx, self.helpers.truncate);
-        self.bcx.ins().call(f, &[self.vm, at]);
-        self.vst = vec![self.bcx.block_params(join)[0]];
-        self.rejoin(ip);
+        self.bcx.ins().jump(exits.fail, &[]);
+        self.leave_at_call(exits.fail, ip);
+        self.vst.clear();
+        self.finish_inlined(&exits, Some(at), ip);
     }
 }
 
 #[cfg(test)]
 #[path = "jit_inline_report.rs"]
-mod report;
+pub(super) mod report;

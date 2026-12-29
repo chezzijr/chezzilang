@@ -4,7 +4,6 @@
 # SHA-1 are here for checksums/interop only — they are NOT cryptographically secure.
 
 import std.crypto
-import std.io
 
 print("sha256('')    = " + crypto.sha256(""))
 print("sha256('abc') = " + crypto.sha256("abc"))

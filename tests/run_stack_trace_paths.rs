@@ -62,7 +62,7 @@ fn three_module_fault_names_each_frame_distinct_file() {
     let t = TmpDir::new();
     t.write(
         "main.chz",
-        "import a\nimport b\n\nfn go() {\n    print(a.afunc())\n}\n\ngo()\n",
+        "import a\nimport b as _\n\nfn go() {\n    print(a.afunc())\n}\n\ngo()\n",
     );
     t.write(
         "a.chz",

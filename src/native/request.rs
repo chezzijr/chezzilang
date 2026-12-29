@@ -1,6 +1,6 @@
 //! `std._request` — the native half of `std.request`: a blocking HTTP/HTTPS client backed by `ureq` 3
-//! (rustls TLS, no async runtime). [`MEMBERS`] has two functions: `send` holds both bodies in memory
-//! and `start` ([`super::exchange`]) streams them. The verbs, the shared settings and the response type
+//! (rustls TLS, no async runtime). A thread runs a request ([`super::exchange`]): `send` and `finish`
+//! hold both bodies in memory, `start` streams them. The verbs, the shared settings and the response type
 //! are Chezzi code (`std/request.chz`).
 //!
 //! A status is never an error here; only transport/DNS/TLS failures are. Header names are lowercased by
@@ -26,7 +26,7 @@
 //! and headers; see `send_hop`). Only the failed hop is re-sent (TICKET-212, TICKET-221).
 
 use super::request_head::{LenientHeadConnector, is_closed_idle};
-use super::{Host, HostError, Kind, NativeFn, NativeRet, exchange, expect_args};
+use super::{Host, HostError, Kind, NativeFn, NativeRet, exchange};
 use std::io::Read;
 use std::time::{Duration, Instant};
 use ureq::http::{Request, Response};
@@ -39,29 +39,23 @@ use ureq::{Agent, AsSendBody, Body, SendBody};
 // ponytail: 64MB cap mirrors io.read_bytes; make configurable only if a real download needs more.
 const MAX_DOWNLOAD_BYTES: u64 = 64 * 1024 * 1024;
 
-thread_local! {
-    /// A process-lifetime agent with connect/send/response-head timeouts. The language is
-    /// single-threaded with no way to abort a stuck call, so a hung peer would otherwise block the
-    /// engine forever; these caps guarantee `get`/`post` eventually return (an `Err` on timeout).
-    /// Four settings are NOT ureq 3's defaults and are load-bearing:
-    /// - `http_status_as_error(false)`: ureq 3 otherwise turns a `>= 400` into `Error::StatusCode`
-    ///   and drops the response, but a `>= 400` is a normal `ClientResponse` here.
-    /// - `allow_non_standard_methods(true)`: `request("FOO", ...)` is refused otherwise.
-    /// - `proxy(None)`: the agent default stays `None`; `send` sets the proxy PER REQUEST from the
-    ///   env (`proxy_for`) so a loopback target goes direct, as in Go (W14-30d). An agent-level
-    ///   proxy would be decided by whichever request built the process-lifetime agent first.
-    /// - `max_redirects(0)`: ureq returns every redirect response and `send` follows it, one hop at
-    ///   a time, so each hop decides its own retry (TICKET-221).
-    ///
-    /// The connector chain ends in `LenientHeadConnector`, which rewrites each response head so an
-    /// `HTTP/1.2` status line and an obs-fold continuation parse (W14-30c).
-    ///
-    /// The body-phase timeouts stay UNSET: ureq 2's read/write timeouts reset on every socket op, but
-    /// ureq 3's are whole-phase deadlines that would kill a slow 64MB download.
-    static AGENT: Agent = new_agent();
-}
-
-/// An agent with the settings that [`AGENT`] documents, and its own connections.
+/// An agent with its own connections. Its connect/send/response-head timeouts end a call to a peer
+/// that hangs (an `Err` on timeout) when the program sets no limit.
+/// Four settings are NOT ureq 3's defaults and are load-bearing:
+/// - `http_status_as_error(false)`: ureq 3 otherwise turns a `>= 400` into `Error::StatusCode`
+///   and drops the response, but a `>= 400` is a normal `ClientResponse` here.
+/// - `allow_non_standard_methods(true)`: `request("FOO", ...)` is refused otherwise.
+/// - `proxy(None)`: the agent default stays `None`; `send` sets the proxy PER REQUEST from the
+///   env (`proxy_for`) so a loopback target goes direct, as in Go (W14-30d). An agent-level
+///   proxy would be decided by whichever request built the agent first.
+/// - `max_redirects(0)`: ureq returns every redirect response and `send` follows it, one hop at
+///   a time, so each hop decides its own retry (TICKET-221).
+///
+/// The connector chain ends in `LenientHeadConnector`, which rewrites each response head so an
+/// `HTTP/1.2` status line and an obs-fold continuation parse (W14-30c).
+///
+/// The body-phase timeouts stay UNSET: ureq 2's read/write timeouts reset on every socket op, but
+/// ureq 3's are whole-phase deadlines that would kill a slow 64MB download.
 pub(super) fn new_agent() -> Agent {
     let config = Agent::config_builder()
         .http_status_as_error(false)
@@ -437,25 +431,18 @@ fn takes_body(method: &str) -> bool {
         .any(|m| method.eq_ignore_ascii_case(m))
 }
 
-/// Run `req` with a held `body` and read the whole response.
-fn run(req: &Req, body: &[u8]) -> NativeRet {
-    match AGENT.with(|agent| send(agent, req, req.held(body))) {
+/// Run `req` on `agent` with a held `body` and read the whole response.
+pub(super) fn run(agent: &Agent, req: &Req, body: &[u8]) -> NativeRet {
+    match send(agent, req, req.held(body)) {
         Ok(resp) => lower_response(resp),
         Err(e) => NativeRet::Err(transport_msg(&req.url, &e)),
     }
 }
 
-/// `send(method, url, body, headers, timeout_ms, follow)`.
-fn send_held(h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    expect_args(h, "send", 6)?;
-    let req = Req::from_args(h, [3, 4, 5])?;
-    let body = h.arg_bytes(2)?;
-    Ok(run(&req, &body))
-}
-
 /// Callable members. `(name, fn, kind)`.
 pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
-    ("send", send_held, Kind::Blocking),
+    ("send", exchange::send, Kind::Blocking),
+    ("finish", exchange::finish, Kind::Fd),
     ("start", exchange::start, Kind::Blocking),
 ];
 
@@ -492,7 +479,11 @@ mod tests {
             timeout,
             follow: true,
         };
-        run(&req, body.as_bytes())
+        thread_local! {
+            /// One per test, so the calls of a test share their connections with no other's.
+            static AGENT: Agent = new_agent();
+        }
+        AGENT.with(|agent| run(agent, &req, body.as_bytes()))
     }
 
     fn do_get(url: &str, timeout: Option<Duration>) -> NativeRet {

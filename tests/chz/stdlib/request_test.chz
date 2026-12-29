@@ -6,7 +6,6 @@ import std.json
 import std.net
 import std.request
 import std.time
-import BytesLike from std.binary
 
 fn _serving(h: fn(http.Request) -> http.Response, f: fn(str)) {
     l := net.listen("127.0.0.1:0").unwrap()

@@ -15,6 +15,10 @@
 # `timeout_ms` limits the whole call, in milliseconds. `0` or a negative value keeps the default
 # limits: 10 s to connect, 30 s to send the request, 30 s for the head of the response.
 #
+# A cancel (the fault of a sibling task, `Token.run` of `std.cancel`, the time limit of a test) ends a
+# call at once and closes its connection. A name lookup or a connect goes on in the background until its
+# own limit.
+#
 # Up to ten redirects are followed, by the rules of Go: a 301, 302 or 303 goes on as a `GET` without
 # the body, a 307 or 308 sends the same request again, and a header such as `Authorization` does not
 # go to another domain. The proxy comes from `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`.
@@ -289,8 +293,10 @@ struct Client {
     # a request with any `method`
     fn request(self, method: str, url: str, body: BytesLike = "", headers: Map[str, str] = {},
                timeout_ms: int = 0) -> ClientResponse! {
-        status, pairs, data := _request.send(method, url, body.as_bytes(), self._headers(headers),
-                                             self._limit(timeout_ms), self.follow_redirects)?
+        reply := _request.send(method, url, body.as_bytes(), self._headers(headers),
+                               self._limit(timeout_ms), self.follow_redirects)?
+        defer _fd.close(reply)
+        status, pairs, data := _request.finish(reply)?
         return ?ClientResponse(status, data, Headers(pairs))
     }
 

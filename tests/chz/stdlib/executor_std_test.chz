@@ -7,7 +7,6 @@
 #
 # Run: `chezzi test tests/chz/stdlib/executor_std_test.chz`
 
-import std.concurrency
 import std.cancel
 import std.time
 import Executor from std.concurrency.executor

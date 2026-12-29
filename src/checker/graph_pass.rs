@@ -265,6 +265,7 @@ impl Checker {
         }
         let binds = std::rc::Rc::new(crate::resolver::graph_global_binds(graph));
         c.graph_binds = std::rc::Rc::clone(&binds);
+        let bringers = graph.default_bringers();
         for (idx, lm) in graph.modules.iter().enumerate() {
             c.module_idx_of.insert(lm.id.clone(), idx);
             c.skipped_prelude_types = graph.skipped_prelude_types(lm);
@@ -435,6 +436,16 @@ impl Checker {
             // `iter.Iterator[int]` resolves to the builtin type, as the bare name does.
             if lm.is_std() {
                 sig.builtins = own_builtins(&lm.label());
+            } else if let Some(words) = graph.words.get(&lm.file) {
+                let used: Vec<Span> = lm
+                    .imports
+                    .iter()
+                    .filter(|i| bringers.contains(&i.target))
+                    .map(|i| i.span)
+                    .collect();
+                for (span, msg) in super::unused::unused_imports(&lm.ast.stmts, words, &used) {
+                    c.warn(span, msg);
+                }
             }
             // Capture the always-linked prelude's native struct METHOD tables (every `native struct`
             // it declares) so `seed_stdlib_structs` can re-seed them (bare, method-table only) into

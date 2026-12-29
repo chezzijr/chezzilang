@@ -270,20 +270,20 @@ fn every_lowered_op_family_compiles_and_matches() {
 /// A native method resolves once per call and the site keeps the entry. `host_method` used to
 /// match the `MethodEntry::Native` arm and then pass only `(recv, method)` to
 /// `jit_native_method`, which resolved the same entry again: every `push`/`len`/`join` paid two
-/// table reads. Five pushes at one site and one `len` now resolve twice in total.
+/// table reads. Five pushes at one site and one `len` of a map now resolve twice in total.
 #[test]
 fn a_native_method_resolves_once_per_call() {
     let src = "\
-fn op(n: int) -> int {
+fn op(n: int, m: Map[int, int]) -> int {
     xs: List[int] = []
     i := 0
     while i < n {
         xs.push(i)
         i += 1
     }
-    return xs.len()
+    return m.len()
 }
-print(op(5))
+print(op(5, {1: 2}))
 ";
     let (out, runs, bails, calls) = run_counted(src);
     assert!(runs > 0, "compiled code never ran");
@@ -291,7 +291,7 @@ print(op(5))
         bails, 0,
         "a deopt would re-run the calls in the interpreter"
     );
-    assert_eq!(out, b"5\n");
+    assert_eq!(out, b"1\n");
     assert_eq!(
         calls, 2,
         "one push site + one len site, one resolution each"
@@ -2083,10 +2083,10 @@ fn main() {
     t := 0
     i := 0
     while i < 100000 {
-        _, step := (i, 1)
+        ones := {1, 1}
         t += i
         t += 1
-        i += step
+        i += ones.len()
     }
     print(t)
 }
@@ -3439,3 +3439,6 @@ mod inline_tests;
 
 #[path = "jit_facts_tests.rs"]
 mod facts_tests;
+
+#[path = "jit_virtual_tests.rs"]
+mod virtual_tests;

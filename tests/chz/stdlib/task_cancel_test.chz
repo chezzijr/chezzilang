@@ -9,7 +9,6 @@
 # No sleep-race here (DEC-050): `poll` reads its token in a one-millisecond loop, so a cancel ends it
 # deterministically, and a dropped queued job needs no worker at all.
 
-import std.concurrency
 import std.cancel
 import std.time
 import Executor from std.concurrency.executor

@@ -388,12 +388,6 @@ pub enum NativeArg {
     /// before the handoff and served back via [`Host::arg_str_map`]. Order is preserved (the engine
     /// reads the map in insertion order), so header order is deterministic.
     Map(Vec<(String, String)>),
-    /// An ordered `list[str]`, pre-extracted so a blocking native that reads a list-of-strings arg
-    /// (today only `std.process.run_args`'s argv) can still offload to the dirty pool: the off-heap
-    /// host has no `Vm`/heap, so the list is snapshotted into owned `String`s before the handoff and
-    /// served back via [`Host::arg_str_list`]. Order is preserved (it IS the argv), so the spawned
-    /// process sees the same argument vector.
-    List(Vec<String>),
     /// The absent value of a `T?` argument (a `timeout_ms: int? = None`).
     None,
     /// A present `T?` argument: its payload.
@@ -508,8 +502,8 @@ pub trait Host {
     /// `std._request` to read the request headers.
     fn arg_str_map(&mut self, i: usize) -> Result<Vec<(String, String)>, HostError>;
     /// `args[i]` as an ordered `list[str]`, returned as owned `String`s in list order. Errors if the
-    /// arg is not a list or any element is not a str. Used by `std.process.run_args` to read the argv
-    /// it spawns without a shell. The default returns a "no list args" error so a host that never
+    /// arg is not a list or any element is not a str. Used by `std._fd.process_spawn` to read the
+    /// argv. The default returns a "no list args" error so a host that never
     /// passes lists (the std-module test fixtures, the FFI callback host) needn't implement it.
     fn arg_str_list(&mut self, i: usize) -> Result<Vec<String>, HostError> {
         let _ = i;
@@ -664,10 +658,11 @@ pub enum Kind {
     /// D5 — a blocking, **off-heap-safe** syscall the M:N engine offloads to the dirty/blocking pool
     /// instead of running inline, so it can't pin a core worker (the G3 starvation). "Off-heap-safe"
     /// is the contract that lets it run on a pool thread with no `Vm`: it reads only primitive args
-    /// (`arg_int`/`arg_str`/`NativeArg::{Map,List,Bytes}`) and returns a primitive [`NativeRet`] — it
+    /// (`arg_int`/`arg_str`/`NativeArg::{Map,Bytes}`) and returns a primitive [`NativeRet`] — it
     /// never touches the heap, the stdout/stderr buffers, stdin, or os state during the blocking part
     /// (so [`Host`]'s I/O methods are `unreachable!` on the off-heap host). The set: `std.io`'s four
-    /// file-seam members, all of `std.fs`, `std.request` (network) and `std.process` (subprocess).
+    /// file-seam members, all of `std.fs`, and what of `std._request` and `std._fd` starts a request or looks a
+    /// name up.
     /// Also a cancellation checkpoint (see `vm/call.rs`).
     Blocking,
     /// A wait whose **deadline we own** (`std.time.sleep_ms`): it rides the timer thread (park +
@@ -785,7 +780,6 @@ pub const MODULES: &[(&str, &[Member])] = &[
     ("std.math", math::MEMBERS),
     ("std.io", io::MEMBERS),
     ("std.os", os::MEMBERS),
-    ("std.process", process::MEMBERS),
     ("std.rand", rand::MEMBERS),
     ("std.fs", fs::MEMBERS),
     ("std.time", time::MEMBERS),
@@ -918,18 +912,12 @@ mod tests {
             .map(|(n, fs)| (n.to_string(), fs.iter().map(|f| f.to_string()).collect()))
             .collect();
         assert_eq!(table, decls, "the generated layouts are not the std decls");
-        let status = std::process::Command::new("true")
-            .output()
-            .expect("run `true`");
-        let built = [
-            regex::match_to_ret(regex::MatchData {
-                text: "a".into(),
-                start: 0,
-                end: 1,
-                groups: vec![],
-            }),
-            process::proc_result_ret(status),
-        ];
+        let built = [regex::match_to_ret(regex::MatchData {
+            text: "a".into(),
+            start: 0,
+            end: 1,
+            groups: vec![],
+        })];
         let mut covered = vec!["FileInfo".to_string()];
         for ret in built {
             let ret = match ret {
@@ -1208,8 +1196,8 @@ mod tests {
         assert!(!Kind::InterceptFfi(FfiOp::Unpin).holds_host_thread());
     }
 
-    /// D5 — every member of `std.fs` (filesystem syscalls), `std._request` (HTTP via `ureq`) and
-    /// `std.process` (subprocess) is off-heap-safe blocking work: primitive args, primitive returns
+    /// D5 — every member of `std.fs` (filesystem syscalls) and `std._request` (HTTP via `ureq`), but
+    /// `_request.finish`, which parks on its `Fd`, is off-heap-safe blocking work: primitive args, primitive returns
     /// (`Struct`/`Ok(Str)`/`Err`), no heap/stdio touch during the blocking call. All must carry
     /// [`Kind::Blocking`] so the M:N engine routes them through the dirty pool instead of pinning a core
     /// worker. Iterating MEMBERS (not a hand-copied name list) is the point: a future verb added without
@@ -1217,42 +1205,15 @@ mod tests {
     /// since 2026-08-05: `fs._stat`/`fs._walk` were carved out here while they still ran inline.
     #[test]
     fn every_syscall_module_member_is_blocking() {
-        for module in ["std.fs", "std._request", "std.process"] {
+        for module in ["std.fs", "std._request"] {
             for (name, kind) in kinds(module) {
-                assert_eq!(kind, Kind::Blocking, "{module}.{name} must be blocking");
+                let want = match (module, name) {
+                    ("std._request", "finish") => Kind::Fd,
+                    _ => Kind::Blocking,
+                };
+                assert_eq!(kind, want, "{module}.{name}");
             }
         }
-    }
-
-    /// `std.process` exposes `cmd` + the `_` byte seams behind the public wrappers (`_run`,
-    /// `_run_args`, `_call`) + the W6-4 bytes twins (`run_bytes`/`run_args_bytes`).
-    #[test]
-    fn native_process_members_and_blocking() {
-        let names: Vec<&str> = native_members("std.process")
-            .iter()
-            .map(|(n, _, _)| *n)
-            .collect();
-        assert_eq!(
-            names,
-            vec![
-                "cmd",
-                "_run",
-                "_run_args",
-                "_call",
-                "run_bytes",
-                "run_args_bytes"
-            ]
-        );
-    }
-
-    /// `NativeArg::List` carries an ordered `list[str]` across the off-heap offload boundary so
-    /// `run_args`'s argv survives the handoff to the dirty pool. The off-heap host serves it back.
-    #[test]
-    fn native_arg_list_variant_carries_str_vec() {
-        let a = NativeArg::List(vec!["a".into(), "b".into()]);
-        let b = NativeArg::List(vec!["a".into(), "b".into()]);
-        assert_eq!(a, b);
-        assert_ne!(a, NativeArg::List(vec![]));
     }
 
     /// `NativeArg::Map` carries an insertion-ordered str/str map across the off-heap offload boundary
@@ -1395,7 +1356,8 @@ mod tests {
                 ("local_addr", Kind::Inline),
                 ("peer_addr", Kind::Inline),
                 ("resolve", Kind::Blocking),
-                ("process_spawn", Kind::Blocking),
+                ("process_spawn", Kind::Fd),
+                ("process_spawn_shared", Kind::Fd),
                 ("process_id", Kind::Inline),
                 ("process_ended", Kind::Fd),
                 ("process_signal", Kind::Fd),
@@ -1406,10 +1368,11 @@ mod tests {
         );
         assert_eq!(kinds("std.net"), vec![("resolve", Kind::Blocking)]);
         // The kinds that the engine runs itself are exclusive to their modules. An fd is the first
-        // argument of a Kind::Fd.
+        // argument of a Kind::Fd. `finish` takes the answer to a request, which is an fd.
         for (module, _) in MODULES {
             for (name, kind) in kinds(module) {
                 match kind {
+                    Kind::Fd if (*module, name) == ("std._request", "finish") => {}
                     Kind::Fd => assert_eq!(*module, "std._fd", "{module}.{name}"),
                     Kind::InterceptFfi(_) => assert_eq!(*module, "std.ffi", "{module}.{name}"),
                     _ => {}

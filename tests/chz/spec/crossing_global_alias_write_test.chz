@@ -9,7 +9,6 @@
 # TICKET-111 (docs/contributing/gaps.md W12-5): a task-local alias of a global is the SAME object
 # as the global.
 import Iterator from std.iter
-import std.concurrency
 import Executor from std.concurrency.executor
 
 fn d4_push2(xs: List[int]) {

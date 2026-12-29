@@ -5,6 +5,11 @@
 
 use std::process::Command;
 
+#[path = "support/host_call.rs"]
+mod host_call;
+
+use host_call::HOST_CALL;
+
 /// Runs `chezzi test --timeout=300` on `src` and returns stdout + stderr.
 fn run_timeout_test(name: &str, src: &str) -> String {
     run_test_file(name, src, "300")
@@ -22,7 +27,12 @@ fn run_test_file_at(name: &str, src: &str, flag: &str, threads: Option<&str>) ->
     let dir = std::env::temp_dir().join(format!("chz-t286-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let path = dir.join(format!("{name}_test.chz"));
-    std::fs::write(&path, src).expect("write program");
+    let host_call = if src.contains("host_call(") {
+        HOST_CALL
+    } else {
+        ""
+    };
+    std::fs::write(&path, format!("{src}{host_call}")).expect("write program");
     let mut cmd = Command::new("timeout");
     cmd.arg("30")
         .arg(env!("CARGO_BIN_EXE_chezzi"))
@@ -56,7 +66,8 @@ test fn b_sleep_ok() {
 }
 "#;
 
-const J_2A: &str = r#"import std.process
+const J_2A: &str = r#"import std.io
+import std.process
 ch := Channel[int](0)
 fn r(n: int) -> int {
     got_ch := ch.recv() else: panic("ch closed")
@@ -68,7 +79,7 @@ test fn t() {
             _ := [0].map(r)
         }
         spawn {
-            _ := process.run("sleep 0.5")
+            host_call("0.5")
             panic("boom")
         }
     }
@@ -95,7 +106,7 @@ fn recv_in_a_native_callback_reads_the_deadline_rung() {
 
 /// The grid program: one shared channel and guard, one `op_<wait>` per wait kind. `hold` keeps the
 /// guard for 3 s inside a callback sleep, so `op_guard` waits on it.
-const GRID_HDR: &str = "import std.process\nimport std.time\nimport std.os\nimport Shared from std.concurrency\nch := Channel[int](0)\nsh := Shared(0)\nfn op_recv(n: int) -> int {\n    v := ch.recv() else: panic(\"ch closed\")\n    return v\n}\nfn op_send(n: int) -> int {\n    ch.send(n)\n    return n\n}\nfn op_wait(n: int) -> int {\n    wait {\n        r := ch.recv() {\n            v := r else: panic(\"ch closed\")\n            return v\n        }\n    }\n    return 0\n}\nfn op_sleep(n: int) -> int {\n    time.sleep_ms(3000)\n    return n\n}\nfn op_timer(n: int) -> int {\n    _ := time.timer(3000).recv()\n    return n\n}\nfn op_guard(n: int) -> int {\n    sh.update(fn(v: int) -> int: v + 1)\n    return n\n}\nfn slow(v: int) -> int {\n    time.sleep_ms(3000)\n    return v\n}\nfn hold(n: int) -> int {\n    sh.update(slow)\n    return n\n}\n";
+const GRID_HDR: &str = "import std.io\nimport std.process\nimport std.time\nimport std.os\nimport Shared from std.concurrency\nch := Channel[int](0)\nsh := Shared(0)\nfn op_recv(n: int) -> int {\n    v := ch.recv() else: panic(\"ch closed\")\n    return v\n}\nfn op_send(n: int) -> int {\n    ch.send(n)\n    return n\n}\nfn op_wait(n: int) -> int {\n    wait {\n        r := ch.recv() {\n            v := r else: panic(\"ch closed\")\n            return v\n        }\n    }\n    return 0\n}\nfn op_sleep(n: int) -> int {\n    time.sleep_ms(3000)\n    return n\n}\nfn op_timer(n: int) -> int {\n    _ := time.timer(3000).recv()\n    return n\n}\nfn op_guard(n: int) -> int {\n    sh.update(fn(v: int) -> int: v + 1)\n    return n\n}\nfn slow(v: int) -> int {\n    time.sleep_ms(3000)\n    return v\n}\nfn hold(n: int) -> int {\n    sh.update(slow)\n    return n\n}\n";
 /// The task that holds the guard before `op_guard` asks for it.
 const GUARD_HOLDER: &str =
     "        spawn {\n            _ := hold(0)\n        }\n        time.sleep_ms(50)\n";
@@ -114,13 +125,13 @@ const CONTEXTS: &[(&str, &str)] = &[
 const HALTS: &[(&str, &str, &str, &str)] = &[
     (
         "timeout",
-        "            _ := process.run(\"sleep 1\")\n            print(\"LATE\")\n",
+        "            host_call(\"1\")\n            print(\"LATE\")\n",
         "300",
         "TIMED-OUT t (",
     ),
     (
         "order",
-        "            _ := process.run(\"sleep 0.5\")\n            panic(\"boom\")\n",
+        "            host_call(\"0.5\")\n            panic(\"boom\")\n",
         "300",
         "TIMED-OUT t (",
     ),
@@ -184,12 +195,13 @@ test fn b_sleep_ok() {
 "#;
 
 /// A timed-out test whose child sits in a 3 s host call.
-const HOST_CALL_CHILD: &str = r#"import std.process
+const HOST_CALL_CHILD: &str = r#"import std.io
+import std.process
 import std.time
 test fn a_first() {
     parallel {
         spawn {
-            _ := process.run("sleep 3")
+            host_call("3")
         }
         time.sleep_ms(1000)
     }
@@ -392,4 +404,44 @@ fn a_hard_halt_in_a_cancelled_task_leaves_its_levels_body_defers_first() {
             );
         }
     }
+}
+
+/// A `process.call` that the time limit ends leaves nothing behind: its child is killed and reaped, and
+/// Ctrl-C and Ctrl-\\ have their default action again (bits 1 and 2 of `SigCgt`).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_timed_out_call_leaves_no_child_and_no_signal_handler() {
+    let src = r#"import std.io
+import std.os
+import std.process
+import std.time
+test fn a_run() {
+    _ := process.run_args("sleep", ["9"])
+}
+test fn b_call() {
+    _ := process.call("sleep", ["9"])
+}
+test fn c_after() {
+    # The end of a killed child is seen a moment later.
+    children := "?"
+    while children != "" {
+        time.sleep_ms(5)
+        children = io.read_file("/proc/self/task/{os.getpid()}/children").unwrap()
+    }
+    for l in io.read_file("/proc/self/status").unwrap().split("\n") {
+        if l.starts_with("SigCgt") { print(l) }
+    }
+}
+"#;
+    let got = run_test_file("callleft", src, "300");
+    assert!(
+        got.contains("1 passed, 0 failed, 0 errored, 2 timed out"),
+        "{got}"
+    );
+    let caught = got
+        .split("SigCgt:")
+        .nth(1)
+        .and_then(|s| s.split_whitespace().next());
+    let caught = u64::from_str_radix(caught.expect("a SigCgt line"), 16).unwrap();
+    assert_eq!(caught & 0b110, 0, "{got}");
 }

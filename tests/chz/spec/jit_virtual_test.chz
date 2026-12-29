@@ -1,0 +1,138 @@
+# tests/chz/spec/jit_virtual_test.chz: an enum, a struct or a tuple that compiled code makes without a heap
+# object (`src/vm/jit_virtual.rs`), and `?`. Every helper below is a plain fn, so its body is compiled under the
+# parity gate. A loop makes it hot, and the values are literals.
+
+struct P {
+    x: int
+    y: int
+}
+
+fn sum_or(m: Map[int, int], k: int, n: int) -> int {
+    t := 0
+    for _ in 0..n {
+        t += m.get(k) ?? 7
+    }
+    return t
+}
+
+test fn a_default_for_a_key_that_is_there_and_one_that_is_not() {
+    assert sum_or({1: 10}, 1, 3000) == 30000
+    assert sum_or({1: 10}, 2, 3000) == 21000
+}
+
+fn by_match(m: Map[str, int], k: str) -> str {
+    match m.get(k) {
+        ?v { return "some {v}" }
+        None { return "none" }
+    }
+}
+
+fn by_else(m: Map[int, str], k: int) -> str {
+    v := m.get(k) else { return "none" }
+    return v
+}
+
+fn by_try(m: Map[int, int], k: int) -> int? {
+    v := m.get(k)?
+    return ?(v + 1)
+}
+
+test fn match_else_and_try_on_a_map_get() {
+    for _ in 0..3000 {
+        assert by_match({"a": 1}, "a") == "some 1"
+        assert by_match({"a": 1}, "b") == "none"
+        assert by_else({1: "x"}, 1) == "x"
+        assert by_else({1: "x"}, 2) == "none"
+        assert by_try({1: 4}, 1) == ?5
+        assert by_try({1: 4}, 2) == None
+    }
+}
+
+fn write_through_two_names(n: int) -> int {
+    t := 0
+    for i in 0..n {
+        p := P(i, 1)
+        q := p
+        q.x = 5
+        p.y = 6
+        t += p.x + q.y
+    }
+    return t
+}
+
+test fn two_names_are_one_struct() {
+    assert write_through_two_names(3000) == 33000
+}
+
+fn swaps(n: int) -> (int, int) {
+    a, b := (1, 2)
+    for _ in 0..n {
+        a, b = b, a
+    }
+    return (a, b)
+}
+
+test fn a_swap_reads_both_values_first() {
+    assert swaps(3001) == (2, 1)
+    assert swaps(3000) == (1, 2)
+}
+
+# The addition overflows right after the struct is made, so the interpreter gets a real one.
+fn overflow_after(n: int, by: int) -> int {
+    p := P(n, 1)
+    p.y = 2
+    big := n + by
+    return big + p.x + p.y
+}
+
+test fn a_fault_after_the_object_is_made() {
+    for _ in 0..3000 {
+        assert overflow_after(3, 4) == 12
+    }
+    r := recover {
+        overflow_after(9223372036854775807, 1)
+    }
+    match r {
+        ?_ { assert false, "the addition must overflow" }
+        !e { assert "overflow" in e.error(), e.error() }
+    }
+}
+
+fn kept(n: int) -> List[P] {
+    xs: List[P] = []
+    for i in 0..n {
+        p := P(i, 1)
+        p.x += 1
+        xs.push(p)
+        p.y = 9
+    }
+    return xs
+}
+
+test fn an_object_that_is_stored_is_a_real_one() {
+    xs := kept(3000)
+    assert xs[0].x == 1 and xs[0].y == 9
+    assert xs[2999].x == 3000 and xs[2999].y == 9
+}
+
+# A user's `get` can give any value.
+struct Shelf {
+    n: int
+
+    fn get(self, k: int) -> P {
+        return P(self.n, k)
+    }
+}
+
+fn from_shelf(s: Shelf, n: int) -> int {
+    t := 0
+    for i in 0..n {
+        p := s.get(i)
+        t += p.x
+    }
+    return t
+}
+
+test fn a_get_of_a_user_type() {
+    assert from_shelf(Shelf(2), 3000) == 6000
+}

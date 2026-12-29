@@ -31,6 +31,9 @@ pub(super) struct Heat {
     /// again.
     #[cfg(test)]
     pub(super) starts: std::sync::atomic::AtomicUsize,
+    /// Test-only: times a frame left compiled code for the interpreter, planned or not.
+    #[cfg(test)]
+    pub(super) exits: std::sync::atomic::AtomicUsize,
 }
 
 impl Heat {
@@ -51,6 +54,8 @@ impl Heat {
             bails: program.protos.iter().map(|_| AtomicU32::new(0)).collect(),
             #[cfg(test)]
             starts: Default::default(),
+            #[cfg(test)]
+            exits: Default::default(),
         }
     }
 

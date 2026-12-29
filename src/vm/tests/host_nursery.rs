@@ -84,51 +84,6 @@ fn vm_host_arg_str_map_reads_live_map() {
     assert!(host.arg_str_map(1).is_err(), "a non-map arg must error");
 }
 
-/// `OffloadHost::arg_str_list` serves the pre-extracted `NativeArg::List` argv back (so an
-/// offloaded `run_args` reads its arguments off-thread); a non-list arg errors with `arg_type`.
-#[test]
-fn offload_host_arg_str_list_roundtrips() {
-    use crate::native::Host;
-    let mut host = OffloadHost {
-        env_changes: Default::default(),
-        args: vec![
-            crate::native::NativeArg::List(vec!["a".into(), "b".into()]),
-            crate::native::NativeArg::Str("not-a-list".into()),
-        ],
-    };
-    assert_eq!(
-        host.arg_str_list(0).unwrap(),
-        vec!["a".to_string(), "b".to_string()]
-    );
-    assert!(
-        host.arg_str_list(1).is_err(),
-        "a non-list NativeArg must error"
-    );
-    assert!(host.arg_str_list(9).is_err(), "a missing arg must error");
-}
-
-/// `extract_native_args` snapshots a `List[str]` Value into `NativeArg::List` (order preserved)
-/// so `run_args` can offload; a list with a non-str element reverts to `None` (run inline).
-#[test]
-fn extract_native_args_snapshots_str_list() {
-    let mut vm = Vm::new(Arc::new(empty_program()));
-    let a = vm.alloc_str("echo".to_string());
-    let b = vm.alloc_str("hi".to_string());
-    let list = Value::obj(vm.heap.alloc(Obj::List(vec![a, b].into())));
-    let got = vm.extract_native_args(&[list]).expect("str list extracts");
-    assert_eq!(
-        got,
-        vec![crate::native::NativeArg::List(vec![
-            "echo".into(),
-            "hi".into()
-        ])]
-    );
-    // A list with a non-str element is not snapshottable → None (safe inline fallback).
-    let s = vm.alloc_str("x".to_string());
-    let bad = Value::obj(vm.heap.alloc(Obj::List(vec![s, Value::int(7)].into())));
-    assert_eq!(vm.extract_native_args(&[bad]), None);
-}
-
 /// `VmHost::arg_str_list` reads a live heap `List[str]` in order; a non-list / non-str arg errors.
 #[test]
 fn vm_host_arg_str_list_reads_live_list() {

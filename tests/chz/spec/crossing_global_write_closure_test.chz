@@ -2,7 +2,6 @@
 # it sends reads the run's one copy of the global (M3.1, Go model). Goldens: the equivalent Go
 # program (go1.27.0): 100 / 2. History: TICKET-097/051 (install) and TICKET-137 (D2, per-task
 # copies) gave other answers; M3 deleted that copy model.
-import std.concurrency
 
 n: int = 1
 

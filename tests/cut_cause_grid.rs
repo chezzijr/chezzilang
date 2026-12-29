@@ -29,6 +29,11 @@ mod spread;
 use child_end::end_within;
 use spread::spread_cells;
 
+#[path = "support/host_call.rs"]
+mod host_call;
+
+use host_call::HOST_CALL;
+
 /// The one deadlock header: every task of the run is blocked.
 const HEADER: &str = "deadlock: every task is blocked";
 
@@ -100,6 +105,7 @@ fn run_with(
 }
 
 const PRELUDE: &str = "import std.time
+import std.io
 import std.concurrency\nimport Executor from std.concurrency.executor
 import std.os
 import std.process
@@ -477,13 +483,13 @@ print(\"job done? {done.try_recv()}\")
 /// it (owner, 2026-12-02: Part B's daemon rule; the ancestor stopped it because an eager job thread
 /// inherited the submitter's deadline).
 fn shutdown_timeout_src(c: Cleanup, joined: bool, marker: &Path) -> String {
-    let mut src = PRELUDE.to_string();
+    let mut src = format!("{PRELUDE}{HOST_CALL}");
     if !joined {
         src.push_str("ex := Executor.new(1)\n");
     }
     src.push_str(&format!(
         "fn job() {{
-    _s := recover: process.run(\"sleep 1\")
+    _s := recover: host_call(\"1\")
     _r := recover: process.run(\"touch {}\")
 }}
 test fn cell() {{

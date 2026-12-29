@@ -311,6 +311,14 @@ pub(super) extern "C" fn host_new_enum(
     }
 }
 
+/// `NewTuple`: its `n` items are at `args`, in the caller's frame. Gives the tuple; it cannot fail.
+pub(super) extern "C" fn host_new_tuple(vm: *mut Vm, args: u64, n: u64) -> u64 {
+    let vm = unsafe { &mut *vm };
+    // SAFETY: the lowering stored `n` `Value` words there; a `Value` is one word.
+    let items = unsafe { std::slice::from_raw_parts(args as *const Value, n as usize) };
+    Value::obj(vm.heap.alloc(Obj::Tuple(items.to_vec()))).to_bits()
+}
+
 /// `NewList`: its items are on `vm.stack`. The helper copies them into a list, truncates the
 /// operands and pushes the list, exactly as the interpreter's `Op::NewList` arm does. A push that
 /// cannot happen (too few operands) deopts before any effect.
@@ -881,6 +889,41 @@ pub(super) extern "C" fn host_get_index(
     finish_pair(vm, at, [obj, key], run, out)
 }
 
+/// `GetIndex` in an inlined body: [`host_get_index`] with the operands as words, for a receiver and key that
+/// the plain loads did not take. It does not collect, because the body's words are no GC roots, and it leaves
+/// `vm.stack` at its length.
+pub(super) extern "C" fn host_body_index(vm: *mut Vm, obj: u64, key: u64, out: u64) -> u64 {
+    let vm = unsafe { &mut *vm };
+    count_access(vm);
+    let pair = [Value::from_bits(obj), Value::from_bits(key)];
+    if !is_pure_index_read(vm, pair[0], pair[1]) {
+        return BAIL_BASE;
+    }
+    let at = vm.stack.len();
+    vm.stack.extend_from_slice(&pair);
+    let run = vm.get_index(false, Span::RUNTIME);
+    let status = finish_pair(vm, at, pair, run, out);
+    vm.stack.truncate(at);
+    status
+}
+
+/// `x.len()` in an inlined body, for a receiver that is no list. It collects nothing.
+pub(super) extern "C" fn host_body_len(vm: *mut Vm, recv: u64, method: u64, out: u64) -> u64 {
+    let vm = unsafe { &mut *vm };
+    count_access(vm);
+    let recv = Value::from_bits(recv);
+    let MethodEntry::Native(arm) = vm.method_entry(recv, MethodId(method as u32)) else {
+        return BAIL_BASE;
+    };
+    match vm.jit_native_method(recv, arm, &[], Span::RUNTIME) {
+        Some(Ok(v)) => {
+            write_out(out, v);
+            OK
+        }
+        Some(Err(_)) | None => BAIL_BASE,
+    }
+}
+
 /// End an op that popped the `pair` at `at` and pushed one value: move the value to `out`. After a
 /// fault, put the pair back, so the interpreter runs the op again and raises the fault.
 fn finish_pair(
@@ -958,15 +1001,13 @@ pub(super) extern "C" fn host_set_index(vm: *mut Vm, line: u64, col: u64, file: 
 
 /// `ConstStr`: the lowering embeds the address of the op's own `String` in the `Arc<Program>` the
 /// compiled code runs against, so the helper interns on the exact key the interpreter uses and
-/// pushes the shareable handle.
+/// gives the shareable handle. It cannot fail, and it collects nothing.
 pub(super) extern "C" fn host_const_str(vm: *mut Vm, key: u64) -> u64 {
     let vm = unsafe { &mut *vm };
     // SAFETY: the key is a live `&String` inside `Arc<Program>`, which outlives every compiled
     // call; the pointer does not move and the literal is never mutated.
     let s = unsafe { &*(key as *const String) };
-    let v = vm.const_str(s);
-    vm.stack.push(v);
-    OK
+    vm.const_str(s).to_bits()
 }
 
 /// `ToStr`: renders the stack top in place. Only a hook-free scalar (`render_scalar`) is admitted;

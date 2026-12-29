@@ -6,7 +6,6 @@
 # `big.chz`; in the spawned task it is `big4.chz`. Not in the grid: `bytes * n` and `bytearray * n` (no such op),
 # concat, extend, insert, map and set growth, and the str ops that build a list (each is bounded
 # by a buffer that already exists, so no test can drive it past memory).
-import std.concurrency
 
 fn outcome(op: fn() -> int) -> str {
     r := recover: op()

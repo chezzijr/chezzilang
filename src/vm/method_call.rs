@@ -18,7 +18,9 @@ pub(super) enum ShapeKey {
     Enum(u32),
 }
 #[cfg(feature = "jit")]
-use crate::base::builtin_method::{ListMethod, MapMethod, SetMethod, StrMethod};
+use crate::base::builtin_method::{
+    BytearrayMethod, BytesMethod, ListMethod, MapMethod, SetMethod, StrMethod,
+};
 use crate::base::hooks::Hook;
 use crate::base::method_table::{
     FieldFallback, Intrinsic, MethodEntry, MethodId, MethodRow, NativeArm,
@@ -378,7 +380,7 @@ impl Vm {
     }
 
     /// The JIT's narrow method seam: run only the whitelisted core methods
-    /// (`List.push`/`List.len`, `Str.len`/`Str.join`, and the key operations of `Map` and `Set`) on an
+    /// (`List.push`, `Str.join`, `len` of a `List`, `Str`, `Bytes` or `ByteArray`, and the key operations of `Map` and `Set`) on an
     /// entry the caller already resolved. A map key or set element must be plain ([`Self::is_plain_key`]):
     /// the `hash` and `eq` of any other one can be user code.
     /// `None` means the call is outside the seam, so compiled code deopts and the interpreter
@@ -397,6 +399,12 @@ impl Vm {
             NativeArm::List(ListMethod::Push) => args.len() == 1,
             NativeArm::List(ListMethod::Len) => args.is_empty(),
             NativeArm::Str(StrMethod::Len) => args.is_empty(),
+            NativeArm::Bytes(m @ BytesMethod::Len) if args.is_empty() => {
+                return Some(self.bytes_method(recv.as_gcref(), m, args, span));
+            }
+            NativeArm::ByteArray(m @ BytearrayMethod::Len) if args.is_empty() => {
+                return Some(self.bytearray_method(recv.as_gcref(), m, args, span));
+            }
             NativeArm::Str(StrMethod::Join) => args.len() == 1,
             NativeArm::Map(MapMethod::Len) | NativeArm::Set(SetMethod::Len) => args.is_empty(),
             NativeArm::Map(MapMethod::Insert) => args.len() == 2 && self.is_plain_key(args[0]),

@@ -4,7 +4,6 @@
 # (fresh slot around the same core) made the handle unequal to itself.
 import Atomic, AtomicInt, RwShared, Shared, StructuralEq from std.concurrency
 import Executor from std.concurrency.executor
-import Eq, Hashable from std.cmp
 import Iterator from std.iter
 import std.net
 import std.io

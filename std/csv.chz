@@ -31,8 +31,7 @@ fn parse(text: str) -> List[List[str]] {
     # W7-10: PER-FIELD, unlike the record-level `started` (which a `,` also sets). A `"` opens a
     # quoted field ONLY at field start (CPython csv.reader); anywhere else it is an ordinary char.
     field_start := true
-    # Pre-collect codepoints into a List once so indexing is O(1). Slicing `text[i:i+1]` per char
-    # re-collects the whole char vec each time → O(n^2); a moderately large CSV would hang. Fields
+    # Collect the codepoints into a List once: a list read makes no new string. Fields
     # accumulate into a `List[str]` buffer + one `"".join` per field, so the whole parse is O(n)
     # (repeated `field + c` string concat would be O(k^2) on a single giant field).
     chars: List[str] = []

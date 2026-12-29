@@ -11,6 +11,8 @@
 
 #[path = "support/grid_cell.rs"]
 mod grid_cell;
+#[path = "support/needed_imports.rs"]
+mod needed_imports;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -821,7 +823,7 @@ fn every_listed_protocol_is_a_method() {
                     for (column, src) in columns {
                         programs.push((
                             format!("{ty}/{bound}/{column} `{}`", u.call),
-                            [("main.chz".to_string(), src)],
+                            [("main.chz".to_string(), needed_imports::needed_imports(&src))],
                         ));
                     }
                     groups.push((start..programs.len(), u.faults));

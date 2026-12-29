@@ -4,7 +4,6 @@
 # module top level). The receiver + arguments are evaluated at the `defer` statement; only the call
 # is delayed. (`std.os.exit` is a hard halt and skips defers.)
 
-import std.os
 
 # `defer` targets a method or a first-class callable value (built-ins like `print` are wrapped).
 fn log(msg: str) {

@@ -24,9 +24,10 @@ this page is the comparison and the fit verdict per lever. Live numbers are in
 | Cached string hash, sized strings | `ChzStr` (`vm/rvec.rs`) | map and interpolation cost |
 | Run an op without a lowering in the interpreter, then go back into compiled code | `op_class`, `resume_points` (`vm/jit_ops.rs`) | one op no longer keeps a whole body interpreted |
 | Compile only a hot proto; enter compiled code from a running loop | `Heat`, `jit_heat_loop` (`vm/jit_heat.rs`) | a start pays no compile for code that runs once |
-| A call of a small function or method runs as its body | `inline_body` (`vm/jit_inline.rs`) | a call of `a + b`: 185 to 39 cycles per loop step, 29 written by hand (2026-12-27) |
+| A call of a small function or method runs as its body | `inline_body` (`vm/jit_inline.rs`) | a call of `a + b`: 185 to 39 cycles per loop step, 29 written by hand (2026-12-27); a call that returns `T?`, read by `?`: 299 to 39 (2026-12-29) |
 | Loop check without a call | `back_edge_poll` (`vm/jit_poll.rs`) | an empty loop step: 40 to 17 cycles |
 | Struct fields, list items, module globals and enum payloads read with plain loads | `vm/jit_access.rs`, `vm/jit_layout.rs` | a field read adds 8 to 12 cycles (28 before), a list read 12 (95 before) |
+| No heap object for an enum, struct or tuple that is only read near where it is made; `?` in compiled code | `virtual_objects` (`vm/jit_virtual.rs`) | cycles per loop step: `m.get(k) ?? 0` 258 to 116, a local struct 350 to 28, a tuple taken apart 636 to 41 (2026-12-28) |
 | One JIT module per run, shared by every `Vm` | `SharedJit` (`vm/jit.rs`) | no per-task compile |
 
 ## 2. What other engines do that Chezzi does not
@@ -37,12 +38,12 @@ stack, and a frozen ABI.
 
 | Technique | Who uses it | Fit here | Why |
 |---|---|---|---|
-| **Inlining of small functions and methods** | HotSpot C2, V8, PyPy | **landed 2026-12-09 (methods), 2026-12-27 (functions, branches, one write)** | a function's callee is known at compile time, and a method's implementors are fixed per program (§3.1). |
+| **Inlining of small functions and methods** | HotSpot C2, V8, PyPy | **landed 2026-12-09 (methods), 2026-12-27 (functions, branches, one write), 2026-12-29 (bodies that return `T?` or `T!`)** | a function's callee is known at compile time, and a method's implementors are fixed per program (§3.1). |
 | **Shape-specialized field loads inside compiled code** | V8 hidden classes, SpiderMonkey | **landed 2026-12-26** | a load behind a compare with the struct type id. The candidate types come from the program, not from a profile (§3.2). |
 | **Direct module-global load behind a generation guard** | CPython 3.11 `LOAD_GLOBAL` specialization | **landed 2026-12-26** | the slot index is in the op, so it needs no generation guard, only a test for an uninitialised slot (§3.3). |
 | **Map probe / hash inlining** | PyPy | **landed 2026-12-26 for `int` keys** | `vm/jit_map.rs`: a read, an overwrite and a membership test search the table inline. A `str` key still calls the helper: the string object has no fixed layout, and its hash is cached. |
 | **Arena allocation for short-lived objects** | Go, V8 | **now (listed)** | `str` builds many short-lived strings. An arena per safepoint window removes per-object free. |
-| **Escape analysis + stack allocation** | HotSpot, V8, Go | **later** | every struct and list is heap-allocated. Real but needs dataflow plus GC-root awareness; a fresh, mutable, non-escaping struct is the only safe case. |
+| **Escape analysis: no object for a value that never leaves** | PyPy, HotSpot, V8, Go | **landed 2026-12-28 for a value read near where it is made** | only while no safepoint can run, because the GC does not see a register; a deopt builds the object (`vm/jit_virtual.rs`). It takes each `m.get(k)` read at once, but few other sites ([`value-structs.md`](value-structs.md) §5). The result of an inlined function that returns `T?` or `T!` has no object since 2026-12-29. |
 | **Unboxed float arithmetic** | V8 unboxed doubles, HotSpot | **landed 2026-12-27** | a float result has no word until something stores it, and a local that is always a float keeps its double in a register across a loop (`vm/jit_plain.rs`). Each write still encodes the word for the slot. |
 | **Loop optimizations (LICM, unrolling, strength reduction)** | HotSpot, V8 | **later** | known number types cross blocks since 2026-12-27 (`vm/jit_facts.rs`); loads, checks and unrolling do not. Writing a slot only on the way out of a loop would save about 8 points more on `loop` and 11 on `float` (hand-made twins), for the risk of a stale slot. |
 | **Tiered recompilation** | HotSpot, V8 | **maybe** | a proto compiles once, when it is hot (entering a running loop is done: `jit_heat.rs`). No measurement yet. |
@@ -59,7 +60,7 @@ can still cost 30%: compare cycles too. The top bit from a float exponent has no
 
 ## 3. The fits, in order
 
-### 3.1 Inlining small functions and methods (landed 2026-12-09 and 2026-12-27)
+### 3.1 Inlining small functions and methods (landed 2026-12-09, 2026-12-27 and 2026-12-29)
 
 A call to compiled code enters `run_compiled`: a Rust frame, the budget charge, the depth guard, the GC poll and the
 slot fill. For a body of a few ops that is most of the cost. So a small body is lowered at the call, with no frame.
@@ -68,18 +69,20 @@ Which bodies qualify and what stays checked is in [jit-abi.md](jit-abi.md) §10 
 A failed check in the body runs the whole call again in the interpreter. That keeps every fault and stack trace
 right with no frame to build, and it is why no op that can fail may follow a write.
 
-Static call sites that qualify, over `std`, `examples`, `tests/chz` and `benches/chz` (each once; 4,546 calls of a
-function, 13,428 of a method, most of them on built-in types; 33 files
+Static call sites that qualify, over `std`, `examples`, `tests/chz` and `benches/chz` (each once; 4,744 calls of a
+function, 14,223 of a method, most of them on built-in types; 33 files
 of `tests/chz` that do not check as a program of their own are left out):
 
 | the body has | function | method |
 |---|---:|---:|
-| a straight line | 226 | 95 |
-| a branch, a `match` or a local | 130 | 60 |
+| a straight line | 320 | 115 |
+| a branch, a `match` or a local | 284 | 79 |
 | a last field write | 6 | 20 |
 
-76% of the function calls that do not qualify have a call in their body. `the_inline_table`
+80% of the function calls that do not qualify have a call in their body. `the_inline_table`
 (`vm/jit_inline_report.rs`) prints the count and the reasons.
+The rule for `x.len()` (no struct or enum of the program has a `len`) refuses 54 sites more, 26 of them outside
+`tests/chz` (2026-12-29).
 
 ### 3.2 Field, list and enum loads (landed 2026-12-26)
 

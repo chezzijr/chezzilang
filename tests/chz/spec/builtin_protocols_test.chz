@@ -3,7 +3,6 @@
 import Stringable from std.string
 import Comparable, Eq from std.cmp
 import Add, BitOr, Contains, Sub from std.ops
-import std.concurrency
 
 fn has_i[C: Contains[int]](c: C, e: int) -> bool {
     return e in c

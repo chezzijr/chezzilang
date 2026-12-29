@@ -4,7 +4,7 @@
 use super::*;
 
 /// The error, its line and the stack trace of a program that faults, on each engine.
-fn fault(src: &str, jit: bool) -> (String, Vec<u8>, usize) {
+pub(super) fn fault(src: &str, jit: bool) -> (String, Vec<u8>, usize) {
     let program = Arc::new(crate::compiler::compile_source(src).expect("compiles"));
     let mut vm = Vm::new(Arc::clone(&program));
     vm.jit_shared = Some(Arc::new(SharedJit::new(program, 0)));
@@ -575,4 +575,388 @@ main()
     let (vm, _) = both(src);
     let (_, _, _, back_edges) = counters(&vm);
     assert!(back_edges <= 1, "{back_edges} interpreted steps");
+}
+
+/// `xs.len()` of a list calls no helper, also for a list that never held an item.
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn the_length_of_a_list_is_a_plain_load() {
+    for step in ["t += xs.len()", "t += no.len()"] {
+        let src = format!(
+            "\
+fn f(xs: List[int], no: List[int]) -> int {{
+    t := 0
+    i := 0
+    while i < 100000 {{
+        {step}
+        i += 1
+    }}
+    return t
+}}
+
+print(f([1, 2, 3], []))
+"
+        );
+        let calls = access_calls(&src);
+        assert!(calls < 100, "{step}: {calls} helper calls");
+    }
+}
+
+/// `len` of every kind of receiver, at one site and in a `while` head, with operands below the call.
+#[test]
+fn the_length_of_any_receiver_is_the_same() {
+    let src = "\
+struct Own {
+    n: int
+
+    fn len(self) -> int { return self.n }
+}
+
+fn any(x) {
+    return x.len()
+}
+
+fn grow(xs: List[int], n: int) -> int {
+    t := 0
+    while xs.len() < n {
+        t = t * 3 + xs.len() - (1 + xs.len()) * 2
+        t %= 1000
+        xs.push(t)
+    }
+    return t
+}
+
+fn main() {
+    print(grow([], 40), grow([7], 40))
+    i := 0
+    while i < 3 {
+        print(any([1, 2]), any(\"h\u{e9}llo\"), any({1: 2}), any({1, 2, 3}), any(b\"abcd\"), any(Own(9)), any([]))
+        i += 1
+    }
+    print(any(5))
+}
+
+main()
+";
+    let (want, out, _) = fault(src, false);
+    let (got, compiled, _) = fault(src, true);
+    assert!(want.contains("len"), "{want}");
+    assert_eq!((got, compiled), (want, out));
+}
+
+/// The bodies that give a `T?` or a `T!`, with `xs[i]`, `xs.len()` and a constant text: each is a function
+/// `f` and a method `S.f`, that `call` runs with a list, a number and a counter.
+const CARRIERS: &[(&str, &str)] = &[
+    ("int?", "if i % 3 == 0 { return None }\n    return ?i"),
+    (
+        "int!str",
+        "if i % 3 == 0 { return !\"three\" }\n    return ?i",
+    ),
+    (
+        "int?",
+        "if i >= xs.len() { return None }\n    return ?xs[i]",
+    ),
+    (
+        "int?",
+        "if xs.len() == 0 { return None }\n    return ?xs[xs.len() - 1]",
+    ),
+    ("int?", "v := c.n\n    c.n += 1\n    return ?v"),
+    ("int!str", "c.n = i\n    return !\"no\""),
+    (
+        "str!int",
+        "if i % 2 == 0 {\n        c.n = i\n        return ?\"even\"\n    }\n    c.n = i\n    return !7",
+    ),
+];
+
+/// A program that prints what `f` gives, from a function and a method, in `n` loop steps: `use_it` reads `r`.
+fn carrier_program(ret: &str, body: &str, use_it: &str, n: usize) -> String {
+    format!(
+        "\
+struct C {{
+    n: int
+}}
+
+struct S {{
+    n: int
+
+    fn f(self, xs: List[int], i: int, c: C) -> {ret} {{
+        {method}
+    }}
+}}
+
+fn f(xs: List[int], i: int, c: C) -> {ret} {{
+    {body}
+}}
+
+fn read(r: {ret}, log: List[str]) {{
+    log.push(\"{{r}}\")
+}}
+
+fn main() {{
+    xs := [5, 6, 7]
+    c := C(0)
+    s := S(1)
+    log: List[str] = []
+    good := 0
+    i := 0
+    while i < {n} {{
+        r := f(xs, i, c)
+        {use_it}
+        r = s.f(xs, i, c)
+        {use_it}
+        i += 1
+    }}
+    print(good, c.n, \", \".join(log))
+}}
+
+main()
+",
+        method = body.replace("\n", "\n    ")
+    )
+}
+
+/// A hot loop calls a small function or method that gives a `T?` or a `T!`, and no compiled body starts.
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn a_small_function_can_return_a_carrier() {
+    for (ret, body) in CARRIERS {
+        let use_it =
+            "match r {\n            None { good += 1 }\n            _ { good += 2 }\n        }";
+        let use_it = if ret.ends_with('?') {
+            use_it.to_string()
+        } else {
+            use_it.replace("None", "!e")
+        };
+        let src = carrier_program(ret, body, &use_it, 100);
+        let (vm, _) = both(&src);
+        let (_, _, bails, _) = counters(&vm);
+        let shared = vm.jit_shared.as_ref().expect("the run's JIT table");
+        let starts = shared.heat.starts.load(Ordering::Relaxed);
+        assert!(starts <= 1, "{body}: {starts} compiled calls");
+        // The last `print` is the one.
+        assert!(bails <= 1, "{body}: {bails} deopts");
+    }
+}
+
+/// `src` on each engine under GC stress.
+fn stressed(src: &str) {
+    let program = Arc::new(crate::compiler::compile_source(src).expect("compiles"));
+    let [interpreted, compiled] = [false, true].map(|jit| {
+        let mut vm = Vm::new(Arc::clone(&program));
+        vm.jit_shared = Some(Arc::new(SharedJit::new(Arc::clone(&program), 0)));
+        vm.gc_stress = true;
+        vm.jit_enabled = jit;
+        vm.run().unwrap_or_else(|e| panic!("{src}: {e:?}"));
+        String::from_utf8(vm.out).expect("utf-8")
+    });
+    assert_eq!(compiled, interpreted, "{src}");
+}
+
+/// An op of an inlined body makes objects that only a register holds. With a collection at each safepoint
+/// every one of them still lives.
+#[test]
+fn an_inlined_body_never_collects() {
+    for (ret, body) in CARRIERS {
+        stressed(&carrier_program(ret, body, "read(r, log)", 8));
+    }
+    stressed(
+        "\
+struct Two {
+    a: int
+    b: int
+}
+
+fn at(x, i) {
+    return x[i]
+}
+
+fn maybe(x, i: int) {
+    if i >= x.len() { return None }
+    return ?x[i]
+}
+
+fn named(i: int) -> str!str {
+    if i % 2 == 0 { return !\"even\" }
+    return ?\"odd\"
+}
+
+fn main() {
+    i := 0
+    while i < 6 {
+        print([at(\"h\\u{e9}llo\", i % 5), at([\"a\", \"b\"], i % 2), at({\"k\": \"v{i}\"}, \"k\")], at(b\"abc\", i % 3))
+        print([maybe(\"h\\u{e9}l\", i), maybe([\"x{i}\", \"y\"], i), ?\"tail{i}\"], maybe({0: Two(i, 2)}, i))
+        r := recover { at([1], i) }
+        q := recover { at((1, 2), i % 2) }
+        print([named(i), named(i + 1)], r, q)
+        i += 1
+    }
+}
+
+main()
+",
+    );
+}
+
+/// An error keeps the line where the inlined body made it: through `?` in 0 and 2 callers, and when the
+/// value is raised again.
+#[test]
+fn an_error_of_an_inlined_function_keeps_its_line() {
+    let decls = "\
+fn small(i: int) -> int!str {
+    if i == 40 {
+        return !\"forty\"
+    }
+    return ?i
+}
+
+fn mid(i: int) -> int!str {
+    return ?(small(i)? + 1)
+}
+
+fn top(i: int) -> int!str {
+    return ?(mid(i)? + 1)
+}
+";
+    for call in ["small", "top"] {
+        for last in [
+            "t += v",
+            "r := CALL(i)\n        match r {\n            ?v { t += v }\n            !e { panic(e) }\n        }",
+        ] {
+            let step = if last.starts_with('r') {
+                last.replace("CALL", call)
+            } else {
+                format!("v := {call}(i)?\n        {last}")
+            };
+            let src = format!(
+                "\
+{decls}
+fn run() -> int!str {{
+    t := 0
+    i := 0
+    while i < 100 {{
+        {step}
+        i += 1
+    }}
+    return ?t
+}}
+
+fn main() {{
+    match run() {{
+        ?v {{ print(v) }}
+        !e {{ panic(e) }}
+    }}
+}}
+
+main()
+"
+            );
+            let (want, out, _) = fault(&src, false);
+            let (got, compiled, _) = fault(&src, true);
+            assert!(want.contains("forty"), "{want}");
+            assert_eq!((got, compiled), (want, out), "{src}");
+        }
+    }
+}
+
+/// A body writes a field and then makes its carrier. The write runs once, also when the caller leaves
+/// compiled code right after the call.
+#[test]
+fn a_write_before_a_carrier_runs_once() {
+    let src = "\
+struct It {
+    n: int
+
+    fn take(self) -> int? {
+        v := self.n
+        self.n += 1
+        return ?v
+    }
+}
+
+fn main() {
+    it := It(0)
+    big := 9223372036854775800
+    log: List[int] = []
+    i := 0
+    while i < 30 {
+        r := recover { big + (it.take() ?? 0) }
+        log.push(it.n)
+        i += 1
+    }
+    print(log)
+}
+
+main()
+";
+    let (_, out) = both(src);
+    let want: Vec<String> = (1..=30).map(|n| n.to_string()).collect();
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        format!("[{}]\n", want.join(", "))
+    );
+}
+
+/// `len` and `[i]` of each builtin kind of receiver in one body: no call leaves compiled code.
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn a_body_takes_every_builtin_receiver() {
+    let src = "\
+fn last(x) {
+    if x.len() == 0 { return None }
+    return ?x[x.len() - 1]
+}
+
+fn hits(xs, n: int) -> int {
+    t := 0
+    i := 0
+    while i < n {
+        if last(xs) == None { t += 1 } else { t += 2 }
+        i += 1
+    }
+    return t
+}
+
+print(hits([1], 90), hits(\"h\u{e9}\", 90), hits(b\"ab\", 90), hits(bytearray.from_iter(b\"abc\"), 90), hits({0: 5}, 90), hits([], 90))
+";
+    let (_, bails) = starts_and_bails(src, "180 180 180 180 180 90\n");
+    assert_eq!(bails, 0);
+}
+
+/// With a `len` of its own on a type of the program, `x.len()` in a body can run user code: it is called.
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn a_user_len_keeps_the_call() {
+    let src = |name: &str| {
+        format!(
+            "\
+struct Own {{
+    n: int
+
+    fn {name}(self) -> int {{ return self.n }}
+}}
+
+fn last(xs: List[int]) -> int? {{
+    if xs.len() == 0 {{ return None }}
+    return ?xs[xs.len() - 1]
+}}
+
+fn main() {{
+    own := Own(1)
+    t := own.{name}()
+    i := 0
+    while i < 100 {{
+        t += last([1, 2]) ?? 0
+        i += 1
+    }}
+    print(t)
+}}
+
+main()
+"
+        )
+    };
+    let (starts, _) = starts_and_bails(&src("size"), "201\n");
+    assert!(starts <= 2, "{starts} compiled calls");
+    let (starts, _) = starts_and_bails(&src("len"), "201\n");
+    assert!(starts >= 100, "{starts} compiled calls");
 }

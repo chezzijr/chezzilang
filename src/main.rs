@@ -92,6 +92,9 @@ fn main() -> ExitCode {
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
     let cmd = args.first().map(String::as_str).unwrap_or("help");
+    if matches!(cmd, "run" | "test") {
+        native::process::raise_open_files();
+    }
 
     match cmd {
         "help" | "-h" | "--help" => {

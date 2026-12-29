@@ -132,7 +132,8 @@ These never warn:
   interpolated fragment (`"{x}"`, `"{s:<{w}}"`): all are reads. The one exception: a call inside a
   nested `fn`'s own body is not a read of its name, so `fn lone(n: int) -> int: lone(n)`
   that nothing else calls warns `function 'lone' is never used`
-- a module-scope global (an importer may read it)
+- a module-scope global (an importer may read it); an import has
+  [its own rule](14-imports.md#unused-imports-warn)
 - anything inside a `std.*` module
 
 #### Declaring one name twice at module level

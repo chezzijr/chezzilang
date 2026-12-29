@@ -713,7 +713,7 @@ fn errors_json_emits_one_document_on_one_stream() {
 #[test]
 fn cross_module_json_names_the_owning_file_not_the_entry() {
     let t = TmpDir::new();
-    let app = t.write("app.chz", "import core.badmod\nfn main(): print(1)\n");
+    let app = t.write("app.chz", "import core.badmod as _\nfn main(): print(1)\n");
     let badmod = t.write("core/badmod.chz", "y: int = \"oops\"\n");
 
     let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))

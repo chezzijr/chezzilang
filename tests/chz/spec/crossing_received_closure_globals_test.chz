@@ -4,7 +4,6 @@
 # alias is the same object. Goldens: the equivalent Go program (go1.27.0); the running generator
 # row follows CPython (`ValueError: generator already executing`).
 import Iterator from std.iter
-import std.concurrency
 import std.time
 
 g: List[int] = [1]

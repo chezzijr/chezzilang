@@ -5,6 +5,8 @@
 //! Each row is one program and the exact stdout with the exact warnings, or a fragment of the error
 //! and its line. All rows of a table run, then the test reports every wrong one at once.
 
+#[path = "support/needed_imports.rs"]
+mod needed_imports;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Mutex;
@@ -68,7 +70,7 @@ fn check(table: &str, rows: Vec<Row>) {
                     rows.get(i).map(|r| (i, r))
                 } {
                     let path = dir.join(format!("r{i}.chz"));
-                    std::fs::write(&path, &row.src).unwrap();
+                    std::fs::write(&path, needed_imports::needed_imports(&row.src)).unwrap();
                     let run = Command::new(env!("CARGO_BIN_EXE_chezzi"))
                         .args(["run", "--threads=2"])
                         .arg(&path)
