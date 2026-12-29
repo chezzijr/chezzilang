@@ -25,7 +25,7 @@
 
 use super::fxhash::FxHashMap;
 use super::heap::Obj;
-use super::heap_slab::{Slab, SlabAppend, Slot, SlotBits};
+use super::heap_slab::{BLOCK, Slab, SlabAppend, Slot, SlotBits};
 use super::rvec::RetireList;
 use super::value::GcRef;
 use crate::lexer::Span;
@@ -87,9 +87,78 @@ static NEXT_HEAP_ID: AtomicU64 = AtomicU64::new(1);
 /// What `alloc_lock` guards: the free slots and the right to append to the slab.
 #[derive(Debug)]
 struct AllocState {
-    /// Freed slot numbers, used as a stack: the last freed is the first reused.
-    free: Vec<u32>,
+    free: FreeList,
     append: SlabAppend,
+}
+
+/// The free slots, and which blocks of [`BLOCK`] slots hold any other slot. A sweep walks those blocks
+/// only: slots are never given back, so a sweep of the whole slab made a loop that ran after 500k objects
+/// died walk 500k empty slots once per 256 allocations.
+#[derive(Debug, Default)]
+struct FreeList {
+    /// Slot numbers, used as a stack: the last freed is the first reused.
+    stack: Vec<u32>,
+    /// Every block of the slab.
+    blocks: Vec<Block>,
+    /// Every block with a slot that is not on `stack` (it holds an object, or a handle caches it),
+    /// and blocks that became free since the last sweep. Each block is here once at most: a sweep that
+    /// met a block twice would free its live objects.
+    in_use: Vec<u32>,
+}
+
+#[derive(Debug, Clone)]
+struct Block {
+    /// How many of its slots are on the stack.
+    free: u8,
+    /// Whether it is in `in_use`.
+    listed: bool,
+}
+
+impl FreeList {
+    /// The slab now has `slots` slots; the new ones are not on the stack.
+    fn cover(&mut self, slots: usize) {
+        let blocks = slots.div_ceil(BLOCK);
+        self.in_use.extend(self.blocks.len() as u32..blocks as u32);
+        self.blocks.resize(
+            blocks,
+            Block {
+                free: 0,
+                listed: true,
+            },
+        );
+    }
+
+    /// Move up to `n` slots from the top of the stack to `cache`, in order.
+    fn move_top(&mut self, n: usize, cache: &mut Vec<u32>) {
+        let from = self.stack.len().saturating_sub(n);
+        for run in self.stack[from..].chunk_by(|a, b| *a as usize / BLOCK == *b as usize / BLOCK) {
+            let at = run[0] as usize / BLOCK;
+            let block = &mut self.blocks[at];
+            block.free -= run.len() as u8;
+            if !std::mem::replace(&mut block.listed, true) {
+                self.in_use.push(at as u32);
+            }
+        }
+        cache.extend(self.stack.drain(from..));
+    }
+
+    /// Put the slots of `cache` on top of the stack, in order.
+    fn give_back(&mut self, cache: &mut Vec<u32>) {
+        for &idx in &*cache {
+            self.blocks[idx as usize / BLOCK].free += 1;
+        }
+        self.stack.append(cache);
+    }
+
+    /// Take the blocks whose slots are all on the stack out of `in_use`.
+    fn unlist_free_blocks(&mut self) {
+        let blocks = &mut self.blocks;
+        self.in_use.retain(|&at| {
+            let block = &mut blocks[at as usize];
+            block.listed = (block.free as usize) < BLOCK;
+            block.listed
+        });
+    }
 }
 
 /// The shared heap state. See the module doc.
@@ -157,13 +226,20 @@ pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Test-only count of the slots a sweep walked.
+#[inline]
+fn count_walked(_slots: usize) {
+    #[cfg(test)]
+    super::GC_WALKED_SLOTS.with(|c| c.set(c.get() + _slots));
+}
+
 impl Default for HeapCore {
     fn default() -> Self {
         let (slots, append) = Slab::new();
         HeapCore {
             slots,
             alloc_lock: Mutex::new(AllocState {
-                free: Vec::new(),
+                free: FreeList::default(),
                 append,
             }),
             marks: SlotBits::default(),
@@ -209,9 +285,15 @@ impl HeapCore {
         unsafe { self.slots.slot_mut(h) }
     }
 
-    /// Every slot, in index order (see `Slab::iter`).
+    /// Every slot of the blocks in use, so every object. Holds `alloc_lock` while the iterator lives.
     pub(super) fn iter(&self) -> impl Iterator<Item = &Slot> {
-        self.slots.iter()
+        let st = lock(&self.alloc_lock);
+        (0..st.free.in_use.len())
+            .flat_map(move |i| self.slots.block(st.free.in_use[i] as usize))
+            .flat_map(|(_, slots)| {
+                count_walked(slots.len());
+                slots
+            })
     }
 
     /// This core's identity, stamped once at construction. Never reused: a fresh core (one per
@@ -230,14 +312,12 @@ impl HeapCore {
     pub(super) fn alloc_slot(&self, cache: &mut Vec<u32>, obj: Obj) -> GcRef {
         let idx = {
             let mut st = lock(&self.alloc_lock);
-            match st.free.pop() {
-                Some(idx) => {
-                    let from = st.free.len().saturating_sub(FREE_BATCH - 1);
-                    cache.extend(st.free.drain(from..));
-                    idx
-                }
+            st.free.move_top(FREE_BATCH, cache);
+            match cache.pop() {
+                Some(idx) => idx,
                 None => {
                     let holes = self.slots.push_holes(FREE_BATCH, &mut st.append);
+                    st.free.cover(holes.end);
                     cache.extend((holes.start + 1..holes.end).rev().map(|i| i as u32));
                     holes.start as u32
                 }
@@ -252,7 +332,7 @@ impl HeapCore {
     /// Put a handle's cached free slots back on top of the core's stack, in order.
     pub(super) fn give_back(&self, cache: &mut Vec<u32>) {
         if !cache.is_empty() {
-            lock(&self.alloc_lock).free.append(cache);
+            lock(&self.alloc_lock).free.give_back(cache);
         }
     }
 
@@ -277,6 +357,25 @@ impl HeapCore {
             self.marks.clear(idx as usize);
         }
         h
+    }
+
+    /// The block counts match the stack, and `in_use` holds each block with another slot, once.
+    #[cfg(test)]
+    pub(super) fn assert_free_list(&self) {
+        let st = lock(&self.alloc_lock);
+        let mut on_stack = vec![0; st.free.blocks.len()];
+        for &idx in &st.free.stack {
+            on_stack[idx as usize / BLOCK] += 1;
+        }
+        let mut listed = vec![0; st.free.blocks.len()];
+        for &at in &st.free.in_use {
+            listed[at as usize] += 1;
+        }
+        for (at, block) in st.free.blocks.iter().enumerate() {
+            assert_eq!(block.free, on_stack[at], "free slots of block {at}");
+            assert_eq!(listed[at], block.listed as usize, "listed: block {at}");
+            assert!(block.listed || block.free as usize == BLOCK, "block {at}");
+        }
     }
 
     /// Live (allocated, not freed) object count: the slots that hold an object. Derived, not
@@ -333,14 +432,15 @@ impl HeapCore {
     /// cache back first and measures the live bytes after. The run's retired `RVec` blocks are
     /// freed too.
     ///
-    /// The slots in another handle's free cache are empty, so this skips them: it neither counts
+    /// Only the blocks in use are walked (`FreeList`). The slots in another
+    /// handle's free cache are empty, so this skips them: it neither counts
     /// them live nor puts them on the free list a second time, and they stay with their handle.
     /// A freed object that owns an `Arc` core or a file goes to `graveyard`, and the caller drops it
     /// after the world restarts, through the GC door (`Vm::drop_graveyard`).
     ///
     /// # Safety
     ///
-    /// As for `Slab::segments_mut`: no other thread touches a slot while this runs. Every other
+    /// As for `Slab::block_mut`: no other thread touches a slot while this runs. Every other
     /// handle of the core is stopped at a safepoint or detached (`vm/gc_coord.rs`), or the caller's
     /// handle is the core's only one. A detached thread reads no slot: its door body gets a
     /// `Detached` handle, which reaches no heap object (`vm/gc_door.rs`, M3.0a).
@@ -348,39 +448,47 @@ impl HeapCore {
         let mut live = 0usize;
         {
             let mut st = lock(&self.alloc_lock);
+            let free = &mut st.free;
             let mut spans = lock(&self.err_spans);
-            // SAFETY: the caller's contract above: the gc_coord invariant, every other handle
-            // stopped or detached for the sweep (`vm/gc_coord.rs`), and a detached one holds only a
-            // `Detached` handle, which reaches no slot (`vm/gc_door.rs`).
-            for (start, seg) in unsafe { self.slots.segments_mut() } {
-                let marks = self.marks.segment_words(start);
-                for (idx, slot) in (start..).zip(seg.iter_mut()) {
-                    if slot.obj.is_none() {
-                        continue;
-                    }
-                    let word = marks.get((idx >> 6) - (start >> 6));
-                    let bit = 1u64 << (idx & 63);
-                    match word {
-                        Some(w) if w.load(Ordering::Relaxed) & bit != 0 => {
-                            w.store(w.load(Ordering::Relaxed) & !bit, Ordering::Relaxed);
-                            live += 1;
+            // In index order, so that the slots go on the stack in index order.
+            free.in_use.sort_unstable();
+            for &at in &free.in_use {
+                let word = self.marks.block_word(at as usize);
+                let before = free.stack.len();
+                // SAFETY: the caller's contract above: the gc_coord invariant, every other handle
+                // stopped or detached for the sweep (`vm/gc_coord.rs`), and a detached one holds only
+                // a `Detached` handle, which reaches no slot (`vm/gc_door.rs`).
+                for (start, slots) in unsafe { self.slots.block_mut(at as usize) } {
+                    count_walked(slots.len());
+                    for (idx, slot) in (start..).zip(slots) {
+                        if slot.obj.is_none() {
+                            continue;
                         }
-                        Some(_) | None => {
-                            // Drop a plain object in place: moving every dead `Obj` out to the
-                            // stack first cost a store-forwarding stall per slot (M2.8 profile).
-                            if slot.obj.as_ref().is_some_and(is_arc_core) {
-                                graveyard.extend(slot.obj.take());
-                            } else {
-                                slot.obj = None;
+                        let bit = 1u64 << (idx % BLOCK);
+                        match word {
+                            Some(w) if w.load(Ordering::Relaxed) & bit != 0 => {
+                                w.store(w.load(Ordering::Relaxed) & !bit, Ordering::Relaxed);
+                                live += 1;
                             }
-                            st.free.push(idx as u32);
-                            if !spans.is_empty() {
-                                spans.remove(&(idx as u32));
+                            Some(_) | None => {
+                                // Drop a plain object in place: moving every dead `Obj` out to the
+                                // stack first cost a store-forwarding stall per slot (M2.8 profile).
+                                if slot.obj.as_ref().is_some_and(is_arc_core) {
+                                    graveyard.extend(slot.obj.take());
+                                } else {
+                                    slot.obj = None;
+                                }
+                                free.stack.push(idx as u32);
+                                if !spans.is_empty() {
+                                    spans.remove(&(idx as u32));
+                                }
                             }
                         }
                     }
                 }
+                free.blocks[at as usize].free += (free.stack.len() - before) as u8;
             }
+            free.unlist_free_blocks();
         }
         // Every other handle handed in its retired blocks when it stopped, detached or dropped;
         // zeroing `bytes` below uncharges them.
@@ -526,7 +634,7 @@ mod tests {
     /// registry (a `Mutex<Vec<_>>`).
     #[test]
     fn airlock_state_is_gone_from_proto_and_heap_core() {
-        assert_eq!(std::mem::size_of::<super::HeapCore>(), 464);
+        assert_eq!(std::mem::size_of::<super::HeapCore>(), 512);
         assert_eq!(std::mem::size_of::<crate::base::op::Proto>(), 136);
     }
 

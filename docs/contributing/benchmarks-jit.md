@@ -215,6 +215,22 @@ interleaved in both orders, load average 6.
 The word alone, with each operation still a deopt, takes `float` to 1387 ms (best of 3). The other
 benches with a twin run at most 2% more instructions. Outside the range each operation still deopts.
 
+## A loop after a big heap died (2026-12-29)
+
+Not a JIT measurement, like the next section. A sweep walked every slot the program ever made; now it walks only the
+blocks of 64 slots that hold an object or a cached slot (`FreeList`, `src/vm/heap_core.rs`). Base `01e45b0a`, load average
+2-3 on 28 cores (base: 14-20). The program drops a list of strings of about 30 bytes, then times rounds of `s := "{base}{i}"`; the usual
+round of 5.
+
+| dropped strings | steps per round | base | now |
+|---|---|---:|---:|
+| 0 | 100k | 0.05 s | 0.04 s |
+| 500k | 100k | 19.4 s | 0.04 s |
+| 1M | 200k | 5 rounds not done after 100 s | 0.08 s |
+
+11 benches run within 0.9% of the base's instructions. When to collect did not change: a later collection was tried first,
+and a program that leaves files unclosed then ran out of file descriptors.
+
 ## A big live list (2026-12-26)
 
 Not a JIT measurement; it is here because `benchmarks.md` is full. The collector's object goal now also counts the

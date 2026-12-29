@@ -109,6 +109,8 @@ thread_local! {
     /// Letters walked to find positions in a `str`: a subscript, `get`, a slice, `len`, `index_of`, and
     /// the build of the position table.
     pub(crate) static STR_INDEX_CHARS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Slots the collector's sweeps walked: `HeapCore::sweep_slots`, and `HeapCore::iter` after it.
+    pub(crate) static GC_WALKED_SLOTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Receiver bytes `Vm::core_method` cloned before dispatching a `str` method.
     pub(crate) static STR_RECV_CLONED_BYTES: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };

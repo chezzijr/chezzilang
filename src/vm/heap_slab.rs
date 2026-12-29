@@ -20,7 +20,7 @@
 //! `len`). An append needs the slab's own [`SlabAppend`] token, which the core keeps under its
 //! allocation lock, so appends are serialized. A slot is read and written in place through
 //! `&self`: keeping two handles off one slot is the caller's duty, so the two writable views
-//! ([`Slab::slot_mut`], [`Slab::segments_mut`]) are `unsafe fn`.
+//! ([`Slab::slot_mut`], [`Slab::block_mut`]) are `unsafe fn`.
 //!
 //! [`SlotBits`] is a bitset with one bit per slot, segmented like the slab, for the core's mark bits. The bits of segments 0 to 4 (slots `[0, 64)`) are one inline word, so a heap of fewer
 //! than 64 slots allocates nothing for its bits.
@@ -39,12 +39,16 @@ static NEXT_SLAB_ID: AtomicU64 = AtomicU64::new(1);
 /// One heap slot: the object, or a hole for swept/free slots. Exactly 64B (`Option<Obj>` niche-packs
 /// `None` free). The GC mark bit is NOT here — it lives in `HeapCore::marks`, a dense parallel
 /// bitset, so the `mark:bool` no longer pads the slot from 64B to 72B (the memory win). (Sweep still
-/// scans every slot's `obj` to find garbage — the bitset does not avoid that; it saves the per-slot
-/// byte.)
+/// scans the `obj` of each slot in a block in use to find garbage — the bitset does not avoid that; it
+/// saves the per-slot byte.)
 #[derive(Debug)]
 pub(super) struct Slot {
     pub(super) obj: Option<Obj>,
 }
+
+/// Slots per block: what the sweep walks or skips as one (`HeapCore`'s free list), and the slots whose
+/// mark bits share a word.
+pub(super) const BLOCK: usize = 64;
 
 /// log2 of the slots in segment 0.
 const FIRST_BITS: u32 = 2;
@@ -246,27 +250,52 @@ impl Slab {
     }
 
     /// Every initialized slot, in index order.
+    #[cfg(test)]
     pub(super) fn iter(&self) -> impl Iterator<Item = &Slot> {
-        let len = self.len();
-        // SAFETY: every segment below the segment count of `len` is allocated and its first
-        // `seg_len(k, len)` slots are initialized; see `slot_mut`'s contract for the aliasing.
-        (0..seg_count(len)).flat_map(move |k| unsafe { &*self.seg_raw(k, len) }.iter())
+        (0..self.len().div_ceil(BLOCK))
+            .flat_map(|b| self.block(b))
+            .flat_map(|(_, slots)| slots)
     }
 
-    /// Every segment's initialized slots with the dense number of its first slot, in index order,
-    /// writable through `&self` for the sweep.
+    /// The initialized slots of block `b` (slots `b * BLOCK..(b + 1) * BLOCK`) in index order, each
+    /// piece with the dense number of its first slot. Block 0 has a piece per segment it spans; every
+    /// other block lies in one segment.
+    pub(super) fn block(&self, b: usize) -> impl Iterator<Item = (usize, &[Slot])> {
+        // SAFETY: `block_raw` gives initialized slots that live as long as `self`; see `slot_mut`'s
+        // contract for the aliasing.
+        self.block_raw(b)
+            .map(|(at, slots)| (at, unsafe { &*slots }))
+    }
+
+    /// [`block`](Slab::block), writable through `&self` for the sweep.
     ///
     /// # Safety
     ///
-    /// As for [`slot_mut`](Slab::slot_mut), for every slot while the iterator or a slice it gave
-    /// lives: no other thread reads or writes any slot. The collector holds it: it sweeps only
+    /// As for [`slot_mut`](Slab::slot_mut), for every slot of the block while the iterator or a slice
+    /// it gave lives: no other thread reads or writes them. The collector holds it: it sweeps only
     /// while every other handle of the run is stopped at a safepoint or detached
     /// (`vm/gc_coord.rs`), and a detached thread does not touch the heap.
-    pub(super) unsafe fn segments_mut(&self) -> impl Iterator<Item = (usize, &mut [Slot])> {
-        let len = self.len();
-        // SAFETY: as in `iter`; the segments are disjoint, and the caller's contract excludes
-        // every other reference to their slots.
-        (0..seg_count(len)).map(move |k| (seg_start(k), unsafe { &mut *self.seg_raw(k, len) }))
+    pub(super) unsafe fn block_mut(&self, b: usize) -> impl Iterator<Item = (usize, &mut [Slot])> {
+        // SAFETY: as in `block`; the pieces are disjoint, and the caller's contract excludes every
+        // other reference to their slots.
+        self.block_raw(b)
+            .map(|(at, slots)| (at, unsafe { &mut *slots }))
+    }
+
+    fn block_raw(&self, b: usize) -> impl Iterator<Item = (usize, *mut [Slot])> {
+        let end = ((b + 1) * BLOCK).min(self.len());
+        let mut at = b * BLOCK;
+        std::iter::from_fn(move || {
+            if at >= end {
+                return None;
+            }
+            let (k, off) = locate(at);
+            let n = (seg_cap(k) - off).min(end - at);
+            // In the segment: `off + n <= seg_cap(k)`. Its slots below `len` are initialized.
+            let first = self.seg_base(k).cast::<Slot>().wrapping_add(off);
+            at += n;
+            Some((at - n, std::ptr::slice_from_raw_parts_mut(first, n)))
+        })
     }
 }
 
@@ -366,23 +395,11 @@ impl SlotBits {
         }
     }
 
-    /// The words that hold the bits of the segment that starts at dense slot `start` (a
-    /// `seg_start`): slot `i`'s bit is bit `i & 63` of word `(i >> 6) - (start >> 6)`. Empty for a
-    /// segment past the first 64 slots before a bit in it is set.
+    /// The word that holds the bits of block `b`: slot `i`'s bit is bit `i % BLOCK`. `None` before a
+    /// bit of the block's segment is set.
     #[inline]
-    pub(super) fn segment_words(&self, start: usize) -> &[AtomicU64] {
-        if start < LOW_SLOTS {
-            return std::slice::from_ref(&self.low);
-        }
-        self.words(locate(start).0).unwrap_or(&[])
-    }
-
-    #[inline]
-    fn words(&self, k: usize) -> Option<&[AtomicU64]> {
-        let p = self.table()?[k].load(Ordering::Acquire);
-        // SAFETY: a non-null entry holds `seg_words(k)` words from `alloc_words`, never replaced
-        // and alive until `drop`.
-        (!p.is_null()).then(|| unsafe { std::slice::from_raw_parts(p, seg_words(k)) })
+    pub(super) fn block_word(&self, b: usize) -> Option<&AtomicU64> {
+        self.word(b * BLOCK).map(|(word, _)| word)
     }
 
     /// The word that holds slot `i`'s bit and the bit's mask, or `None` before a bit of its
@@ -394,7 +411,8 @@ impl SlotBits {
         }
         let (k, off) = locate(i);
         let p = self.table()?[k].load(Ordering::Acquire);
-        // SAFETY: as in `words`; `off < seg_cap(k)`, so `off >> 6 < seg_words(k)`.
+        // SAFETY: a non-null entry holds `seg_words(k)` words from `alloc_words`, never replaced and
+        // alive until `drop`; `off < seg_cap(k)`, so `off >> 6 < seg_words(k)`.
         (!p.is_null()).then(|| (unsafe { &*p.add(off >> 6) }, 1u64 << (off & 63)))
     }
 
@@ -429,7 +447,7 @@ impl SlotBits {
                 won
             }
         };
-        // SAFETY: `p` is the installed entry; see `words`.
+        // SAFETY: `p` is the installed entry; see `word`.
         unsafe { std::slice::from_raw_parts(p, seg_words(k)) }
     }
 
@@ -582,7 +600,8 @@ mod tests {
         }
         assert_eq!(slab.iter().count(), 4097);
         // SAFETY: this test is the slab's only user.
-        let seen: Vec<i64> = unsafe { slab.segments_mut() }
+        let seen: Vec<i64> = (0..4097usize.div_ceil(BLOCK))
+            .flat_map(|b| unsafe { slab.block_mut(b) })
             .flat_map(|(start, seg)| {
                 seg.iter()
                     .enumerate()
@@ -645,14 +664,14 @@ mod tests {
         assert!(bits.get(63), "a clear touches one bit");
         assert!(bits.set_owned(5), "slot 5 was clear");
         assert!(!bits.set_owned(5), "slot 5 is set now");
-        let words = bits.segment_words(4096);
-        assert_eq!(words.len(), 4096 / 64);
-        assert_eq!(words[0].load(Ordering::Relaxed), 1);
+        let word = |b: usize| bits.block_word(b).map(|w| w.load(Ordering::Relaxed));
+        assert_eq!(word(4096 / 64), Some(1));
+        assert_eq!(word(8191 / 64), Some(0), "the last word of the segment");
         assert_eq!(
-            bits.segment_words(0).len(),
-            1,
+            word(0),
+            Some(1 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 63),
             "slots [0, 64) share one word"
         );
-        assert!(SlotBits::default().segment_words(64).is_empty());
+        assert!(SlotBits::default().block_word(1).is_none());
     }
 }

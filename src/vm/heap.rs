@@ -1557,6 +1557,38 @@ mod iter_obj_tests {
         );
     }
 
+    /// The block counts match the stack, and each block in use is listed once, after two handles
+    /// allocated, swept and gave their caches back in turns. A block listed twice is swept twice, and
+    /// the second pass frees the live objects whose marks the first one cleared.
+    #[test]
+    fn each_block_in_use_is_listed_once() {
+        let mut a = Heap::new();
+        let mut live: Vec<GcRef> = Vec::new();
+        for round in 0..200usize {
+            // SAFETY: one thread uses both handles.
+            let mut b = unsafe { a.attach() };
+            for i in 0..(round * 37) % 700 {
+                let heap = if i % 3 == 0 { &mut b } else { &mut a };
+                let r = heap.alloc(Obj::BigInt(i as i64));
+                if i % 97 == round % 97 {
+                    live.push(r);
+                }
+            }
+            if round % 2 == 0 {
+                drop(b);
+            }
+            if round % 5 == 0 {
+                live.clear();
+            }
+            live.iter().for_each(|&r| {
+                a.mark(r);
+            });
+            a.sweep();
+            a.core.assert_free_list();
+            assert_eq!(a.live(), live.len(), "round {round}");
+        }
+    }
+
     /// One big live object is a big scan, so it raises the object goal: a 200k list (1.6 MB) allows as
     /// much garbage as it holds, not the 256 objects that its own count of 1 allows.
     #[test]

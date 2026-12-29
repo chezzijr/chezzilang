@@ -1428,6 +1428,33 @@ main()";
     growth_retires_index_until_collect(src, "100 0 100 198\n", 3);
 }
 
+/// A loop that runs after 100k objects died: a sweep skips the empty slots they left. Walking them all
+/// at each of the loop's collections was 204 million slots.
+#[test]
+fn a_loop_after_a_big_list_died_walks_few_slots() {
+    let src = "\
+fn keep() -> int {
+    xs := [\"item number {i} is longer\" for i in 0..100000]
+    return xs.len()
+}
+
+fn main() {
+    n := keep()
+    for i in 0..100000 {
+        s := \"item number {i} is longer\"
+        n += s.len()
+    }
+    print(n)
+}
+main()";
+    let (out, walked) = run_capture_counting(src, &GC_WALKED_SLOTS);
+    assert_eq!(out.expect("runs"), "2788890\n");
+    assert!(
+        (100_000..5_000_000).contains(&walked),
+        "the sweeps walked {walked} slots for 200k strings"
+    );
+}
+
 /// A loop that makes one object per step beside a big live list scans that list a few times, not once
 /// per 256 objects (about 780 times here).
 #[test]
