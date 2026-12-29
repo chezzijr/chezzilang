@@ -532,7 +532,10 @@ impl Checker {
             // A sibling may have pinned `T` to the int (`Pair(1, 2.5)`), so the float note is
             // asked both ways.
             let note = match float_fix_note_join(own, expected) {
-                "" => self.slot_note(expected, own),
+                "" => match self.value_note(arg, expected, own) {
+                    "" if self.fits_unsolved_payload(expected, own) => CARRIER_FIX_NOTE,
+                    note => note,
+                },
                 float => float,
             };
             let note = match self.slot_choice_text(expected, own) {
@@ -547,6 +550,20 @@ impl Checker {
             );
         }
         refined
+    }
+
+    /// Is the plain `own` one `?` away from a carrier slot that still names a type parameter of the
+    /// callee (`[1]` at `List[T]?`)? The parameter is open there, where the caller's own `T` is a
+    /// fixed type. It only picks a note.
+    fn fits_unsolved_payload(&self, expected: &Ty, own: &Ty) -> bool {
+        let open = |t: &Ty| {
+            let Ty::Param(n) = t else { return None };
+            (!self.type_params.contains_key(n)).then_some(Ty::Unknown)
+        };
+        own.carrier_parts().is_none()
+            && expected.carrier_parts().is_some_and(|(_, payload, _)| {
+                self.assignable(&super::tyvar::map_ty(payload, &mut { open }), own)
+            })
     }
 
     /// Trial-check the given closure args (by index into `args`/`decl_tys`) against their declared

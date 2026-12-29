@@ -285,7 +285,7 @@ impl Checker {
                         item.span,
                         format!(
                             "list element: expected {e_s}, found {t_s}{note}{}",
-                            self.slot_note(e, t)
+                            self.value_note(item, e, t)
                         ),
                     );
                 }
@@ -518,7 +518,7 @@ impl Checker {
                             v_expr.span,
                             format!(
                                 "map value: expected {ve_s}, found {vt_s}{}",
-                                self.slot_note(ve, &vt)
+                                self.value_note(v_expr, ve, &vt)
                             ),
                         );
                     }

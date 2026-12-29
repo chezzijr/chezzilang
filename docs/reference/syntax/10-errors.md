@@ -90,8 +90,8 @@ rs: List[int!str] = [?1, !"disk", ?3]   # [1, !disk, 3]
   its scope ends.** A top-level `z := None` is an error; write `z: int? = None`. A local `z := None`
   takes its type from a later use in the same scope (`z = ?5`), and with none it errors at its
   binding line when the scope ends. A literal `None` beside a carrier value joins to that value's
-  optional (`[None, ?7]` is `List[int?]`). No message prints an open type: `a: int = None` is
-  `cannot assign None to variable of type int`.
+  optional (`[None, ?7]` is `List[int?]`). A message names `None` itself, never an open type: `a: int = None`
+  is `cannot assign None to variable of type int`. An unknown element type prints as `?` (`[]` is `List[?]`).
 - **Set elements and map keys** never wrap: no carrier is `Hashable`.
 
 **The success value of a `!E`** is `()`, and it prints `()`:
