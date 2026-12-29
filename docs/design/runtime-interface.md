@@ -47,12 +47,11 @@ it. The 2x rule decides a move too: a row that says "moves" is measured before t
 | module | entries | answer | why |
 |---|---|---|---|
 | `std._fd` | `open` `console` `read` `write` `seek` `close` `is_open` `waits` `has_position` `udp_bind` `recv_from` `send_to` `recv` `send` `accept` `connect` `connect_done` `connect_unix` `listen` `listen_unix` `set_nodelay` `set_keepalive` `close_write` `local_addr` `peer_addr` `resolve` | stays | OS; the parts the other types stand on |
-| `std._fd` | `process_spawn` `process_id` `process_ended` `process_signal` | stays | OS. A process is an `Fd` too, and `process_spawn` gives four: the process and our ends of its pipes |
+| `std._fd` | `process_spawn` `process_spawn_shared` `process_id` `process_ended` `process_signal` | stays | OS. A process is an `Fd` too, and `process_spawn` gives four: the process and our ends of its pipes. A child of `process_spawn_shared` has the program's own streams |
 | `std._fd` | `borrow` `ready` | stays | OS: a duplicate of an fd that a C library owns, and a wait on it (`ffi.wait_readable`) |
 | `std._fd` | `utf8_prefix` | stays | a loop over the bytes of each text read that ends inside a character |
 | `std._signal` | `open` `ignore` `reset` `send` | stays | OS; `open` gives an `Fd` |
 | `std.net` | `resolve` | stays | OS (`getaddrinfo` of a host with no port) |
-| `std.process` | `cmd` `_run` `_run_args` `_call` `run_bytes` `run_args_bytes` | moves | `_fd.process_spawn`, read both pipes, wait. `_call` shares the terminal, so `process_spawn` needs a mode for it |
 | `std.time` | `now_ms` `monotonic` | stays | OS clock |
 | `std.time` | `sleep_ms` `_fire_at` | stays | scheduler. A timer made of a task and a sleep cost at least 65x the CPU and 39x the memory |
 | `std.time` | `now` `format` | moves | arithmetic on `now_ms` and on a date |
@@ -70,7 +69,7 @@ it. The 2x rule decides a move too: a row that says "moves" is measured before t
 | `std.os` | `args` `env` `environ` `setenv` `unsetenv` `_getcwd` `_chdir` `exit` `getpid` `getppid` `uid` `gid` `username` `platform` `hostname` `cpu_count` | stays | OS, or the run's own arguments and environment |
 | `std.os` | `home_dir` `_temp_dir` | moves | `env("HOME")`, `env("TMPDIR")`. The second reads bytes, `env` gives text |
 | `std.os` | `_which` | moves | a split and a loop; needs one new part, `access(2)` |
-| `std._request` | `send` `start` | stays | the HTTP and TLS crate: one call that holds both bodies, one that streams them over two pipes |
+| `std._request` | `send` `finish` `start` | stays | the HTTP and TLS crate: a request that holds both bodies, and one that streams them over two pipes. A thread runs it, and the program waits on an `Fd` |
 | `std.crypto` | `secure_bytes` | stays | OS random source |
 | `std.crypto` | `ct_eq` `pbkdf2_sha256` `argon2id` `argon2id_verify` `aead_seal` `aead_open` | stays | constant time, checked crates |
 | `std.crypto` | `sha256` `sha256_bytes` `sha1` `sha1_bytes` `sha512` `sha512_bytes` `md5` `hmac_sha256` | measure | a loop over bytes; expected to stay |
@@ -98,7 +97,7 @@ compiles to its own op: **stays**, it builds and walks heap values, one call per
 | type | answer | why |
 |---|---|---|
 | `Fd` (`std._fd`) | stays | the one OS handle: a file, a socket, a pipe, a child process or a duplicate of a C library's fd; it has no methods. `File`, `Socket`, `Listener`, `UdpSocket` and `Child` are plain structs over it |
-| `ProcResult`, `Match`, `FileInfo` | moves | they hold fields only. A plain struct is enough once a native can fill one |
+| `Match`, `FileInfo` | moves | they hold fields only. A plain struct is enough once a native can fill one |
 | `Shared`, `RwShared`, `Atomic`, `AtomicInt` (`std.concurrency`), `Channel` | stays | scheduler and memory order. A `Shared` made of a spin lock in Chezzi cost 2.8x |
 | `ptr` (`std.ffi`) | stays | raw memory |
 | `List`, `Map`, `Set`, `str`, `bytes`, `bytearray`, `int`, `float`, `bool` | stays | data in the GC heap |
@@ -107,7 +106,7 @@ compiles to its own op: **stays**, it builds and walks heap values, one call per
 ## 5. Order of the next moves
 
 1. Stdin as an `Fd`, then `std.io`'s own functions.
-2. The rows of `std.process`, `std.fs`, `std.os`, `std.time`, `std.uuid` and `std.encoding` that say "moves".
+2. The rows of `std.fs`, `std.os`, `std.time`, `std.uuid` and `std.encoding` that say "moves".
    Each is small and needs no other.
 
 ## 6. Speed of the parts that moved
@@ -138,3 +137,15 @@ median of 5 runs, both binaries in turn.
 | 5,000 HTTP requests | 1.17x |
 | 200 MB from a child | 0.15x (2.52 s before, 0.37 s after) |
 | 1,000,000 lines from a child | 0.52x (2.49 s before, 1.30 s after) |
+
+The same against `05c755ba`, wall time, both binaries in turn, for the calls that a cancel can end
+(2026-12-28; the mean of 8 runs for `request.get`, of 6 for `std.process`):
+
+| case | before | now |
+|---|---|---|
+| `request.get`, a small answer on a kept connection | 153 us | 166 us (1.09x) |
+| `request.get`, 60 MB | 76 ms | 69 ms |
+| `process.run_args("true", [])` | 609 us | 680 us (1.12x) |
+| `process.cmd("true")`, `process.call("true")` | 1608 us, 633 us | 1.0x, 1.02x |
+| `process.run_args`, 60 MB of output | 50 ms | 233 ms (accepted: the bytes pass through Chezzi) |
+| `import std.process` | 58.5 ms | 55.5 ms |

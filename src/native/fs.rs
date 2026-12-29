@@ -1096,8 +1096,7 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     // it was written), so until 2026-08-05 they ran INLINE and pinned a core M:N worker for their
     // syscalls — `walk` for a whole tree walk. Off-heap-safe like their siblings: `arg_path` reads
     // `Host::arg_bytes`, and the returns are primitive `NativeRet`s already crossed by members that
-    // offload today (`_list_dir` returns the same `Ok(List([Bytes…]))`; `process::run`/`run_args` the
-    // same `Ok(Struct{…})`). Neither touches the heap, stdio or os state during the call.
+    // offload today (`_list_dir` returns the same `Ok(List([Bytes…]))`). Neither touches the heap, stdio or os state during the call.
     ("_stat", stat, Kind::Blocking),
     ("_walk", walk, Kind::Blocking),
     ("_canonicalize", canonicalize, Kind::Blocking),

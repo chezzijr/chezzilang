@@ -61,12 +61,13 @@ pub(super) enum WaitSpec {
     Wait { deadline: bool, has_send: bool },
     /// `time.sleep_ms` (`Kind::TimedWait`)
     Sleep,
-    /// an off-heap blocking native: `std.fs`, `std.request`, `std.process` (`Kind::Blocking`)
+    /// an off-heap blocking native: `std.fs`, `io.read_file` (`Kind::Blocking`)
     Offload,
     /// a host fd wait: a stdin read (`Kind::HostWait`), or an `Fd` syscall on a FIFO, a
     /// pipe or a device (it waits without end for the party on the other end)
     HostFd,
-    /// an `Fd` that is not ready: a socket's `accept`/`recv`/`send`/`connect_done`
+    /// an `Fd` that is not ready: a socket's `accept`/`recv`/`send`/`connect_done`, a pipe, a child, the
+    /// answer to a request
     Socket,
     /// a `Shared`/`RwShared` update-guard acquire
     Guard,

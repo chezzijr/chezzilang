@@ -24,6 +24,11 @@ static EXEC_MEM_CAP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 use crate::test_support::TmpDir;
 
+#[path = "../../tests/support/host_call.rs"]
+mod host_call;
+
+use host_call::HOST_CALL;
+
 #[test]
 fn b4_happy_path_all_pass() {
     let d = TmpDir::new();
@@ -1555,7 +1560,7 @@ fn a_test_that_overran_inside_an_uninterruptible_blocking_native_reports_timed_o
     let d = TmpDir::new();
     let f = d.write(
         "blockingoverrun_test.chz",
-        "import std.process\ntest fn t() {\n    _ := process.cmd(\"sleep 1\")\n}\n",
+        &format!("import std.io\nimport std.process\ntest fn t() {{\n    host_call(\"1\")\n}}\n{HOST_CALL}"),
     );
     {
         let report = run_tests_timed(&f, 0, 300);
@@ -1596,7 +1601,7 @@ fn the_post_hoc_timeout_check_only_upgrades_an_over_cap_pass() {
 
     let slow = d.write(
         "slowuncapped_test.chz",
-        "import std.process\ntest fn t() {\n    _ := process.cmd(\"sleep 1\")\n}\n",
+        &format!("import std.io\nimport std.process\ntest fn t() {{\n    host_call(\"1\")\n}}\n{HOST_CALL}"),
     );
     let r = run_tests_timed(&slow, 0, 0);
     assert!(
@@ -1607,7 +1612,7 @@ fn the_post_hoc_timeout_check_only_upgrades_an_over_cap_pass() {
 
     let slow_fail = d.write(
             "slowfail_test.chz",
-            "import std.process\ntest fn t() {\n    _ := process.cmd(\"sleep 1\")\n    assert false, \"boom\"\n}\n",
+            &format!("import std.io\nimport std.process\ntest fn t() {{\n    host_call(\"1\")\n    assert false, \"boom\"\n}}\n{HOST_CALL}"),
         );
     let r = run_tests_timed(&slow_fail, 0, 300);
     assert!(
@@ -1826,25 +1831,28 @@ fn a_netpoller_aborted_task_still_runs_its_defers() {
 /// `docs/reference/syntax/11-testing-and-entry.md`). This reverses W7-60 (`919cd9d6`), whose join
 /// left at the deadline (509 ms) and freed the job unrun.
 ///
-/// **`process.run` is the point, not a detail.** It has no cancellation checkpoint until it
-/// returns (generated `std.process` docs), so only the join's wait can end the test before
+/// **[`HOST_CALL`] is the point, not a detail.** It has no cancellation checkpoint until it
+/// returns, so only the join's wait can end the test before
 /// it. The job's `defer` runs after the call returns, so its line in the report shows the join
-/// waited. Kept SHORT (`sleep 2`): the test waits the child out.
+/// waited. Kept SHORT (2 s): the test waits the call out.
 #[test]
 fn timeout_join_waits_out_a_job_in_a_host_call() {
     let d = TmpDir::new();
     let f = d.write(
         "joinnocp_test.chz",
-        "import Executor from std.concurrency.executor\n\
+        &format!(
+            "import Executor from std.concurrency.executor\n\
+             import std.io\n\
              import std.process\n\
-             fn uninterruptible() {\n    \
+             fn uninterruptible() {{\n    \
                  defer: print(\"job defer\")\n    \
-                 _ := recover: process.run(\"sleep 2\")\n}\n\
-             test fn t() {\n    \
+                 _ := recover: host_call(\"2\")\n}}\n\
+             test fn t() {{\n    \
                  ex := Executor.new(1)\n    \
                  _ := ex.submit(fn(_): uninterruptible())\n    \
                  ex.shutdown()\n    \
-                 assert true\n}\n",
+                 assert true\n}}\n{HOST_CALL}"
+        ),
     );
     let (text, passed) = run_tests_timed_watchdog("joinnocp_test.chz", &f, 500);
     assert!(!passed, "report:\n{text}");
@@ -1873,21 +1881,24 @@ fn a_finished_jobs_output_survives_a_timeout_bail() {
     let d = TmpDir::new();
     let f = d.write(
         "bailflush_test.chz",
-        "import Executor from std.concurrency.executor\n\
+        &format!(
+            "import Executor from std.concurrency.executor\n\
+             import std.io\n\
              import std.process\n\
              import std.time\n\
-             fn quick() {\n    \
-                 print(\"QUICK DONE\")\n}\n\
-             fn slow() {\n    \
-                 r := recover: process.run(\"sleep 2\")\n}\n\
-             test fn t() {\n    \
+             fn quick() {{\n    \
+                 print(\"QUICK DONE\")\n}}\n\
+             fn slow() {{\n    \
+                 r := recover: host_call(\"2\")\n}}\n\
+             test fn t() {{\n    \
                  print(\"BODY OUT\")\n    \
                  ex := Executor.new(1)\n    \
                  ex.submit(fn(_): quick())\n    \
                  time.sleep_ms(150)\n    \
                  ex.submit(fn(_): slow())\n    \
                  ex.shutdown()\n    \
-                 assert true\n}\n",
+                 assert true\n}}\n{HOST_CALL}"
+        ),
     );
     let (text, passed) = run_tests_timed_watchdog("bailflush_test.chz", &f, 500);
     assert!(!passed, "report:\n{text}");
@@ -1912,8 +1923,7 @@ fn a_finished_jobs_output_survives_a_timeout_bail() {
 /// `--timeout=300` run reported TIMED-OUT. The executor is already `shut`, so
 /// `drain_live_executors` never revisits it — the bail is the last chance to ask.
 ///
-/// The first `process.run` is deliberately uninterruptible (it has no checkpoint, so it runs to
-/// completion either way — that ceiling is the std.process contract's, not this rung's); the assertion is
+/// The first call is deliberately uninterruptible ([`HOST_CALL`] runs to completion either way); the assertion is
 /// about the SECOND one, which must never start.
 #[test]
 fn a_bailed_join_stops_its_jobs_from_starting_new_work() {
@@ -1923,22 +1933,23 @@ fn a_bailed_join_stops_its_jobs_from_starting_new_work() {
         "bailcancel_test.chz",
         &format!(
             "import Executor from std.concurrency.executor\n\
+                 import std.io\n\
                  import std.process\n\
                  fn two_blocking() {{\n    \
-                     r1 := recover: process.run(\"sleep 1\")\n    \
+                     r1 := recover: host_call(\"1\")\n    \
                      r2 := recover: process.run(\"touch {}\")\n}}\n\
                  test fn t() {{\n    \
                      ex := Executor.new(1)\n    \
                      ex.submit(fn(_): two_blocking())\n    \
                      ex.shutdown()\n    \
-                     assert true\n}}\n",
+                     assert true\n}}\n{HOST_CALL}",
             marker.display()
         ),
     );
     let (text, passed) = run_tests_timed_watchdog("bailcancel_test.chz", &f, 300);
     assert!(!passed, "report:\n{text}");
     assert!(text.contains("TIMED-OUT t"), "report:\n{text}");
-    // Outlive the first (uninterruptible) `sleep 1`, so the second call would have had time to run.
+    // Outlive the first (uninterruptible) call of 1 s, so the second call would have had time to run.
     std::thread::sleep(std::time::Duration::from_millis(2500));
     assert!(
         !marker.exists(),

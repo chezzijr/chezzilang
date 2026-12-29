@@ -3,6 +3,56 @@
 
 use super::*;
 
+/// Small functions and methods that give a `T?` or a `T!`: `opt`, `res`, the method `one` of one struct, and
+/// `two` of two structs. Each fails in one of four steps.
+const CALLS: &str = "\
+protocol Two {
+    fn two(self, i: int) -> int!str
+}
+
+struct A(Two) {
+    n: int
+
+    fn one(self, i: int) -> int? {
+        if i % 4 == self.n { return None }
+        return ?i
+    }
+
+    fn two(self, i: int) -> int!str {
+        if i % 4 == self.n { return !\"a\" }
+        return ?(i + 1)
+    }
+}
+
+struct B(Two) {
+    n: int
+
+    fn two(self, i: int) -> int!str {
+        x := i * 2
+        self.n += 1
+        return ?x
+    }
+}
+
+fn opt(i: int) -> int? {
+    if i % 4 == 3 { return None }
+    return ?i
+}
+
+fn res(i: int) -> int!str {
+    if i % 4 == 3 { return !\"odd\" }
+    return ?i
+}
+
+fn pick(i: int) -> int? {
+    return match i % 3 {
+        0: None
+        1: ?i
+        _: ?(i * 2)
+    }
+}
+";
+
 /// How often a frame left compiled code for the interpreter.
 fn exits(src: &str) -> usize {
     let (vm, _) = both(src);
@@ -132,6 +182,91 @@ fn an_option_read_at_once_is_never_allocated() {
     );
 }
 
+/// The result of an inlined call that is read at once. An `Err` is made on the heap first, so the rows with
+/// one have only good results.
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn a_carrier_of_an_inlined_call_is_never_allocated() {
+    makes_none(
+        CALLS,
+        "a := A(3)\n    b := B(0)",
+        &[
+            "t += opt(i) ?? 7",
+            "match opt(i) {\n            ?v { t += v }\n            None { t += 1 }\n        }",
+            "v := opt(i * 4) else { return None }\n        t += v",
+            "t += opt(i * 4)?",
+            "t += res(i * 4) ?? 7",
+            "match res(i * 4) {\n            ?v { t += v }\n            !e { t += 1 }\n        }",
+            "t += a.one(i) ?? 7",
+            "t += a.one(i * 4)?",
+            "t += a.two(i * 4) ?? 7",
+            "t += b.two(i) ?? 7",
+            "t = t + (opt(i) ?? 1) * (a.one(i + 1) ?? 2)",
+            "t += pick(i) ?? 5",
+        ],
+    );
+}
+
+/// Two receivers of one site whose results are no one carrier: the result is a real value.
+#[test]
+fn a_call_that_gives_another_value() {
+    for (ret, value) in [("int", "k + 1"), ("int!str", "?(k + 1)"), ("int?", "None")] {
+        let src = format!(
+            "\
+struct X {{
+    n: int
+
+    fn f(self, k: int) -> int? {{ return ?(k + self.n) }}
+}}
+
+struct Y {{
+    n: int
+
+    fn f(self, k: int) -> {ret} {{ return {value} }}
+}}
+
+fn call(x, k: int) {{
+    r := x.f(k)
+    return r
+}}
+
+fn passed(k: int, o) {{
+    if k % 2 == 0 {{ return o }}
+    return ?k
+}}
+
+fn main() {{
+    i := 0
+    while i < 8 {{
+        print(call(X(1), i), call(Y(1), i))
+        r := passed(i, i)
+        q := passed(i, None)
+        print(r, q)
+        i += 1
+    }}
+}}
+
+main()
+"
+        );
+        both(&src);
+    }
+}
+
+/// A body whose check fails leaves for that call only: the frame goes back in right after it.
+#[test]
+fn the_frame_goes_back_in_after_an_inlined_call_that_leaves() {
+    let src = looped(
+        "fn at(xs: List[int], d: int) -> int? {\n    x := xs[0] + d\n    return ?(x % 10)\n}",
+        "xs := [1]\n    big := [9223372036854775806, 1]",
+        "t += 1 + (at(if i % 3 == 0: big else: xs, 1) ?? 0)",
+    );
+    let (vm, _) = both(&src);
+    let (_, _, bails, back_edges) = counters(&vm);
+    assert!(bails > 30_000, "{bails} deopts");
+    assert!(back_edges < 10, "{back_edges} loop steps ended interpreted");
+}
+
 const TYPES: &str = "\
 struct P {
     x: int
@@ -220,6 +355,25 @@ fn the_virtual_grid() {
             "e := E.Zero",
             "match e {\n E.Zero { t += 1 }\n _ { t += 2 }\n }",
         ),
+        ("o := opt(i)", "t += o ?? 5"),
+        (
+            "o := a.one(i)",
+            "match o {\n ?v { t += v }\n None { t += 1 }\n }",
+        ),
+        ("o := opt(i * 4)", "t += o?"),
+        ("o := opt(i)", "t += o?"),
+        ("o := a.one(i)", "t += o?"),
+        ("o := pick(i)", "t += o ?? 5"),
+        ("o := opt(i)", "t += show(o)"),
+        (
+            "o := res(i)",
+            "match o {\n ?v { t += v }\n !e { t += e.len() }\n }",
+        ),
+        ("o := res(i)", "t += o ?? 5"),
+        ("o := a.two(i)", "t += o ?? 5"),
+        ("o := r2(a, i)", "t += o + r2(b, i) + b.n"),
+        ("o := a.two(i)", "t += show(o)"),
+        ("o := opt(i * 461168601842738790)", "t += (o ?? 5) % 7"),
         ("p := P(i, 2)", "t += p.x * p.y"),
         ("p := P(i, 2)\n q := p", "q.x += 3\n t += p.x"),
         ("p := P(i, 2)\n q := p\n q.y = 9", "t += p.y + q.x"),
@@ -240,8 +394,23 @@ fn the_virtual_grid() {
             let src = format!(
                 "\
 {TYPES}
+{CALLS}
 fn any(x) {{
     return x
+}}
+
+fn r2(x: Two, i: int) -> int {{
+    t := 100 + (x.two(i) ?? 5)
+    match x.two(i) {{
+        ?v {{ t += v }}
+        !e {{ t += 7 }}
+    }}
+    return t
+}}
+
+fn show(o) -> int {{
+    print(o)
+    return 1
 }}
 
 fn r0(x: int) -> int {{
@@ -257,6 +426,8 @@ fn go(n: int) -> int? {{
     m := {{0: 7, 1: 8, 5: 9}}
     s := {{\"k0\": 1, \"k1\": 2}}
     l := [3, 4]
+    a := A(3)
+    b := B(0)
     t := 0
     i := 0
     while i < n {{
@@ -525,6 +696,46 @@ main()
     assert_eq!(compiled, String::from_utf8(out).unwrap());
 }
 
+/// The same for 80 inlined calls that give a carrier: their ways out and their helpers take no native stack
+/// each.
+#[test]
+fn inlined_carriers_share_native_stack() {
+    let mut body = String::new();
+    for k in 0..80 {
+        body += &format!("    s = s + (opt(a, {k}) ?? n) + (res(xs, a) ?? n)\n");
+    }
+    let src = format!(
+        "\
+fn opt(a: int, k: int) -> int? {{
+    if a == k {{ return None }}
+    return ?k
+}}
+
+fn res(xs: List[int], a: int) -> int!str {{
+    if a >= xs.len() {{ return !\"end\" }}
+    return ?xs[a]
+}}
+
+fn rec(n: int, a: int, xs: List[int]) -> int {{
+    s := a
+{body}    if n == 0 {{
+        return s
+    }}
+    return s % 7 + rec(n - 1, a, xs)
+}}
+
+fn main() {{
+    print(rec(300, 1, [4, 5]))
+}}
+
+main()
+"
+    );
+    let (out, _, _) = run(&src, false);
+    let compiled = crate::vm::run_capture_on_stack(&src, 8 << 20).unwrap();
+    assert_eq!(compiled, String::from_utf8(out).unwrap());
+}
+
 /// `cargo test -p chezzi-vm --features jit the_virtual_table -- --ignored --nocapture`: how many places in
 /// the repo's own programs make a virtual object, and why the others make a real one.
 #[test]
@@ -545,7 +756,13 @@ fn the_virtual_table() {
                     Op::NewEnum { .. } => "enum",
                     Op::NewStruct(..) => "struct",
                     Op::NewTuple(_) => "tuple",
-                    op if is_get_read_at_once(program, op, proto.code.get(ip + 1)) => "get",
+                    op if read_at_once(program, op, proto.code.get(ip + 1)).is_some() => {
+                        if is_inlined(program, op) {
+                            "call"
+                        } else {
+                            "get"
+                        }
+                    }
                     _ => continue,
                 };
                 let line = proto.lines[ip];

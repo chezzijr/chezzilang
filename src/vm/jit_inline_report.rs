@@ -48,11 +48,13 @@ fn classify(program: &Program, pid: ProtoId, argc: usize) -> Result<Level, Reaso
             let mut ips: Vec<usize> = reachable_ips(proto).into_iter().flatten().collect();
             ips.sort_unstable();
             let refused = ips.iter().map(|&ip| &proto.code[ip]);
-            let mut names = refused.filter(|op| effect(op).is_none()).map(|op| {
-                let name = format!("{op:?}");
-                let name = name.split([' ', '(', '{']).next().unwrap_or_default();
-                name.to_string()
-            });
+            let mut names = refused
+                .filter(|op| body_effect(program, op).is_none())
+                .map(|op| {
+                    let name = format!("{op:?}");
+                    let name = name.split([' ', '(', '{']).next().unwrap_or_default();
+                    name.to_string()
+                });
             let first = names.next().unwrap_or_default();
             let calls = std::iter::once(first.clone()).chain(names).any(|name| {
                 ["Call", "Spawn", "Defer"]
@@ -128,6 +130,22 @@ fn write_then_check(p: P, k: int) {
 fn generates(a: int) -> Iterator[int] { yield a }
 fn default(a: int, b: int = 1) -> int { return a + b }
 fn text(a: int) -> str { return \"x\" }
+fn built(a: int) -> str { return \"x{a}\" }
+fn option(a: int) -> int? { return ?a }
+fn error(a: int) -> int!str { return !\"no\" }
+fn item(xs: List[int]) -> int { return xs[xs.len() - 1] }
+fn write_then_item(p: P, xs: List[int]) -> int {
+    p.n = 1
+    return xs[0]
+}
+fn write_then_option(p: P) -> int? {
+    p.n = 1
+    return ?1
+}
+fn write_then_field(p: P) -> int? {
+    p.n = 1
+    return ?p.n
+}
 ";
     let program = crate::compiler::compile_source(src).expect("compiles");
     let rows = [
@@ -146,7 +164,22 @@ fn text(a: int) -> str { return \"x\" }
         ),
         ("generates", 1, Err(Reason::Other(Refusal::Generator))),
         ("default", 1, Err(Reason::Other(Refusal::ArgCount))),
-        ("text", 1, Err(Reason::Op("ConstStr".into()))),
+        ("text", 1, Ok(Level::Straight)),
+        ("built", 1, Err(Reason::Op("ToStr".into()))),
+        ("option", 1, Ok(Level::Straight)),
+        ("error", 1, Ok(Level::Straight)),
+        ("item", 1, Ok(Level::Straight)),
+        (
+            "write_then_item",
+            2,
+            Err(Reason::Other(Refusal::WriteBeforeCheck)),
+        ),
+        ("write_then_option", 1, Ok(Level::Write)),
+        (
+            "write_then_field",
+            1,
+            Err(Reason::Other(Refusal::WriteBeforeCheck)),
+        ),
     ];
     for (name, argc, want) in rows {
         let pid = program.protos.iter().position(|p| p.name == name);

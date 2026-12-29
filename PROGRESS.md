@@ -55,13 +55,10 @@ a default build, and `--no-default-features` builds without the JIT.
 
 Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
 
-1. **JIT: inline small functions that return `T?` or `T!`, with no object for the result** (no plan yet; owner,
-   2026-12-28). In the examples 38% of the enum objects are returned and then only
-   read: [`value-structs.md`](docs/design/value-structs.md) §5.
-2. **Stdin as an `Fd`** (no plan yet), then `std.io`'s own functions. `File`, the sockets and `Child` are Chezzi code
+1. **Stdin as an `Fd`** (no plan yet), then `std.io`'s own functions. `File`, the sockets and `Child` are Chezzi code
    over `Fd` since 2026-12-27, and `std.ffi` waits for the fd of a C library since 2026-12-28. The rest of `std._fd`
    stays internal (owner, 2026-12-28). The order of all moves: [`runtime-interface.md`](docs/design/runtime-interface.md) §5.
-3. **Startup cost of std imports** (no plan yet). Every struct and protocol default of an imported native std module
+2. **Startup cost of std imports** (no plan yet). Every struct and protocol default of an imported native std module
    is checked and compiled, used or not: the skip rule (`resolver::unreached_std_fns`) covers functions of plain
    std modules only. The stream types made it worse. Instructions of a small program, 2026-12-26:
 
@@ -75,11 +72,11 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
    | `std.http` | 110 M | 146 M |
 
    Again on 2026-12-28: none 45 M, `std.io` 118 M, `std.http` 266 M, and `std.request` 233 M (49 M before it had
-   streams; 26 ms became 93 ms on a busy box).
+   streams; 26 ms became 93 ms on a busy box). `std.process` 176 M (187 M before it moved to Chezzi).
 
    First step: let the rule cover structs, protocol defaults and native std modules. After that: cache the
    check and the compile of std (parsing is already done at build time, `crates/chezzi-native/build.rs`).
-4. **Byte streams, the next parts** ([`stdlib-gaps.md`](docs/design/stdlib-gaps.md) §1.1): gzip and hash streams, CSV
+3. **Byte streams, the next parts** ([`stdlib-gaps.md`](docs/design/stdlib-gaps.md) §1.1): gzip and hash streams, CSV
    rows, tar. HTTP bodies are streams since 2026-12-28 (`request.stream`). Known limits of part 1:
    - `io.read_line()` hands its worker over on each call, 70 us at 28 workers. `io.stdin().lines()` takes a line that is
      in the buffer without that (`_buffered_line`); `read_line` can do the same.
@@ -87,10 +84,10 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
    - `limit(n)` trusts a user `Reader` that gives more than `n` bytes.
    - A broken stdout ends the program; `copy_to(io.stdout())` cannot give it as an error.
    - A line that is not UTF-8 in `BufReader.lines()` gives an error position inside `std.io` first.
-5. **Grammar vs parser** (`owners.md` DUPLICATE): `cargo test conformance` compares accept and reject only.
-6. **Wave 24 leftovers.** F3 Q4: a full module path hidden by a binder is judged in the checker alone. F8, the numeral
+4. **Grammar vs parser** (`owners.md` DUPLICATE): `cargo test conformance` compares accept and reject only.
+5. **Wave 24 leftovers.** F3 Q4: a full module path hidden by a binder is judged in the checker alone. F8, the numeral
    grammar, waits for the owner's answers below. Report: `~/.claude/plans/2026-11-09-bug-hunt-w24/report.md`.
-7. **U5 sibling gaps** (the rest of TICKET-265, builtin types and protocols).
+6. **U5 sibling gaps** (the rest of TICKET-265, builtin types and protocols).
 
 ### Known bugs
 
@@ -185,10 +182,6 @@ bench than predicted.
 
 ## Later
 
-- **M25, killable subprocesses** (design written 2026-08-12, not implemented). Cancellation is
-  cooperative, so a task inside `process.cmd("sleep 5")` ignores a sibling fault, `os.exit` and
-  `chezzi test --timeout=500` for about 5 s. The change applies to `std.process` only. Design:
-  [`docs/design/killable-subprocess.md`](docs/design/killable-subprocess.md).
 - **Bug discovery:** a cargo-fuzz parser target, Miri and sanitizers, proptest, metamorphic tests.
   Plan: [`docs/contributing/bug-discovery.md`](docs/contributing/bug-discovery.md).
 - **Stdlib gaps:** the binary-carrier standard and the open surface list (sync primitives, data

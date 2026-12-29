@@ -1,0 +1,135 @@
+# tests/chz/spec/jit_option_fn_test.chz: a small function or method that gives a `T?` or a `T!` runs as its body
+# in a hot caller (`src/vm/jit_inline.rs`), and a result that is read at once makes no heap object. The values are
+# literals, and each loop is long enough to be compiled.
+
+struct Toks {
+    items: List[int]
+    pos: int
+
+    fn peek(self) -> int? {
+        if self.pos >= self.items.len() { return None }
+        return ?self.items[self.pos]
+    }
+
+    fn take(self) -> int? {
+        if self.pos >= self.items.len() { return None }
+        self.pos += 1
+        return ?self.items.len()
+    }
+}
+
+struct Upto {
+    n: int
+    end: int
+
+    fn step(self) -> int? {
+        if self.n >= self.end { return None }
+        self.n += 1
+        return ?self.n
+    }
+}
+
+fn even(i: int) -> int? {
+    if i % 2 == 1 { return None }
+    return ?i
+}
+
+fn small(i: int) -> int!str {
+    if i > 2990 { return !"too big" }
+    return ?i
+}
+
+fn share(i: int, n: int) -> int? {
+    return ?(i / n)
+}
+
+test fn a_default_and_a_match() {
+    t := 0
+    u := 0
+    for i in 0..3000 {
+        t += even(i) ?? 1
+        match small(i) {
+            ?v { u += v }
+            !e { u += e.len() }
+        }
+    }
+    assert t == 2250000
+    assert u == 4471608
+}
+
+fn first_bad(n: int) -> int!str {
+    t := 0
+    for i in 0..n {
+        t += small(i)?
+    }
+    return ?t
+}
+
+fn first_odd(xs: List[int]) -> int? {
+    t := 0
+    for x in xs {
+        t += even(x)?
+    }
+    return ?t
+}
+
+test fn a_try_on_success_and_on_failure() {
+    assert first_bad(2991) == ?4471545
+    assert first_bad(3000) == !"too big"
+    assert first_odd([0, 2, 4].repeat(1000)) == ?6000
+    assert first_odd([0, 2, 4].repeat(1000) + [5]) == None
+}
+
+test fn a_method_that_writes_runs_once_per_call() {
+    it := Upto(0, 3000)
+    t := 0
+    calls := 0
+    while true {
+        v := it.step() else { break }
+        t += v
+        calls += 1
+        assert it.n == calls
+    }
+    assert t == 4501500
+    assert calls == 3000
+}
+
+test fn peek_and_take_on_a_list() {
+    p := Toks([1, 2, 3].repeat(1000), 0)
+    t := 0
+    while true {
+        v := p.peek() else { break }
+        t += v
+        assert p.take() == ?3000
+    }
+    assert t == 6000
+    assert p.peek() == None
+}
+
+test fn a_fault_in_the_body_is_caught_by_the_caller() {
+    t := 0
+    faults := 0
+    for i in 0..3000 {
+        r := recover: share(6, i % 4) ?? 0
+        match r {
+            ?v { t += v }
+            !e { faults += 1 }
+        }
+    }
+    assert t == 8250
+    assert faults == 750
+}
+
+test fn a_result_that_leaves_is_a_value() {
+    all: List[int?] = []
+    for i in 0..3000 {
+        r := even(i)
+        all.push(r)
+    }
+    assert all[2] == ?2
+    assert all[3] == None
+    assert "{all[4]}{small(2999)}" == "4!too big"
+    ch := Channel[int?](1)
+    ch.send(even(8))
+    assert ch.recv() == ?(?8)
+}

@@ -117,8 +117,10 @@ Each stage lands with failing-then-green tests and gc-stress, and is measured ag
   places. Sites that need no object now, of all such sites in `std`, `examples` and `benches/chz` (without
   `virtual_obj`, the bench written for this): `m.get(k)` read at once 23 of 23, enum 3 of 1,137, struct 3 of 662,
   tuple 5 of 76. The JIT refuses an object that is stored, passed, returned, or alive across a call or a loop step,
-  and most sites do one of these. The next step is to inline small functions that return `T?` or `T!`, with no object
-  for the result. Stages 1-3 below stay unbuilt: they are about structs that live longer or sit in a container.
+  and most sites do one of these. Since 2026-12-29 the result of an inlined function that returns `T?` or `T!` has no
+  object either: 24 call sites (20 in the examples, 4 in the bench written for it, none in `std`). It does not reach the
+  38% "returned" enums of the table: 1,162 of those 1,712 come from the two echo servers, whose functions are too big to
+  inline. Stages 1-3 below stay unbuilt: they are about structs that live longer or sit in a container.
 - **Stage 1: frame arena (3b-i).** Smallest blast radius; perf plus some memory.
 - **Stage 2: inline `List[P]`, read-mostly (3b-ii).** Lists whose elements are never aliased out and
   mutated; copy-on-read where safe, boxed `List` otherwise.
@@ -150,8 +152,9 @@ Each stage lands with failing-then-green tests and gc-stress, and is measured ag
 
 ## 8. Recommendation
 
-Stage 0 is done, and the JIT makes no object for a value that is only read near where it was made (§5). Reassess
-stages 1-3 after small functions that return `T?` or `T!` are inlined. Until then keep the 55% already won, land the
+Stage 0 is done, and the JIT makes no object for a value that is only read near where it was made (§5). The same
+holds for the result of a small function that returns `T?` or `T!`. Both reach few sites, and neither helps structs in a
+container, which is what stages 1-3 are about; nothing measured so far asks for them. So keep the 55% already won, land the
 OS-return lever, and close the memory track: 2.2× Go on an all-structs benchmark is acceptable, and the single-object
 benches in `benchmarks.md` sit near 1.0× Go.
 

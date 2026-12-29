@@ -1,5 +1,5 @@
-//! An inline-int key found in a map or a set by plain loads (`feature = "jit"`). A child of `jit.rs`: it
-//! lowers ops on [`Lower`].
+//! An inline-int key found in a map or a set, and the length of a list, by plain loads (`feature = "jit"`).
+//! A child of `jit.rs`: it lowers ops on [`Lower`].
 //!
 //! The search is `Table::candidates` (`vm/map_data.rs`) for one key: the hash of an int
 //! (`Vm::scalar_hash`), the first slot and tag (`map_data::place`), then a linear probe. It gives up, and
@@ -8,7 +8,7 @@
 //! No address outlives its op (see `vm/jit_access.rs`).
 
 use super::*;
-use crate::base::builtin_method::{MapMethod, SetMethod};
+use crate::base::builtin_method::{ListMethod, MapMethod, SetMethod};
 use crate::base::method_table::{MethodEntry, MethodId, MethodRow, NativeArm};
 use crate::base::op::VID_SOME;
 use crate::vm::jit_layout::TableLayout;
@@ -16,19 +16,27 @@ use crate::vm::map_data::{IndexSlot, POS_BITS, POS_MASK, SPREAD, TAG_BITS};
 use crate::vm::rvec::RVec;
 use cranelift_codegen::ir::Value as Word;
 
-/// What a call of a builtin method on a map or a set asks of the search.
+/// A call of a builtin method that plain loads answer.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Lookup {
+    /// A search of a map or a set.
     Contains,
+    /// A search of a map.
     Get,
+    /// The length of a list.
+    Len,
 }
 
-/// The search that `method` with `argc` arguments is, when the receiver is a map or a set.
+/// What `method` with `argc` arguments is, when the receiver is a builtin collection.
 pub(super) fn lookup_of(program: &Program, method: MethodId, argc: usize) -> Option<Lookup> {
+    let on = |row| program.methods.fixed(row, method);
+    if DIRECT && argc == 0 {
+        let len = MethodEntry::Native(NativeArm::List(ListMethod::Len));
+        return (on(MethodRow::List) == len).then_some(Lookup::Len);
+    }
     if !DIRECT || argc != 1 {
         return None;
     }
-    let on = |row| program.methods.fixed(row, method);
     if on(MethodRow::Map) == MethodEntry::Native(NativeArm::Map(MapMethod::Get)) {
         return Some(Lookup::Get);
     }
@@ -37,6 +45,15 @@ pub(super) fn lookup_of(program: &Program, method: MethodId, argc: usize) -> Opt
     (on(MethodRow::Map) == MethodEntry::Native(map)
         && on(MethodRow::Set) == MethodEntry::Native(set))
     .then_some(Lookup::Contains)
+}
+
+/// Whether `op` is a call of `len`, which loads the length when the receiver is a list. The run goes on after
+/// it, also when a user type has a `len`: a list in the same program keeps its plain load.
+pub(super) fn is_len(program: &Program, op: &Op) -> bool {
+    let Op::CallMethod { method, argc, .. } = op else {
+        return false;
+    };
+    lookup_of(program, *method, *argc) == Some(Lookup::Len)
 }
 
 impl Lower<'_, '_> {
@@ -162,8 +179,24 @@ impl Lower<'_, '_> {
         self.finish_value(word, done);
     }
 
-    /// `m.get(k)`, `m.contains(k)`, `s.contains(x)`: search the table, and call the method's helper for any
-    /// other receiver or key. `false`, with nothing done, for every other method.
+    /// The length of the list `recv`, or `slow` for any other value.
+    fn list_len(&mut self, recv: Word, slow: Block) -> Word {
+        let addr = self.object(recv, self.layout.list_tag, slow);
+        let (empty, done) = (self.cold_block(), self.bcx.create_block());
+        self.bcx.append_block_param(done, types::I64);
+        let (_, len) = self.block_and_len((addr, self.layout.list_items), empty);
+        self.bcx.ins().jump(done, &[barg(len)]);
+        // A list that never held an item has no block.
+        self.bcx.switch_to_block(empty);
+        let zero = self.bcx.ins().iconst(types::I64, 0);
+        self.bcx.ins().jump(done, &[barg(zero)]);
+        self.bcx.switch_to_block(done);
+        let len = self.bcx.block_params(done)[0];
+        encode_int(self.bcx, len)
+    }
+
+    /// `m.get(k)`, `m.contains(k)`, `s.contains(x)`, `xs.len()`: plain loads, and a call of the method's
+    /// helper for any other receiver or key. `false`, with nothing done, for every other method.
     pub(super) fn lower_lookup_method(
         &mut self,
         method: MethodId,
@@ -175,37 +208,50 @@ impl Lower<'_, '_> {
         let Some(lookup) = lookup_of(self.program, method, argc) else {
             return false;
         };
-        let key = self.pop();
-        let recv = self.pop();
+        let operands = self.pop_words(argc + 1);
+        let recv = operands[0];
         if self.makes_virtual() {
-            self.lower_virtual_get((recv, key), (method, ic), ip, span);
+            self.lower_virtual_get((recv, operands[1]), (method, ic), ip, span);
             return true;
         }
         let done = self.value_and_base_block();
         let slow = self.cold_block();
         match lookup {
-            Lookup::Contains => self.contains_arms(recv, key, done, slow),
+            Lookup::Contains => self.contains_arms(recv, operands[1], done, slow),
             Lookup::Get => {
                 let layout = self.layout;
                 let addr = self.object(recv, layout.map.tag, slow);
-                let (_, value) = self.find_int(addr, &layout.map, key, slow, slow);
+                let (_, value) = self.find_int(addr, &layout.map, operands[1], slow, slow);
                 self.vst.push(value);
                 self.lower_new_enum(("Some", VID_SOME), 1, false, ip, span);
                 let some = self.pop();
                 let base = barg(self.slot_base);
                 self.bcx.ins().jump(done, &[barg(some), base]);
             }
+            Lookup::Len => {
+                let len = self.list_len(recv, slow);
+                let base = barg(self.slot_base);
+                self.bcx.ins().jump(done, &[barg(len), base]);
+            }
         }
         self.bcx.switch_to_block(slow);
+        if self.inline.is_some() {
+            // Of these calls, an inlined body has `len` only (`body_effect`).
+            let id = self.bcx.ins().iconst(types::I64, i64::from(method.0));
+            let word = self.call_out(self.helpers.body_len, &[recv, id], ip);
+            self.slot_base = self.derive_slot_base();
+            self.finish_value(word, done);
+            return true;
+        }
         let below = mem::take(&mut self.vst);
-        for &word in below.iter().chain(&[recv, key]) {
+        for &word in below.iter().chain(&operands) {
             self.push_word(word);
         }
         let word = self.call_method(method, argc, None, ic, ip, span);
         self.take_back(below);
         self.finish_value(word, done);
-        // After a `get` that is read at once ([`is_get_read_at_once`]) the block goes on.
-        self.rejoin(ip);
+        // After a `get` that is read at once ([`read_at_once`]) and a `len` the block goes on.
+        self.rejoin(ip, None);
         true
     }
 }

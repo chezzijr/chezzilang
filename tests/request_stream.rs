@@ -1,6 +1,7 @@
-//! `request.stream` where a Chezzi server cannot judge it: the bytes of an upload on the wire, a server
-//! that answers early, a wait that is cut from outside, and the thread of a request, which must end
-//! when nobody wants the response. `tests/chz/stdlib/request_stream_test.chz` has the rest.
+//! `request.stream` and the held calls (`request.get`) where a Chezzi server cannot judge them: the
+//! bytes of an upload on the wire, a server that answers early, a wait that is cut from outside, the
+//! thread of a request, which must end when nobody wants the response, and the connections that held
+//! calls keep. `tests/chz/stdlib/request_stream_test.chz` has the rest.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -160,14 +161,31 @@ fn a_server_that_answers_before_the_upload_ends_does_not_hang_the_program() {
     }
 }
 
+/// Read what the client still sends, until it is gone.
+fn until_gone(mut s: TcpStream) {
+    loop {
+        match s.read(&mut [0; 64]) {
+            Ok(0) => return,
+            Ok(_) => {}
+            Err(e) => {
+                assert_ne!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock,
+                    "the client must close"
+                );
+                return;
+            }
+        }
+    }
+}
+
 /// A server that sends a head, 3 of 100 bytes, and then waits for the client to go.
 fn stuck() -> (String, std::thread::JoinHandle<()>) {
     serve(|mut s| {
         read_to(&mut s, b"\r\n\r\n");
         s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc")
             .unwrap();
-        let mut end = [0; 1];
-        assert!(!matches!(s.read(&mut end), Ok(1)), "the client must close");
+        until_gone(s);
     })
 }
 
@@ -194,22 +212,106 @@ fn the_time_limit_of_a_test_ends_a_read_that_waits() {
     server.join().unwrap();
 }
 
+/// `threads()`: how many threads of requests there are.
+#[cfg(target_os = "linux")]
+const THREADS: &str = "import std.fs\nimport std.io\nimport std.request\nfn threads() -> int {\n    n := 0\n    for t in fs.list_dir(\"/proc/self/task\").unwrap() {\n        name := io.read_file(\"/proc/self/task/{t}/comm\") ?? \"\"\n        if name.starts_with(\"http-\") { n += 1 }\n    }\n    return n\n}\n";
+
 /// The thread waits on the network for a server that says nothing more. `close` ends it, and so does
 /// the garbage collector once nobody holds the response.
 #[cfg(target_os = "linux")]
 #[test]
 fn the_thread_of_a_request_ends_with_its_response() {
-    let threads = "import std.fs\nimport std.io\nimport std.request\nfn threads() -> int {\n    n := 0\n    for t in fs.list_dir(\"/proc/self/task\").unwrap() {\n        name := io.read_file(\"/proc/self/task/{t}/comm\") ?? \"\"\n        if name.trim() == \"http-exchange\" { n += 1 }\n    }\n    return n\n}\n";
     for (name, end) in [
         ("close", "    r.close()\n"),
         ("dropped", "    print(r.status)\n"),
     ] {
         let (url, server) = stuck();
         let src = format!(
-            "{threads}fn use() {{\n    r := request.stream(\"GET\", \"{url}\").unwrap()\n    r.body.read_bytes(3).unwrap()\n    assert threads() == 1\n{end}}}\nuse()\nwhile threads() > 0 {{ _ := [\"{{i}}\" for i in 0..20000] }}\nprint(\"gone\")\n"
+            "{THREADS}fn use() {{\n    r := request.stream(\"GET\", \"{url}\").unwrap()\n    r.body.read_bytes(3).unwrap()\n    assert threads() == 1\n{end}}}\nuse()\nwhile threads() > 0 {{ _ := [\"{{i}}\" for i in 0..20000] }}\nprint(\"gone\")\n"
         );
         let out = stdout(name, &src);
         assert!(out.ends_with("gone\n"), "{name}: {out}");
         server.join().unwrap();
     }
+}
+
+/// A server that reads the request and says nothing, then waits for the client to go.
+fn silent() -> (String, std::thread::JoinHandle<()>) {
+    serve(|mut s| {
+        read_to(&mut s, b"\r\n\r\n");
+        until_gone(s);
+    })
+}
+
+/// A held call waits for the head, or inside the body. The fault of a sibling ends it at once, and its
+/// thread too, which the first call has left idle. The next call works.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_fault_of_a_sibling_ends_a_held_call() {
+    for (name, call) in [
+        ("get", "request.get(\"URL\")"),
+        ("post", "request.post(\"URL\", \"hello\")"),
+    ] {
+        for (at, server) in [("head", silent as fn() -> _), ("body", stuck)] {
+            let ((url, server), (ok, _)) = (server(), keep_alive());
+            let call = call.replace("URL", &url);
+            let src = format!(
+                "{THREADS}import std.time\nrequest.get(\"{ok}\").unwrap()\nassert threads() == 1\nt := time.monotonic()\nout := recover {{\n    parallel {{\n        spawn {{ _ := {call} }}\n        spawn {{\n            time.sleep_ms(200)\n            panic(\"stop\")\n        }}\n    }}\n}}\nassert time.monotonic() - t < 5.0, \"the call was not cut\"\nmatch out {{\n    ?_: print(\"no error\")\n    !e: print(e.error())\n}}\nwhile threads() > 0 {{ time.sleep_ms(5) }}\nprint(request.get(\"{ok}\").unwrap().status)\n"
+            );
+            assert_eq!(stdout(&format!("{name}_{at}"), &src), "stop\n200\n");
+            server.join().unwrap();
+        }
+    }
+}
+
+#[test]
+fn the_time_limit_of_a_test_ends_a_held_call() {
+    let (url, server) = silent();
+    let src =
+        format!("import std.request\ntest fn waits() {{\n    _ := request.get(\"{url}\")\n}}\n");
+    let out = chezzi("held_limit", &["test", "--timeout=300"], &src);
+    let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+    assert!(text.contains("TIMED-OUT waits"), "{text}");
+    // A call that is not cut leaves the server waiting until its own limit, and it panics.
+    server.join().unwrap();
+}
+
+/// A server that answers every request on every connection with the number of connections so far.
+fn keep_alive() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", l.local_addr().unwrap());
+    let count = std::sync::Arc::new(AtomicUsize::new(0));
+    let seen = std::sync::Arc::clone(&count);
+    std::thread::spawn(move || {
+        while let Ok((mut s, _)) = l.accept() {
+            seen.fetch_add(1, Ordering::SeqCst);
+            std::thread::spawn(move || {
+                let mut got = Vec::new();
+                let mut byte = [0];
+                while matches!(s.read(&mut byte), Ok(1)) {
+                    got.push(byte[0]);
+                    if got.ends_with(b"\r\n\r\n") {
+                        got.clear();
+                        let sent = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+                        if sent.is_err() {
+                            return;
+                        }
+                    }
+                }
+            });
+        }
+    });
+    (url, count)
+}
+
+/// Calls one after the other, on whatever worker, share one connection.
+#[test]
+fn held_calls_in_a_row_make_one_connection() {
+    let (url, count) = keep_alive();
+    let src = format!(
+        "import std.request\nfor _ in 0..50 {{ request.get(\"{url}\").unwrap() }}\nfor _ in 0..50 {{\n    parallel {{ spawn {{ request.get(\"{url}\").unwrap() }} }}\n}}\nprint(\"done\")\n"
+    );
+    assert_eq!(stdout("keep", &src), "done\n");
+    assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
