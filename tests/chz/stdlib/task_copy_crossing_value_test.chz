@@ -20,7 +20,6 @@
 # owner's one object (CPython `handoff.py`, M3.2 report: a Future and a `functools.cache` wrapper
 # handed through a `queue.Queue` print `['write ok', '[1, 5]', 'write ok'] [1, 5] [1, 5]`).
 
-import std.concurrency
 import Task from std.concurrency.executor
 import Eq, Hashable from std.cmp
 import memoize1 from std.concurrency.sync

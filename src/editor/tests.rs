@@ -1897,8 +1897,8 @@ fn hover_module_value_shows_its_doc() {
 }
 
 /// A5 — a type error inside an IMPORTED module carries its own path (not the entry's), and its
-/// range is computed against the imported module's own text. The entry's `import core.badmod` line
-/// (19 chars) and badmod's own line 1 (16 chars) deliberately differ — and, at the error's column,
+/// range is computed against the imported module's own text. The entry's `import core.badmod as _`
+/// line (24 chars) and badmod's own line 1 (16 chars) deliberately differ — and, at the error's column,
 /// badmod's char OPENS a six-char string literal (`"oops"`, so `word_end_col` runs to col 15)
 /// while the entry's char at that same column is the `r` of `core` (so it would stop at 11) — so
 /// computing the range against the WRONG source is detectable rather than coincidentally correct.
@@ -1910,7 +1910,7 @@ fn cross_module_diagnostic_carries_its_own_file_and_range() {
     std::fs::write(&badmod_path, "y: int = \"oops\"\n").unwrap();
     let expected_file = std::fs::canonicalize(&badmod_path).unwrap();
     let entry = dir.join("app.chz");
-    let src = "import core.badmod\n";
+    let src = "import core.badmod as _\n";
     let ds = diagnostics(&entry, src);
     let _ = std::fs::remove_dir_all(&dir);
 

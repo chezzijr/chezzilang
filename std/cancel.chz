@@ -5,15 +5,15 @@
 # cancelled only by hand; `timeout(ms)` adds a deadline. `derive()` links a child to a parent
 # so cancelling or timing out a parent cancels every descendant, never the reverse.
 #
-# A token signals cancellation; it cannot forcibly interrupt a task. CPU loops must poll
-# `cancelled()` and IO loops must wait on `done()`.
+# `tok.run(f)` ends `f` when the token is done, whatever `f` waits for. A task that runs outside of
+# `run` is only told: its CPU loops must poll `cancelled()` and its IO loops must wait on `done()`.
 
 # Written entirely in Chezzi over existing primitives: `Shared[bool]` (the manual-cancel bit),
 # `monotonic()` (the deadline, checked AT POLL TIME so it is deterministic on every run — no
 # background canceller task), and a level-triggered channel for `done()` (`timer(ms)` for a timeout,
 # a `trip()`-able `Channel[()]` for manual cancel). See docs/reference/concurrency/ §6e.
 #
-# Cooperative contract: a token SIGNALS cancellation; it cannot forcibly interrupt. A CPU loop must
+# Cooperative contract outside of `run`: a token SIGNALS cancellation. A CPU loop must
 # poll `cancelled()`; an IO loop must `wait` on `done()`. A self-polling timeout loop stops on time;
 # a manual cancel of a non-polling pure-CPU sibling is preempted only because the M:N engine runs the
 # sibling on a real OS thread.
@@ -159,6 +159,21 @@ struct Token {
     # Same handle every call, so re-polling in a loop is stable and a later cancel() reaches a waiter.
     fn done(self) -> Channel[()] {
         return self.dl
+    }
+
+    # The result of `f`, or `!"timeout"` or `!"cancelled"` once this token is done. Then `f` ends at its
+    # next loop step or wait, such as a socket read, and its `defer`s run before `run` returns. A
+    # token that is done already does not start `f`. A fault of `f` is a fault of `run`.
+    fn run[T](self, f: fn() -> T!) -> T! {
+        if self.cancelled() { return !(self.reason() ?? "cancelled") }
+        out := Channel[T!](1)
+        parallel {
+            spawn { out.send(f()) }
+            wait {
+                r := out.recv() { return r.unwrap() }
+                _ := self.done().recv() { return !(self.reason() ?? "cancelled") }
+            }
+        }
     }
 
     # Absolute deadline (monotonic seconds), or 0.0 if none.

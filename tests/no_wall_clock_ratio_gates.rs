@@ -368,7 +368,7 @@ fn sleep_synchronised_tests() -> BTreeSet<String> {
 /// rejected it (the walk returns 68). Obtain it by compiling once with an empty array and copying
 /// the "sleeps but is not listed" list `no_new_rust_test_sleeps_to_order_two_events` reports,
 /// verbatim, the same way `stack_trace_reports_call_chain`'s golden was obtained.
-const SLEEP_SYNCHRONISED_TESTS: [&str; 97] = [
+const SLEEP_SYNCHRONISED_TESTS: [&str; 99] = [
     // `tests/signal_cli.rs`. The sleep is the input under test: each round sends the Ctrl-C a few
     // microseconds later, to hit every moment of a child's start (`fork`, `exec`). Nothing can signal
     // from there. The assertions hold for every moment.
@@ -575,6 +575,14 @@ const SLEEP_SYNCHRONISED_TESTS: [&str; 97] = [
     // SOURCE STRING: it keeps the cancelled child alive while the owner parks to join it, the state
     // under test. No channel can prove that park. The assertion holds for either order.
     "a_cancel_in_compiled_code_parks_the_owner",
+    // Plan 2026-12-28-cancel-io, `tests/request_stream.rs`. Both sleeps are inside the fixture .chz
+    // program's SOURCE STRING: the 200 ms lets the call get into its wait before the sibling's fault,
+    // which nothing can signal from there, and a fault that lands first ends the call too. The 5 ms
+    // is a poll interval until the thread of the call is gone.
+    "a_fault_of_a_sibling_ends_a_held_call",
+    // Plan 2026-12-28-cancel-io, `tests/halt_ladder_deadline.rs`. A poll interval in the fixture's
+    // SOURCE STRING: a later test waits until `/proc` shows no child of the killed calls.
+    "a_timed_out_call_leaves_no_child_and_no_signal_handler",
 ];
 
 #[test]
@@ -600,7 +608,7 @@ fn no_new_rust_test_sleeps_to_order_two_events() {
 /// nothing else can express the wait: a parked rendezvous sender or a job that must be INSIDE the
 /// sleep when cancelled has no Chezzi-visible predicate, and one entry asserts a window a value must
 /// NOT change across, which is a legitimate clock use, not a happens-before guess (TICKET-059/060).
-const CHZ_SLEEP_SITES: [(&str, &str); 31] = [
+const CHZ_SLEEP_SITES: [(&str, &str); 35] = [
     // The pace of a slow reader: a write of 20 MB must reach its 300 ms limit while each wait for room
     // stays short. It orders no result: the write ends of its limit at any slower pace too.
     ("tests/chz/stdlib/net_connect_test.chz", "time.sleep_ms(20)"),
@@ -624,6 +632,21 @@ const CHZ_SLEEP_SITES: [(&str, &str); 31] = [
         "tests/chz/stdlib/process_control_test.chz",
         "time.sleep_ms(100)",
     ),
+    // A cancel of a call that waits for a child. The 5 ms is a poll interval: the child tells that it
+    // runs by a file. The 50 ms lets the call get from the child's start into its wait, which nothing
+    // can signal; a fault that lands first must end the call and the child too.
+    (
+        "tests/chz/stdlib/process_control_test.chz",
+        "time.sleep_ms(5)",
+    ),
+    (
+        "tests/chz/stdlib/process_control_test.chz",
+        "time.sleep_ms(50)",
+    ),
+    // `Token.run`: the 5000 ms IS the wait that must be cut. The 100 ms lets `f` get into its wait
+    // before the cancel; a cancel that lands first gives the same `"cancelled"`.
+    ("tests/chz/stdlib/cancel_test.chz", "time.sleep_ms(5000)"),
+    ("tests/chz/stdlib/cancel_test.chz", "time.sleep_ms(100)"),
     // The sleep lets a read get into its wait before another task closes the response. It orders no
     // result: a close that lands first gives the same error.
     (

@@ -1,5 +1,5 @@
 # The module between `reexport_test.chz` and `reexport_lib.chz`: it only imports.
 
-import twice, derive_label, Label from reexport_lib
+import twice as twice, derive_label as derive_label, Label as Label from reexport_lib
 import twice as double from reexport_lib
-import Schema, Decoder, Encoder, rename from std.codec
+import Schema as Schema, Decoder as Decoder, Encoder as Encoder, rename as rename from std.codec

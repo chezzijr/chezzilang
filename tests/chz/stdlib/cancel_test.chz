@@ -13,7 +13,9 @@
 
 import std.time
 import std.cancel
+import std.net
 import Shared from std.concurrency
+import Executor from std.concurrency.executor
 
 # Derive `n` children (each with one grandchild) off `root` and ship every one out through a live
 # channel, so the caller can re-check them AFTER the nursery joins. Runs concurrently with a sibling
@@ -274,4 +276,133 @@ test fn a_max_int_timeout_token_can_be_derived() {
     k := c.derive()
     assert k.cancelled() == false
     assert c.cancelled() == false
+}
+
+# --- run(f): f under a token --------------------------------------------------------------------------
+# Each `f` that is cut would end by itself after 5 s, so a `run` that does not cut fails the bound.
+
+fn ms_since(t0: float) -> float {
+    return (time.monotonic() - t0) * 1000.0
+}
+
+fn why(r: int!) -> str {
+    return match r {
+        ?v: "?{v}"
+        !e: e.error()
+    }
+}
+
+fn nap() -> int! {
+    time.sleep_ms(5000)
+    return ?1
+}
+
+fn spin() -> int! {
+    t0 := time.monotonic()
+    while ms_since(t0) < 5000.0 {}
+    return ?1
+}
+
+fn wait_recv() -> int! {
+    time.timer(5000).recv()?
+    return ?1
+}
+
+fn wait_socket() -> int! {
+    ln := net.listen("127.0.0.1:0")?
+    defer ln.close()
+    c := net.connect(ln.addr()?)?
+    defer c.close()
+    c.set_timeout(?5000)
+    return ?c.read_bytes(10)?.len()
+}
+
+fn cancel_soon(tok: cancel.Token) {
+    time.sleep_ms(100)
+    tok.cancel()
+}
+
+test fn run_gives_the_result_of_f() {
+    assert why(cancel.manual().run(fn() -> int! { return ?7 })) == "?7"
+    assert why(cancel.timeout(5000).run(fn() -> int! { return !"own" })) == "own"
+}
+
+test fn run_on_a_done_token_does_not_start_f() {
+    ran := Shared(0)
+    f := fn() -> int! {
+        ran.set(1)
+        return ?1
+    }
+    tok := cancel.manual()
+    tok.cancel()
+    assert why(tok.run(f)) == "cancelled"
+    assert why(cancel.timeout(0).run(f)) == "timeout"
+    assert ran.get() == 0
+}
+
+test fn run_cuts_a_wait_and_a_loop() {
+    for name, f in {"sleep": nap, "recv": wait_recv, "socket": wait_socket, "loop": spin} {
+        t0 := time.monotonic()
+        r := cancel.timeout(100).run(f)
+        d := ms_since(t0)
+        assert why(r) == "timeout", "{name}: {r}"
+        assert d >= 99.0 and d < 3000.0, "{name}: {d} ms"
+    }
+}
+
+test fn the_defers_of_f_have_run_when_run_returns() {
+    log := Shared(0)
+    r := cancel.timeout(100).run(fn() -> int! {
+        defer log.set(1)
+        return nap()
+    })
+    assert why(r) == "timeout"
+    assert log.get() == 1
+}
+
+test fn cancel_from_another_task_ends_run() {
+    root := cancel.manual()
+    for tok in [root.derive(), root] {
+        t0 := time.monotonic()
+        parallel {
+            # The root's cancel cuts a `run` of a derived token too.
+            spawn cancel_soon(root)
+            r := tok.run(nap)
+            assert why(r) == "cancelled"
+        }
+        assert ms_since(t0) < 3000.0
+        root = cancel.manual()
+    }
+}
+
+test fn an_outer_run_cuts_an_inner_one() {
+    t0 := time.monotonic()
+    r := cancel.timeout(100).run(fn() -> int! { return cancel.timeout(5000).run(nap) })
+    assert why(r) == "timeout"
+    assert ms_since(t0) < 3000.0
+}
+
+test fn a_fault_of_f_reaches_recover() {
+    r := recover { _ := cancel.timeout(5000).run(fn() -> int! { panic("bug in f") }) }
+    match r {
+        ?_: panic("no fault")
+        !e { assert "bug in f" in e.error() }
+    }
+}
+
+test fn cancel_of_a_task_ends_the_run_of_its_job() {
+    ex := Executor.new(1)
+    defer ex.shutdown()
+    started := Channel[()](1)
+    t0 := time.monotonic()
+    t := ex.submit(fn(tok) -> int! {
+        return tok.run(fn() -> int! {
+            started.send(())
+            return nap()
+        })
+    })
+    started.recv().unwrap()
+    t.cancel()
+    assert why(t.get().unwrap()) == "cancelled"
+    assert ms_since(t0) < 3000.0
 }

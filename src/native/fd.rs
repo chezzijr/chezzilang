@@ -1,12 +1,13 @@
 //! `std._fd` — an open file, a FIFO, a device, a console stream, a socket, an end of a pipe, a
-//! child process or an fd that C owns, as an opaque handle with free functions. This module makes the syscalls and nothing else: lines, buffers and texts are Chezzi
+//! child process, the answer to a request or an fd that C owns, as an opaque handle with free functions. This module makes the syscalls and nothing else: lines, buffers and texts are Chezzi
 //! code (`std/io.chz`, `std/net.chz`, `std/process.chz`). A new primitive is a declaration in `std/_fd.chz`, a function here and a
 //! [`MEMBERS`] row.
 
 use super::file_fd::{self, FileFd, closed};
 use super::socket_fd::{ListenFd, StreamFd};
 use super::{
-    Host, HostError, Kind, NativeFn, NativeRet, expect_args, fs, net, process, result_of, signal,
+    Host, HostError, Kind, NativeFn, NativeRet, exchange, expect_args, fs, net, process, result_of,
+    signal,
 };
 use std::io::{self, Error, ErrorKind, PipeWriter, Read, Seek, SeekFrom, Write};
 use std::net::{SocketAddr, UdpSocket};
@@ -63,6 +64,8 @@ pub enum Backing {
     Borrowed(OwnedFd),
     /// A child process. Its lock is its own, so a call takes it out of [`FdCore::inner`] first.
     Process(Arc<process::LiveChild>),
+    /// The answer to a held request, which a thread waits for.
+    Reply(exchange::HeldReply),
 }
 
 /// The shared half of an `Fd` value: an `Arc`'d core outside every heap, so every task that holds the
@@ -107,7 +110,8 @@ impl FdCore {
             | Backing::Stream(_)
             | Backing::Listener(_)
             | Backing::Borrowed(_)
-            | Backing::Process(_) => None,
+            | Backing::Process(_)
+            | Backing::Reply(_) => None,
         };
         let raw = match &backing {
             Backing::Datagram(s) => Some(s.as_raw_fd()),
@@ -115,6 +119,7 @@ impl FdCore {
             Backing::Listener(l) => Some(l.as_raw_fd()),
             Backing::Borrowed(fd) => Some(fd.as_raw_fd()),
             Backing::Process(child) => Some(child.end_fd()),
+            Backing::Reply(reply) => Some(reply.end_fd()),
             Backing::File(_) | Backing::Stdout | Backing::Stderr => None,
         };
         let waits = closing.is_some();
@@ -130,6 +135,19 @@ impl FdCore {
             closing: Mutex::new(closing),
             closed: Arc::default(),
             poll,
+        }
+    }
+
+    /// An fd that is closed from the start.
+    fn closed() -> FdCore {
+        FdCore {
+            inner: Mutex::new(None),
+            waits: false,
+            has_position: false,
+            writer: None,
+            closing: Mutex::new(None),
+            closed: Arc::new(AtomicBool::new(true)),
+            poll: None,
         }
     }
 
@@ -162,7 +180,7 @@ impl FdCore {
     }
 }
 
-fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -197,13 +215,13 @@ pub fn path_waits(path: &Path) -> bool {
 }
 
 /// Like [`result_of`], with an OS error's text.
-fn io_ret<T>(r: io::Result<T>, ok: impl FnOnce(T) -> NativeRet) -> NativeRet {
+pub(super) fn io_ret<T>(r: io::Result<T>, ok: impl FnOnce(T) -> NativeRet) -> NativeRet {
     result_of(r.map_err(|e| e.to_string()), ok)
 }
 
 /// The OS's own error for `errno`: what a console stream, which has no fd here, answers for an op its
 /// fd would refuse.
-fn os_error<T>(errno: i32) -> io::Result<T> {
+pub(super) fn os_error<T>(errno: i32) -> io::Result<T> {
     Err(Error::from_raw_os_error(errno))
 }
 
@@ -256,7 +274,8 @@ fn read(h: &mut dyn Host) -> Result<NativeRet, HostError> {
             | Backing::Stream(_)
             | Backing::Listener(_)
             | Backing::Borrowed(_)
-            | Backing::Process(_),
+            | Backing::Process(_)
+            | Backing::Reply(_),
         ) => os_error(libc::EOPNOTSUPP),
         Some(Backing::File(_)) if n == 0 => Ok(Vec::new()),
         Some(Backing::File(fd)) if core.waits => read_some(fd, n.min(MAX_ONE_READ as u64) as usize),
@@ -291,7 +310,8 @@ fn write(h: &mut dyn Host) -> Result<NativeRet, HostError> {
                 | Backing::Stream(_)
                 | Backing::Listener(_)
                 | Backing::Borrowed(_)
-                | Backing::Process(_),
+                | Backing::Process(_)
+                | Backing::Reply(_),
             ) => os_error(libc::EOPNOTSUPP),
         }
     };
@@ -319,7 +339,8 @@ fn seek(h: &mut dyn Host) -> Result<NativeRet, HostError> {
             | Backing::Stream(_)
             | Backing::Listener(_)
             | Backing::Borrowed(_)
-            | Backing::Process(_),
+            | Backing::Process(_)
+            | Backing::Reply(_),
         ) => os_error(libc::ESPIPE),
         Some(Backing::File(fd)) => match whence {
             0 if offset < 0 => Err(Error::other("offset from the start must be >= 0")),
@@ -382,7 +403,8 @@ impl Backing {
             | Backing::Stream(_)
             | Backing::Listener(_)
             | Backing::Borrowed(_)
-            | Backing::Process(_) => None,
+            | Backing::Process(_)
+            | Backing::Reply(_) => None,
         }
     }
 
@@ -395,7 +417,8 @@ impl Backing {
             | Backing::Datagram(_)
             | Backing::Listener(_)
             | Backing::Borrowed(_)
-            | Backing::Process(_) => None,
+            | Backing::Process(_)
+            | Backing::Reply(_) => None,
         }
     }
 
@@ -408,7 +431,8 @@ impl Backing {
             | Backing::Datagram(_)
             | Backing::Stream(_)
             | Backing::Borrowed(_)
-            | Backing::Process(_) => None,
+            | Backing::Process(_)
+            | Backing::Reply(_) => None,
         }
     }
 }
@@ -635,7 +659,8 @@ fn local_addr(h: &mut dyn Host) -> Result<NativeRet, HostError> {
             | Backing::Stdout
             | Backing::Stderr
             | Backing::Borrowed(_)
-            | Backing::Process(_) => os_error(libc::ENOTSOCK),
+            | Backing::Process(_)
+            | Backing::Reply(_) => os_error(libc::ENOTSOCK),
         },
     )?;
     Ok(io_ret(addr, NativeRet::Bytes))
@@ -658,17 +683,31 @@ fn resolve(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     }))
 }
 
-/// `process_spawn(command, args, env, extra_env, cwd)`: a running child, and our ends of its pipes.
+/// `process_spawn(command, args, env, extra_env, cwd, stdin)`: a running child, and our ends of its pipes
+/// (a closed fd in place of the stdin end without `stdin`).
 fn process_spawn(h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    expect_args(h, "process_spawn", 5)?;
+    expect_args(h, "process_spawn", 6)?;
     Ok(match process::spawn_piped(h)? {
         Ok((child, pipes)) => {
-            let backings = std::iter::once(Backing::Process(Arc::new(child)))
-                .chain(pipes.into_iter().map(Backing::Stream));
+            let ends = pipes.into_iter().map(|end| match end {
+                Some(end) => socket_ret(Backing::Stream(end)),
+                None => NativeRet::Fd(Arc::new(FdCore::closed())),
+            });
+            let child = socket_ret(Backing::Process(Arc::new(child)));
             NativeRet::Ok(Box::new(NativeRet::Tuple(
-                backings.map(socket_ret).collect(),
+                std::iter::once(child).chain(ends).collect(),
             )))
         }
+        Err(e) => e,
+    })
+}
+
+/// `process_spawn_shared(command, args, env, extra_env, cwd)`: a running child on the program's own
+/// stdin, stdout and stderr.
+fn process_spawn_shared(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "process_spawn_shared", 5)?;
+    Ok(match process::spawn_shared(h)? {
+        Ok(child) => NativeRet::Ok(Box::new(socket_ret(Backing::Process(Arc::new(child))))),
         Err(e) => e,
     })
 }
@@ -686,7 +725,8 @@ fn arg_process(h: &mut dyn Host) -> Result<io::Result<Arc<process::LiveChild>>, 
             | Backing::Datagram(_)
             | Backing::Stream(_)
             | Backing::Listener(_)
-            | Backing::Borrowed(_),
+            | Backing::Borrowed(_)
+            | Backing::Reply(_),
         ) => os_error(libc::EBADF),
     })
 }
@@ -704,7 +744,7 @@ fn process_id(h: &mut dyn Host) -> Result<NativeRet, HostError> {
 fn process_ended(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "process_ended", 2)?;
     let wait_ms = h.arg_int(1)?;
-    let ended = arg_process(h)?.and_then(|c| c.poll_end());
+    let ended = arg_process(h)?.and_then(|c| c.follow_end(h));
     Ok(ready_ret(ended, Interest::Read, wait_ms, |status| {
         NativeRet::Int(process::exit_code(status))
     }))
@@ -811,7 +851,9 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("local_addr", local_addr, Kind::Inline),
     ("peer_addr", peer_addr, Kind::Inline),
     ("resolve", resolve, Kind::Blocking),
-    ("process_spawn", process_spawn, Kind::Blocking),
+    // No halt drops their answer, so no child is lost (`Vm::run_fd_native`).
+    ("process_spawn", process_spawn, Kind::Fd),
+    ("process_spawn_shared", process_spawn_shared, Kind::Fd),
     ("process_id", process_id, Kind::Inline),
     ("process_ended", process_ended, Kind::Fd),
     ("process_signal", process_signal, Kind::Fd),

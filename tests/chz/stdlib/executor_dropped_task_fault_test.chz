@@ -5,7 +5,6 @@
 # around it finds `?_`. The fault no longer ends the run and no `recover` has to catch it.
 # (The test keeps its first name, a stale reading of the earlier contract.)
 
-import std.concurrency
 import Executor from std.concurrency.executor
 
 fn bad() {

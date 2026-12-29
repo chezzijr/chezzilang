@@ -456,8 +456,7 @@ fn regex_chz_match_harvests_its_layout() {
     );
 }
 
-// ===== Phase 4f: std.process is FILE-BACKED (`std/process.chz`): its fields-only `native struct`
-// (ProcResult) + `native fn`s are declared in-module and harvested via `harvest_native_module`. =====
+// ===== Phase 4f: std.process is FILE-BACKED (`std/process.chz`), and plain Chezzi over `std._fd`. =====
 
 /// Parse a native-module source string into an AST (the SIGNATURE source for a file-backed module).
 #[cfg(test)]
@@ -688,36 +687,6 @@ fn request_optional_args_typecheck() {
     entry_rejects(
         "import std.request\nfn main() {\n    x := request.get(\"http://x\", {}, 1, 2)\n    print(x)\n}\n",
         "get",
-    );
-}
-
-/// The file-harvested `ProcResult` StructInfo (fields, positional order) is the one checker layout.
-#[test]
-fn procresult_chz_harvests_its_layout() {
-    let expected: Vec<(String, Ty)> = vec![
-        ("stdout".into(), Ty::Bytes),
-        ("stderr".into(), Ty::Bytes),
-        ("code".into(), Ty::Int),
-    ];
-    let mut c = Checker::new();
-    let mut sig = ModuleSig::default();
-    let ast = parse_process_chz();
-    c.harvest_native_module(&ast, &mut sig);
-    let harvested = sig
-        .struct_defs
-        .get("ProcResult")
-        .expect("std/process.chz must harvest a `ProcResult` struct");
-    assert_eq!(harvested.fields, expected, "harvested ProcResult drifted");
-    assert!(harvested.type_params.is_empty());
-    assert!(harvested.methods.is_empty());
-    assert!(matches!(harvested.origin, StructOrigin::Builtin));
-    // 7 public fns (`cmd`, `run`, `run_args`, `call`, `spawn_child`, the 2 W6-4 bytes twins) + the
-    // 3 `_` byte seams behind the wrappers = 10.
-    assert_eq!(sig.fns().count(), 10, "std/process.chz must harvest 10 fns");
-    // Import-gating preserved: no bare-name leak.
-    assert!(
-        !c.struct_names.contains("ProcResult"),
-        "harvest must not leave ProcResult bare-visible"
     );
 }
 
@@ -981,9 +950,9 @@ fn math_io_os_rand_fs_runtime_tables_unchanged() {
     // std.io: 9 original + read_all + read_char (R2 grab-bag stdin twins) + 3 isatty TTY-detection
     // variants (gaps §6) + the 3 stream seams (`_read_stdin`, `_buffered_line`, `_index_byte`) = 17.
     // The File openers are Chezzi code over the functions of std._fd (9 for files, 17 for
-    // sockets, 4 for a child process, 2 for an fd that C owns, `utf8_prefix`).
+    // sockets, 5 for a child process, 2 for an fd that C owns, `utf8_prefix`).
     assert_eq!(crate::native::native_members("std.io").len(), 18);
-    assert_eq!(crate::native::native_members("std._fd").len(), 33);
+    assert_eq!(crate::native::native_members("std._fd").len(), 34);
     // std.os: 4 original (args/env/getcwd/exit) + gaps §6's 8 system fns
     // (getpid/platform/hostname/home_dir/temp_dir/environ/setenv/chdir) + S3's 7
     // (cpu_count/which/getppid/unsetenv/uid/gid/username) = 19.

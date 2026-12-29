@@ -659,7 +659,7 @@ impl FnSig {
 }
 
 /// Where a struct was declared: a stdlib module (`std.*`) vs a user/entry module. Lets a reserved-name
-/// / import-collision rule key on a *builtin*-origin std struct (`Match`/`ProcResult`/…)
+/// / import-collision rule key on a *builtin*-origin std struct (`Match`/`FileInfo`/…)
 /// without snaring a user struct that merely happens to share the name.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StructOrigin {
