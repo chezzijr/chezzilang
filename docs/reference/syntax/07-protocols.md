@@ -20,7 +20,8 @@ default. A DATA field named after a
 default is not a method: `d.m` reads the field and `d.m()` still reaches the default. A callable
 (fn-typed) field of the name shadows the default: `d.m()` calls the field. A default is checked
 once as a method of the protocol, with `Self` bound to the protocol and no fields, so it may call the
-protocol's required methods and other defaults. Two listed protocols that both default one name are
+protocol's required methods and other defaults, but no static one through `Self` (`Self.make()`): one body
+serves every type. A protocol declares each method name once. Two listed protocols that both default one name are
 an ambiguity error until the type writes that method. A default is not a hook: it changes `==`, `<`,
 `print` or `for` only through the protocol that owns it.
 

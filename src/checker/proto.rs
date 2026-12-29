@@ -402,6 +402,10 @@ impl Checker {
         methods: &[MethodSig],
         span: Span,
     ) -> ProtocolSigs {
+        self.report_dup_names(
+            methods.iter().map(|m| (m.name.as_str(), m.name_span)),
+            "method",
+        );
         let is_default = |m: &&MethodSig| m.body.is_some();
         let (defaults, required): (Vec<&MethodSig>, Vec<&MethodSig>) =
             methods.iter().partition(is_default);

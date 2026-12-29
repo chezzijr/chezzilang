@@ -2967,3 +2967,24 @@ fn optional_never_orders_grid() {
     }
     assert!(red.is_empty(), "red cells:\n{}", red.join("\n"));
 }
+
+/// One name has one signature in a protocol, a requirement and a default alike (rustc E0428's
+/// rule for a trait; a struct body says the same).
+#[test]
+fn a_protocol_declares_each_method_name_once() {
+    for (first, second) in [
+        ("fn f(self) -> int", "fn f(self) -> int: 1"),
+        ("fn f(self) -> int: 1", "fn f(self) -> int"),
+        ("fn f(self) -> int", "fn f(self) -> str"),
+        ("fn f(self) -> int: 1", "fn f(self) -> int: 2"),
+    ] {
+        let errs = check_src(&format!("protocol P {{\n    {first}\n    {second}\n}}\n"));
+        let texts: Vec<&str> = errs.iter().map(|e| e.message.as_str()).collect();
+        assert_eq!(
+            texts,
+            ["method 'f' is already defined"],
+            "{first} / {second}"
+        );
+        assert_eq!(errs[0].span.line, 3);
+    }
+}
