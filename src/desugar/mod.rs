@@ -466,6 +466,7 @@ fn provider_fn(
                 kind: StmtKind::Return(Some(default)),
                 span,
             }],
+            body_source: None,
             is_generator: false,
             is_test: false,
             inline_expr_body: false,

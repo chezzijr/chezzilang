@@ -33,6 +33,7 @@ fn decode_at(text: &str) -> Result<Expr, String> {
         Decoded::Attr(_) | Decoded::Attrs(_) => {
             Err("expected an expression result, got an attribute".to_string())
         }
+        Decoded::Decls(_) => Err("expected an expression result, got declarations".to_string()),
     }
 }
 

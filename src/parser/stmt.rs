@@ -78,7 +78,7 @@ impl Parser {
     pub(super) fn item_keyword(tok: &Token) -> Option<(&'static str, ItemParser)> {
         let item: (&'static str, ItemParser) = match tok {
             Token::Test => ("test fn", |p| {
-                Ok(StmtKind::Fn(p.parse_test_fn(true, false)?))
+                Ok(StmtKind::Fn(p.parse_test_fn(true, false, false)?))
             }),
             Token::Struct => ("struct", Parser::parse_struct),
             Token::Enum => ("enum", Parser::parse_enum),
@@ -200,7 +200,7 @@ impl Parser {
             // keywords stay refused; a bare `@name(…)` line before them is a macro-call statement
             // or a mistake, never an attribute).
             let kind = if self.check(&Token::Fn) {
-                let mut decl = self.parse_fn(true, false)?;
+                let mut decl = self.parse_fn(true, false, true)?;
                 decl.attrs = attrs;
                 StmtKind::Fn(decl)
             } else if self.check(&Token::Struct) {
@@ -247,7 +247,9 @@ impl Parser {
     /// Both `defer` forms are: `defer` is block-scoped, so an inline body would be its whole block.
     fn compound_keyword(tok: &Token, next: &Token) -> Option<ItemParser> {
         let parse: ItemParser = match tok {
-            Token::Fn if next != &Token::LParen => |p| Ok(StmtKind::Fn(p.parse_fn(true, false)?)),
+            Token::Fn if next != &Token::LParen => {
+                |p| Ok(StmtKind::Fn(p.parse_fn(true, false, false)?))
+            }
             Token::If => Parser::parse_if,
             Token::For => Parser::parse_for,
             Token::While => Parser::parse_while,

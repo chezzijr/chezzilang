@@ -1250,3 +1250,102 @@ fn rename_round_trip() {
     }
     assert!(saw, "never received a rename response for id 9");
 }
+
+/// A macro that rewrites a `fn` moves its body. Hover and go-to-definition on each word of that body
+/// must answer the same as without the attribute, also under two macros and with the body called.
+#[test]
+fn hover_and_definition_in_a_rewritten_fn_answer_as_in_a_plain_one() {
+    // A statement in place of each attribute keeps every position.
+    let source = |attr: [&str; 2]| {
+        format!(
+            "import std.meta\n\
+             import std.math\n\
+             @macro\n\
+             fn placed(f: std.meta.Member) -> std.meta.Member {{\n    \
+                 return f.with_body(@quote {{\n        \
+                     n := 1\n        \
+                     print(n)\n        \
+                     $(f.code)\n    }})\n}}\n\
+             @macro\n\
+             fn called(f: std.meta.Member) -> std.meta.Member {{\n    \
+                 return f.with_body(@quote: $(f.run))\n}}\n\
+             struct P {{\n    side: int\n}}\n\
+             {}\n\
+             {}\n\
+             fn area(p: P, by: int = 2) -> int {{\n    \
+                 total := p.side * by\n    \
+                 for step in 0..3 {{\n        \
+                     total += step\n    }}\n    \
+                 grow := fn(k: int) -> int: k + total\n    \
+                 return grow(math.gcd(total, 4))\n}}\n\
+             print(area(P(3)))\n",
+            attr[0], attr[1]
+        )
+    };
+    let answers = |name: &str, text: &str| -> Vec<String> {
+        let (mut stdin, rx, _guard, _init_resp) = start_server();
+        let uri = format!("file:///tmp/chezzi_lsp_rewrite_{name}.chz");
+        let open = escape_json_string(text);
+        send(
+            &mut stdin,
+            &format!(
+                r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{uri}","languageId":"chezzi","version":1,"text":"{open}"}}}}}}"#
+            ),
+        );
+        let start = text.lines().position(|l| l.starts_with("fn area")).unwrap();
+        let mut out = Vec::new();
+        let mut id = 10;
+        for (line, code) in text.lines().enumerate().skip(start) {
+            let is_word = |c: char| c.is_alphanumeric() || c == '_';
+            let mut before = ' ';
+            for (character, c) in code.char_indices() {
+                if is_word(c) && !is_word(before) {
+                    for method in ["hover", "definition"] {
+                        id += 1;
+                        send(
+                            &mut stdin,
+                            &format!(
+                                r#"{{"jsonrpc":"2.0","id":{id},"method":"textDocument/{method}","params":{{"textDocument":{{"uri":"{uri}"}},"position":{{"line":{line},"character":{character}}}}}}}"#
+                            ),
+                        );
+                        let mine = format!("\"id\":{id}");
+                        let answer = loop {
+                            let msg = rx.recv_timeout(Duration::from_secs(20)).expect("an answer");
+                            if msg.contains(&mine) {
+                                break msg.replace(&uri, "URI").replace(&mine, "");
+                            }
+                        };
+                        out.push(format!("{line}:{character} {method} {answer}"));
+                    }
+                }
+                before = c;
+            }
+        }
+        out
+    };
+    let plain = answers("plain", &source(["print(0)", "print(0)"]));
+    for (method, part) in [("hover", "```"), ("definition", "\"range\"")] {
+        let found = plain
+            .iter()
+            .filter(|a| a.contains(&format!(" {method} ")) && a.contains(part));
+        assert!(
+            found.count() >= 10,
+            "the plain fn has no {method}: {plain:?}"
+        );
+    }
+    std::thread::scope(|scope| {
+        for (name, attr) in [
+            ("both", ["@placed", "@called"]),
+            ("both_other", ["@called", "@placed"]),
+        ] {
+            let (plain, source, answers) = (&plain, &source, &answers);
+            scope.spawn(move || {
+                let got = answers(name, &source(attr));
+                for (got, plain) in got.iter().zip(plain) {
+                    assert_eq!(got, plain, "{name}");
+                }
+                assert_eq!(got.len(), plain.len(), "{name}");
+            });
+        }
+    });
+}

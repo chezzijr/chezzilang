@@ -251,7 +251,7 @@ impl Parser {
 
     /// [`Self::with_source`] for the lines of a block: the indentation they share is no part of the
     /// text.
-    fn with_block_source<T>(
+    pub(super) fn with_block_source<T>(
         &mut self,
         parse: impl FnOnce(&mut Self) -> PResult<T>,
     ) -> PResult<(T, Option<SourceText>)> {

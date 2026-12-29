@@ -1,0 +1,20 @@
+# The macros of another module that rewrite a `fn`, for rewrite_fn_test.chz.
+
+import std.meta
+
+# What `traced` saw, in order.
+trace: List[str] = []
+
+# A name that no caller imports.
+fn _note(what: str) {
+    trace.push(what)
+}
+
+@macro
+fn traced(f: std.meta.Member) -> std.meta.Member {
+    name := std.meta.Expr(f.span, std.meta.ExprKind.Str(f.name))
+    return f.with_body(@quote {
+        _note("call " + $(name))
+        $(f.code)
+    })
+}

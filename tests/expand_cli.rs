@@ -18,6 +18,11 @@ fn expand_files(files: &[(&str, &str)]) -> (String, String, bool) {
 
 /// Expand `name` in a scratch dir holding every `(name, source)` file.
 fn expand_one(files: &[(&str, &str)], name: &str) -> (String, String, bool) {
+    run_one("expand", files, name)
+}
+
+/// `chezzi <command> <name>` in a scratch dir holding every `(name, source)` file.
+fn run_one(command: &str, files: &[(&str, &str)], name: &str) -> (String, String, bool) {
     // One directory per call: `cargo test` runs this file's tests on parallel threads, and a shared
     // scratch path let one test overwrite another's entry mid-run.
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -29,10 +34,10 @@ fn expand_one(files: &[(&str, &str)], name: &str) -> (String, String, bool) {
     }
     let path = dir.join(name);
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_chezzi"))
-        .arg("expand")
+        .arg(command)
         .arg(&path)
         .output()
-        .expect("run chezzi expand");
+        .expect("run chezzi");
     (
         String::from_utf8_lossy(&out.stdout).into_owned(),
         String::from_utf8_lossy(&out.stderr).into_owned(),
@@ -266,6 +271,59 @@ fn a_refusal_in_an_imported_type_names_its_own_file_and_line() {
     let (_, err, ok) = expand_files(&[("models.chz", models), ("main.chz", main)]);
     assert!(!ok);
     assert!(err.contains("models.chz:4:5"), "{err}");
+}
+
+/// One line per macro, at its `@name`; the outer one shows the text that the inner one made.
+#[test]
+fn a_rewritten_fn_reports_one_line_per_macro() {
+    let (out, err, ok) = expand(
+        "import std.meta\n\
+         @macro\n\
+         fn timed(f: std.meta.Member) -> std.meta.Member {\n    \
+             return f.with_body(@quote {\n        \
+                 defer print(\"end\")\n        \
+                 $(f.code)\n    })\n}\n\
+         @macro\n\
+         fn called(f: std.meta.Member) -> std.meta.Member {\n    \
+             return f.with_body(@quote: $(f.run))\n}\n\
+         @called\n\
+         @timed\n\
+         fn load(path: str) -> str {\n    \
+             return path\n}\n\
+         print(load(\"a\"))\n",
+    );
+    assert!(ok, "stderr: {err}");
+    assert_eq!(
+        out,
+        "13:1 @called load -> fn load(path: str) -> str {(fn(path: str) -> str {\n    \
+             defer print(\"end\"); {return path}\n})(path)}\n\
+         14:1 @timed load -> fn load(path: str) -> str {defer print(\"end\"); {return path}}\n"
+    );
+}
+
+/// A binding that a macro adds is not set above its `fn`: the fault names the `@name` line and the name
+/// that the macro's author wrote.
+#[test]
+fn an_early_call_faults_at_the_macro_line() {
+    let src = "import std.meta\n\
+         @macro\n\
+         fn counted(f: std.meta.Member) -> List[std.meta.Decl] {\n    \
+             calls := std.meta.gensym(\"calls\")\n    \
+             return [\n        \
+                 std.meta.Decl.Let(calls, std.meta.TypeExpr(\"List[int]\", f.span), @quote: []),\n        \
+                 std.meta.Decl.Fn(f.with_body(@quote {\n            \
+                     $calls.push(1)\n            \
+                     $(f.code)\n        })),\n    ]\n}\n\
+         print(size(1))\n\
+         @counted\n\
+         fn size(n: int) -> int {\n    return n\n}\n";
+    let (_, err, ok) = run_one("run", &[("main.chz", src)], "main.chz");
+    assert!(!ok);
+    let line = src.lines().position(|l| l == "@counted").unwrap() + 1;
+    let want =
+        format!("main.chz:{line}:1): 'calls' is read before its initialization at line {line}");
+    assert!(err.contains(&want), "{err}");
+    assert!(!err.contains('$') && !err.contains("0:0"), "{err}");
 }
 
 #[test]

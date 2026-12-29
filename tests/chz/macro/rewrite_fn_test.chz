@@ -1,0 +1,431 @@
+# A macro above a `fn` or a method gets it as a `std.meta.Member` and returns it with another body.
+
+import std.meta
+import Comparable, Hashable from std.cmp
+import Iterator from std.iter
+import traced, trace from rewrite_fn_lib
+
+log: List[str] = []
+
+fn reset(xs: List[str]) {
+    while xs.len() > 0 {
+        _ := xs.pop()
+    }
+}
+
+fn text(s: str) -> std.meta.Expr {
+    return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(s))
+}
+
+# Puts the body in place.
+@macro
+fn timed(f: std.meta.Member) -> std.meta.Member {
+    return f.with_body(@quote {
+        defer log.push("end " + $(text(f.name)))
+        log.push("start " + $(text(f.name)))
+        $(f.code)
+    })
+}
+
+# Calls the body, more than once.
+@macro
+fn retry(f: std.meta.Member, times: std.meta.Expr) -> std.meta.Member {
+    return f.with_body(@quote {
+        for i in 1..$(times) {
+            r := $(f.run)
+            match r {
+                ?_ { return r }
+                !_ { log.push("retry {i}") }
+            }
+        }
+        return $(f.run)
+    })
+}
+
+# The body in place and called, so the program has it twice.
+@macro
+fn doubled(f: std.meta.Member) -> std.meta.Member {
+    return f.with_body(@quote {
+        first := $(f.run)
+        log.push("first {first}")
+        $(f.body.unwrap())
+    })
+}
+
+@macro
+fn same(f: std.meta.Member) -> std.meta.Member {
+    return f
+}
+
+@macro
+fn answer(f: std.meta.Member) -> std.meta.Member {
+    return f.with_body(@quote: 42)
+}
+
+# Code after the body.
+@macro
+fn ended(f: std.meta.Member) -> std.meta.Member {
+    return f.with_body(@quote {
+        $(f.code)
+        log.push("ended")
+    })
+}
+
+# What the macro reads of the `fn`.
+@macro
+fn described(f: std.meta.Member) -> std.meta.Member {
+    params := ", ".join([p.to_source() for p in f.params])
+    attrs := ", ".join([a.to_source() for a in f.attrs])
+    parts := [f.name, params, f.ret.text, ", ".join(f.type_params), ", ".join(f.where_bounds), attrs, f.doc]
+    return f.with_body(text("|".join(parts)))
+}
+
+@macro
+fn shown(f: std.meta.Member) -> std.meta.Member {
+    return f.with_body(text(f.code.to_source()))
+}
+
+@macro
+fn tag(e: std.meta.Expr) -> std.meta.Attr {
+    return std.meta.Attr("tag", [e.to_source()])
+}
+
+@macro
+fn twice(e: std.meta.Expr) -> std.meta.Expr {
+    return @quote: $(e) + $(e)
+}
+
+@macro
+fn plus_twice(f: std.meta.Member) -> std.meta.Member {
+    return f.with_body(@quote {
+        extra := @twice(5)
+        return extra + $(f.run)
+    })
+}
+
+# ----- the rewritten code ----------------------------------------------------------------------
+
+@ended
+fn sign(n: int) -> int! {
+    if n > 0 {
+        return ?1
+    }
+    return !"negative"
+}
+
+@ended
+fn two(n: int) -> Iterator[int] {
+    yield n
+    yield n + 1
+}
+
+# Each call of the body starts with the arguments, also after a run that assigned a parameter.
+@retry(3)
+fn fetch(url: str, ...tags: str) -> str! {
+    url = "http://" + url
+    tags = tags + ["x"]
+    log.push("{url} {tags.len()}")
+    return !"timeout"
+}
+
+@timed
+fn load(path: str) -> str {
+    log.push("load")
+    if path == "" {
+        return "empty"
+    }
+    return path + "!"
+}
+
+@timed
+fn nothing(n: int) {
+    for i in 0..n {
+        log.push("{i}")
+    }
+}
+
+@timed
+fn empty() {
+}
+
+@timed
+fn inline(n: int) -> int: n * 2
+
+@timed
+fn sum(...xs: int) -> int {
+    total := 0
+    for x in xs {
+        total += x
+    }
+    return total
+}
+
+BASE := 10
+
+@timed
+fn scaled(n: int, by: int = BASE * 2, label: str = "x") -> str {
+    return "{label}{n * by}"
+}
+
+@doubled
+fn pick[T: Comparable](a: T, b: T) -> T {
+    if a < b {
+        return b
+    }
+    return a
+}
+
+failures := 0
+
+@retry(3)
+fn flaky(good_after: int) -> int! {
+    n := step(good_after)?
+    return ?(n * 10)
+}
+
+fn step(good_after: int) -> int! {
+    failures += 1
+    if failures < good_after {
+        return !"not yet"
+    }
+    return ?failures
+}
+
+@traced
+fn counted(n: int) -> Iterator[int] {
+    for i in 0..n {
+        yield i
+    }
+}
+
+@timed
+@retry(2)
+fn stacked(good_after: int) -> int! {
+    return ?(step(good_after)? + 1)
+}
+
+@doubled
+@doubled
+fn four(n: int) -> int {
+    v := [x + n for x in 0..3]
+    return v.len() + n
+}
+
+@traced
+fn far(trace: str) -> str {
+    return trace + "?"
+}
+
+@same
+fn unchanged(n: int) -> int {
+    m := n + 1
+    return m
+}
+
+@answer
+fn ignored(n: int) -> int {
+    return n
+}
+
+@described
+@tag(1 + 2)
+# Reads one thing.
+fn lookup[K: Hashable, V](m: Map[K, V], key: K, n: int = 3, ...rest: str) -> str where V: Comparable {
+    return ""
+}
+
+@shown
+fn source(n: int) -> str {
+    if n > 1 {
+        return "many"   # a comment
+    }
+    return "one"
+}
+
+@shown
+fn source_inline(n: int) -> str: "{n}"
+
+# The name of the macro's own parameter; what a macro runs may not print.
+@same
+fn f(n: int) -> int {
+    if n > 9 {
+        print(n)
+    }
+    return n
+}
+
+# The caller's own call in a body, and one in the quote.
+@plus_twice
+fn nested(n: int) -> int {
+    return @twice(n)
+}
+
+struct Account {
+    owner: str
+    total: int = 0
+
+    @timed
+    fn add(self, n: int) -> int {
+        self.total += n
+        return self.total
+    }
+
+    @doubled
+    fn name(self) -> str: self.owner
+
+    @timed
+    fn open(owner: str) -> Account {
+        return Account(owner)
+    }
+}
+
+struct Suite {
+    runs: int = 0
+
+    @timed
+    test fn a_test_method_stays_a_test(self) {
+        self.runs += 1
+        assert self.runs == 1
+    }
+}
+
+enum Shape {
+    Dot
+    Line(int)
+
+    @timed
+    fn size(self) -> int {
+        match self {
+            Shape.Dot { return 0 }
+            Shape.Line(n) { return n }
+        }
+    }
+}
+
+# ----- tests -----------------------------------------------------------------------------------
+
+test fn the_body_stands_in_place() {
+    reset(log)
+    assert load("a") == "a!"
+    assert load("") == "empty"
+    assert log == ["start load", "load", "end load", "start load", "load", "end load"]
+}
+
+test fn a_void_fn_and_an_empty_one() {
+    reset(log)
+    nothing(2)
+    empty()
+    assert log == ["start nothing", "0", "1", "end nothing", "start empty", "end empty"]
+}
+
+test fn an_expression_body_returns_its_value() {
+    assert inline(4) == 8
+}
+
+test fn parameters_keep_their_defaults_and_kinds() {
+    assert sum(1, 2, 3) == 6
+    assert sum() == 0
+    assert scaled(2) == "x40"
+    assert scaled(2, label="y") == "y40"
+    assert scaled(2, 3) == "x6"
+}
+
+test fn a_generic_fn_with_its_body_twice() {
+    reset(log)
+    assert pick(1, 2) == 2
+    assert pick("b", "a") == "b"
+    assert log == ["first 2", "first b"]
+}
+
+test fn a_try_leaves_the_body_alone() {
+    reset(log)
+    failures = 0
+    assert flaky(3).unwrap() == 30
+    assert log == ["retry 1", "retry 2"]
+    failures = 0
+    match flaky(9) {
+        ?_ { assert false }
+        !e { assert "{e}" == "not yet" }
+    }
+    assert failures == 3
+}
+
+test fn a_generator_stays_one() {
+    reset(trace)
+    assert [x for x in counted(3)] == [0, 1, 2]
+    assert trace == ["call counted"]
+}
+
+test fn the_nearest_macro_runs_first() {
+    reset(log)
+    failures = 0
+    assert stacked(2).unwrap() == 3
+    assert log == ["start stacked", "retry 1", "end stacked"]
+}
+
+test fn stacked_copies_of_one_body() {
+    reset(log)
+    assert four(1) == 4
+    assert log == ["first 4", "first 4", "first 4"]
+}
+
+test fn a_macro_of_another_module_keeps_its_names() {
+    reset(trace)
+    assert far("a") == "a?"
+    assert trace == ["call far"]
+}
+
+test fn a_macro_may_return_the_fn_as_it_is_or_ignore_the_body() {
+    assert unchanged(1) == 2
+    assert ignored(1) == 42
+    assert f(3) == 3
+}
+
+test fn a_macro_reads_the_whole_signature() {
+    m: Map[str, int] = {}
+    want := "lookup|m: Map[K, V], key: K, n: int = 3, ...rest: str|str|K, V|K: Hashable, V: Comparable|@tag(1 + 2)|Reads one thing."
+    assert lookup(m, "a") == want, lookup(m, "a")
+}
+
+test fn a_macro_reads_the_text_of_a_body() {
+    want := "{{if n > 1 {{\n    return \"many\"   # a comment\n}}\nreturn \"one\"}}"
+    assert source(1) == want, source(1)
+    assert source_inline(1) == "{{return \"{{n}}\"}}", source_inline(1)
+}
+
+test fn macro_calls_in_a_body_run() {
+    assert nested(3) == 16
+}
+
+test fn methods() {
+    reset(log)
+    a := Account.open("ann")
+    assert a.add(2) == 2
+    assert a.add(3) == 5
+    assert a.name() == "ann"
+    assert Shape.Line(4).size() == 4
+    assert Shape.Dot.size() == 0
+    assert log.len() == 11
+}
+
+test fn code_after_the_body_of_a_generator() {
+    reset(log)
+    assert [n for n in two(1)] == [1, 2]
+    assert log == ["ended"]
+}
+
+test fn code_after_a_body_that_returns_a_value() {
+    reset(log)
+    assert (sign(3) ?? 0) == 1
+    assert (sign(-3) ?? 0) == 0
+    assert log == []
+}
+
+test fn each_run_of_the_body_gets_the_arguments() {
+    reset(log)
+    match fetch("a.com", "t") {
+        ?_ { assert false }
+        !_ {}
+    }
+    assert log == ["http://a.com 2", "retry 1", "http://a.com 2", "retry 2", "http://a.com 2"]
+}

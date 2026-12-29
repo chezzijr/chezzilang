@@ -253,7 +253,7 @@ struct Param {
 
     # Render the parameter as it appears in a signature.
     fn to_source(self) -> str {
-        # `self` is written bare; its view carries the unit text `()`, which is not a source
+        # `self` is written bare; the text in its view (the owner's type, or `()`) is not a source
         # annotation (the checker accepts an un-annotated receiver).
         if self.name == "self" {
             return "self"
@@ -283,7 +283,8 @@ struct Param {
 }
 
 # One protocol member signature as a macro sees it: its name, parameters, return
-# type, type parameter names, where bounds, optional body and span.
+# type, type parameter names, where bounds, optional body and span. A macro above a `fn` gets that
+# `fn` as a `Member`: `$(f.code)` puts its statements in place, `$(f.run)` calls them.
 # A derive may return new members too: `body` holds the `@quote` block
 # for a generated member, or None for a signature only. `type_params` are names;
 # `where_bounds` are source texts such as `"T: Schema"`.
@@ -314,6 +315,27 @@ struct Member {
     doc: str = ""
     # Internal: the id of the module whose quote wrote `where_bounds`; 0 is the caller's.
     home: int = 0
+    # The attributes above a `fn` that a macro rewrites, in source order; empty for a protocol member.
+    attrs: List[Attr] = []
+    # A call of the `fn`'s own body, `(fn(params) -> R { body })(params)`: `$(f.run)` is the value it returns.
+    # Only a `fn` that a macro rewrites has one.
+    run: Expr = Expr(Span(0, 0), ExprKind.Other("run"))
+    # The statements of the `fn`, as `body` has them: `$(f.code)` puts them in place. Only a `fn` that a
+    # macro rewrites has them.
+    code: Expr = Expr(Span(0, 0), ExprKind.Other("code"))
+
+    # The same member with another body: a statement block, or one expression, which the `fn` returns.
+    fn with_body(self, body: Expr) -> Member {
+        block := body
+        match body.kind {
+            ExprKind.Block(_) {}
+            _ { block = Expr(body.span, ExprKind.Block([Stmt.Plain(body)])) }
+        }
+        return Member(
+            self.name, self.params, self.ret, self.type_params, self.where_bounds, ?block, self.span,
+            self.doc, self.home, self.attrs, self.run, self.code
+        )
+    }
 
     # Render the member signature and optional body.
     fn to_source(self) -> str {
@@ -350,6 +372,35 @@ struct Member {
         out = out + " " + enc_strs(bounds)
         out = out + " " + enc_body(self.body)
         return out + ")"
+    }
+}
+
+# A declaration that a macro above a `fn` returns next to that `fn`, in a `List[Decl]`.
+enum Decl {
+    # A binding `name: type = value` of the module. The name is an identifier: `gensym` gives one that
+    # no other code has.
+    Let(Expr, TypeExpr, Expr)
+    # The rewritten `fn`, or a helper function next to it.
+    Fn(Member)
+
+    # Render the declaration back to source text.
+    fn to_source(self) -> str {
+        match self {
+            Decl.Let(name, ty, value) {
+                return name.to_source() + ": " + ty.to_source() + " = " + value.to_source()
+            }
+            Decl.Fn(m) { return m.to_source() }
+        }
+    }
+
+    # Encode the declaration in the macro wire format.
+    fn encode(self) -> str {
+        match self {
+            Decl.Let(name, ty, value) {
+                return "(let " + name.encode() + " " + ty.encode() + " " + value.encode() + ")"
+            }
+            Decl.Fn(m) { return m.encode() }
+        }
     }
 }
 

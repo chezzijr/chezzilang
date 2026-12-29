@@ -1,0 +1,333 @@
+# A macro above a `fn` or a method may return bindings and helper functions next to it.
+
+import std.meta
+import Hashable from std.cmp
+import far_runs, tenfold from rewrite_decls_lib
+
+# As in docs/reference/syntax/18-function-macros.md: one `Map` for each use, by the arguments.
+@macro
+fn cached(f: std.meta.Member) -> List[std.meta.Decl] {
+    cache := std.meta.gensym("cache")
+    args := [std.meta.ident(p.name) for p in f.params]
+    keys := ", ".join(["int"] + [p.ty.text for p in f.params])
+    ty := std.meta.TypeExpr("Map[({keys},), {f.ret.text}]", f.span)
+    return [
+        std.meta.Decl.Let(cache, ty, @quote: {}),
+        std.meta.Decl.Fn(f.with_body(@quote {
+            key := (0, $(args...))
+            if key in $cache {
+                return $cache[key]
+            }
+            value := $(f.run)
+            $cache[key] = value
+            return value
+        })),
+    ]
+}
+
+# The body moves to a function of its own, which another part of the result can call by its name.
+@macro
+fn split(f: std.meta.Member) -> List[std.meta.Decl] {
+    impl := std.meta.gensym("impl")
+    count := std.meta.gensym("count")
+    int_ty := std.meta.TypeExpr("int", f.span)
+    args := [std.meta.ident(p.name) for p in f.params]
+    return [
+        std.meta.Decl.Fn(f.with_body(@quote {
+            splits.push($count)
+            return $(impl)($(args...))
+        })),
+        std.meta.Decl.Let(count, int_ty, @quote: @seven()),
+        std.meta.Decl.Fn(std.meta.Member(
+            impl.to_source(), f.params, f.ret, f.type_params, f.where_bounds, f.body, f.span
+        )),
+    ]
+}
+
+@macro
+fn seven() -> std.meta.Expr {
+    return @quote: 7
+}
+
+# Helper functions that a quote writes, with plain names.
+@macro
+fn with_helpers(f: std.meta.Member) -> List[std.meta.Decl] {
+    helper: std.meta.Member = @quote {
+        fn plus_hundred(n: int, by: int = 100) -> int {
+            return n + by
+        }
+    }
+    return [
+        std.meta.Decl.Let(@quote: hundreds, std.meta.TypeExpr("List[int]", f.span), @quote: []),
+        std.meta.Decl.Fn(helper),
+        std.meta.Decl.Fn(f.with_body(@quote {
+            hundreds.push(1)
+            return plus_hundred($(f.run))
+        })),
+    ]
+}
+
+# Helpers of a method: one by `self`, one by the name of the type.
+@macro
+fn guarded(f: std.meta.Member, owner: std.meta.Expr) -> List[std.meta.Decl] {
+    helpers: List[std.meta.Member] = @quote {
+        fn check(self, n: int) -> bool {
+            return n < self.limit
+        }
+        fn fallback(n: int) -> int {
+            return 0 - n
+        }
+    }
+    calls := std.meta.gensym("calls")
+    return [
+        std.meta.Decl.Let(calls, std.meta.TypeExpr("List[int]", f.span), @quote: []),
+        std.meta.Decl.Fn(helpers[0]),
+        std.meta.Decl.Fn(helpers[1]),
+        std.meta.Decl.Fn(f.with_body(@quote {
+            $calls.push(n)
+            if not self.check(n) {
+                return $(owner).fallback(n) * $calls.len()
+            }
+            $(f.code)
+        })),
+    ]
+}
+
+# A helper method with a `gensym` name: `self.<name>(…)`, built node by node.
+@macro
+fn hidden(f: std.meta.Member) -> List[std.meta.Decl] {
+    name := std.meta.gensym("inner").to_source()
+    inner := std.meta.Expr(f.span, std.meta.ExprKind.Field(std.meta.ident("self"), name))
+    args := [std.meta.ident(p.name) for p in f.params if p.name != "self"]
+    return [
+        std.meta.Decl.Fn(std.meta.Member(
+            name, f.params, f.ret, f.type_params, f.where_bounds, f.body, f.span
+        )),
+        std.meta.Decl.Fn(f.with_body(@quote: $(inner)($(args...)) + 1)),
+    ]
+}
+
+# Only the `fn`, in a list.
+@macro
+fn plain(f: std.meta.Member) -> List[std.meta.Decl] {
+    return [std.meta.Decl.Fn(f)]
+}
+
+@macro
+fn logged(f: std.meta.Member) -> std.meta.Member {
+    return f.with_body(@quote {
+        log.push("call")
+        $(f.code)
+    })
+}
+
+runs := 0
+log: List[str] = []
+splits: List[int] = []
+
+# ----- the rewritten code ----------------------------------------------------------------------
+
+@cached
+fn fib(n: int) -> int {
+    runs += 1
+    if n < 2 {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+@cached
+fn double(n: int) -> int {
+    runs += 1
+    return n * 2
+}
+
+@cached
+fn triple(n: int) -> int {
+    runs += 1
+    return n * 3
+}
+
+@logged
+@cached
+fn outer_log(a: int, b: str) -> str {
+    runs += 1
+    return "{b}{a}"
+}
+
+@cached
+@logged
+fn inner_log(n: int) -> int {
+    return n
+}
+
+# Three rounds, and each of the first two puts something above the `fn`.
+@logged
+@split
+@cached
+fn three(n: int) -> int {
+    runs += 1
+    return n + 3
+}
+
+@cached
+@cached
+fn two_caches(n: int) -> int {
+    runs += 1
+    return n + 4
+}
+
+@cached
+fn answer() -> int {
+    runs += 1
+    return 42
+}
+
+@split
+fn pick[T](a: T, b: T) -> T {
+    return b
+}
+
+@with_helpers
+fn five() -> int {
+    return 5
+}
+
+@plain
+fn six() -> int {
+    return 6
+}
+
+struct Counter(Hashable) {
+    limit: int
+    made: int = 0
+
+    @plain
+    fn first(self) -> int: 1
+
+    @guarded(Counter)
+    fn up_to(self, n: int) -> int {
+        self.made += 1
+        return n
+    }
+
+    @logged
+    @cached
+    fn over(self, n: int) -> int {
+        runs += 1
+        return n - self.limit
+    }
+
+    @cached
+    fn cube(n: int) -> int {
+        runs += 1
+        return n * n * n
+    }
+
+    @hidden
+    fn plus(self, n: int) -> int {
+        return self.limit + n
+    }
+
+    @hidden
+    fn minus(self, n: int) -> int {
+        return self.limit - n
+    }
+}
+
+enum Way {
+    Up
+    Down
+
+    @cached
+    @logged
+    fn steps(n: int) -> int {
+        return n + 1
+    }
+}
+
+@cached
+fn after_the_types(n: int) -> int {
+    runs += 1
+    return n
+}
+
+# ----- tests -----------------------------------------------------------------------------------
+
+test fn two_uses_have_two_caches() {
+    runs = 0
+    assert [double(1), triple(1), double(1), triple(1)] == [2, 3, 2, 3]
+    assert runs == 2
+}
+
+test fn a_recursive_fn_runs_once_for_each_argument() {
+    runs = 0
+    assert fib(50) == 12586269025
+    assert runs == 51
+}
+
+test fn a_fn_with_no_parameters() {
+    runs = 0
+    assert [answer(), answer()] == [42, 42]
+    assert runs == 1
+}
+
+test fn the_nearest_macro_runs_first() {
+    runs = 0
+    log = []
+    assert [outer_log(1, "a"), outer_log(1, "a"), outer_log(2, "a")] == ["a1", "a1", "a2"]
+    assert (runs, log.len()) == (2, 3)
+    log = []
+    assert [inner_log(1), inner_log(1)] == [1, 1]
+    assert log.len() == 1
+}
+
+test fn stacked_macros_keep_what_each_added() {
+    runs = 0
+    log = []
+    splits = []
+    assert [three(1), three(1)] == [4, 4]
+    assert (runs, log.len(), splits) == (1, 2, [7, 7])
+    assert [two_caches(1), two_caches(1)] == [5, 5]
+    assert runs == 2
+}
+
+test fn a_body_in_a_helper_function() {
+    assert pick(1, 2) == 2
+    assert pick("a", "b") == "b"
+}
+
+test fn helpers_with_plain_names() {
+    assert five() == 105
+    assert plus_hundred(1) == 101
+    assert hundreds == [1]
+    assert six() == 6
+}
+
+test fn a_method_gets_methods_and_bindings() {
+    c := Counter(10)
+    assert c.first() == 1
+    assert c.up_to(3) == 3
+    assert c.up_to(12) == 0 - 24
+    assert c.check(3) and Counter.fallback(3) == 0 - 3
+    # `self` is in the key: another limit is another result.
+    log = []
+    runs = 0
+    assert [c.over(13), c.over(13), Counter(10, c.made).over(13), Counter(5).over(13)] == [3, 3, 3, 8]
+    assert (runs, log.len()) == (2, 4)
+    runs = 0
+    assert [Counter.cube(2), Counter.cube(2)] == [8, 8]
+    assert runs == 1
+    assert (c.plus(1), c.minus(1)) == (12, 10)
+    log = []
+    assert [Way.steps(1), Way.steps(1)] == [2, 2]
+    assert log.len() == 1
+    runs = 0
+    assert [after_the_types(1), after_the_types(1)] == [1, 1]
+    assert runs == 1
+}
+
+test fn a_fn_and_a_macro_of_another_module() {
+    assert [tenfold(2), tenfold(2)] == [20, 20]
+    assert far_runs.len() == 1
+}

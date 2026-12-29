@@ -1131,6 +1131,8 @@ const DOC_TOPICS: &[(&str, &str)] = &[
             include_str!("../docs/reference/syntax/16-macros.md"),
             "\n",
             include_str!("../docs/reference/syntax/17-native-decls.md"),
+            "\n",
+            include_str!("../docs/reference/syntax/18-function-macros.md"),
             "\n"
         ),
     ),

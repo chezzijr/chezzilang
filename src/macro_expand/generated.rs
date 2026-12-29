@@ -26,7 +26,7 @@ pub(super) struct GenMember {
 /// The module's `std.meta` spellings, resolved on demand: a job only needs the constructors it
 /// actually builds (a fieldless struct never builds a `Field`).
 pub(super) struct MetaNames<'a> {
-    stmts: &'a [Stmt],
+    pub(super) stmts: &'a [Stmt],
 }
 
 /// Which declaration a generated-member job derives for.
@@ -246,7 +246,7 @@ pub(super) fn expand_generated_members(
                     (names.item("Enum", view, span)?, type_params, span)
                 }
             };
-            let sig = member_view(&g.sig, &g.type_params, &names)?;
+            let sig = member_view(&g.sig, &g.type_params, None, &names)?;
             let (bound, where_bounds, map) = bind_sig(&g.sig, &g.type_params, &args, &owner_tps);
             plans.push(Plan {
                 target,
@@ -363,6 +363,16 @@ pub(super) fn expand_generated_members(
                         format!(
                             "`@{}` returns an attribute; a `@generated_by` macro returns an \
                              expression or members",
+                            at.macro_name
+                        ),
+                    ));
+                }
+                Decoded::Decls(_) => {
+                    return Err(err(
+                        at.sig.name_span,
+                        format!(
+                            "`@{}` returns declarations, which only a macro above a `fn` may do; a \
+                             `@generated_by` macro returns an expression or members",
                             at.macro_name
                         ),
                     ));
@@ -703,14 +713,13 @@ fn default_value(f: &crate::ast::Field) -> Expr {
     let Some(e) = &f.default else {
         return Expr::new(ExprKind::NoneLit, span);
     };
-    let value = quote_expr(e, f.default_source.clone());
-    Expr::new(
-        ExprKind::Unary {
-            op: crate::ast::UnaryOp::Wrap,
-            expr: Box::new(value),
-        },
-        span,
-    )
+    some(quote_expr(e, f.default_source.clone()), span)
+}
+
+/// `?e`.
+pub(super) fn some(e: Expr, span: Span) -> Expr {
+    let (op, expr) = (crate::ast::UnaryOp::Wrap, Box::new(e));
+    Expr::new(ExprKind::Unary { op, expr }, span)
 }
 
 /// A doc-comment view value: the doc text, or `""` when the declaration has none.
@@ -730,7 +739,11 @@ fn string_list(items: Vec<String>, span: Span) -> Expr {
 }
 
 /// `[Attr(name, [args…]), …]`; each arg's text comes from `(<@quote: arg>).to_source()`.
-fn attr_list(attrs: &[Attr], span: Span, names: &MetaNames) -> Result<Expr, ResolveError> {
+pub(super) fn attr_list(
+    attrs: &[Attr],
+    span: Span,
+    names: &MetaNames,
+) -> Result<Expr, ResolveError> {
     let mut values = Vec::with_capacity(attrs.len());
     for a in attrs {
         let args: Vec<Expr> = quote_args(&a.args, &a.arg_sources)?
@@ -768,15 +781,37 @@ fn to_source_call(quoted: Expr, span: Span) -> Expr {
     )
 }
 
+/// What the view of a `fn` has and that of a protocol member has not, each part as a `std.meta` value.
+pub(super) struct FnView<'a> {
+    /// The bounds of its `where` clause.
+    pub(super) where_bounds: &'a [TypeParam],
+    /// The `Expr?` of each parameter.
+    pub(super) defaults: Vec<Expr>,
+    pub(super) body: Expr,
+    pub(super) attrs: Expr,
+    pub(super) run: Expr,
+    pub(super) code: Expr,
+}
+
 /// `std.meta.Member(name, [params], ret, [type_params], [where_bounds], body, span, doc)` for a
-/// protocol member signature. A generic protocol's parameters are in scope in every member, so its
-/// `type_params`/`where_bounds` are rendered from the protocol header's own AST `TypeParam`s (no
-/// text round-trip on this, the INPUT, side).
-fn member_view(
+/// protocol member signature, and with `home, attrs, run, code` for a `fn`. A generic protocol's parameters
+/// are in scope in every member, so its `type_params`/`where_bounds` are rendered from the protocol
+/// header's own AST `TypeParam`s (no text round-trip on this, the INPUT, side).
+pub(super) fn member_view(
     sig: &MethodSig,
     type_params: &[TypeParam],
+    of_fn: Option<FnView>,
     names: &MetaNames,
 ) -> Result<Expr, ResolveError> {
+    let none = || Expr::new(ExprKind::NoneLit, sig.name_span);
+    let (where_bounds, defaults, body, rest) = match of_fn {
+        Some(f) => {
+            let rest = vec![int_lit(0, sig.name_span), f.attrs, f.run, f.code];
+            (f.where_bounds, f.defaults, f.body, rest)
+        }
+        None => (&[][..], Vec::new(), none(), Vec::new()),
+    };
+    let mut defaults = defaults.into_iter();
     let mut params = Vec::with_capacity(sig.params.len());
     for p in &sig.params {
         let param = names.get("Param")?;
@@ -786,7 +821,7 @@ fn member_view(
                 str_lit(&p.name, p.name_span),
                 type_expr_opt(p.ty.as_ref(), p.name_span, names)?,
                 span_value(p.name_span, names)?,
-                Expr::new(ExprKind::NoneLit, p.name_span),
+                defaults.next().unwrap_or_else(none),
                 Expr::new(ExprKind::Bool(p.is_variadic), p.name_span),
             ],
             p.name_span,
@@ -795,28 +830,26 @@ fn member_view(
     let params = Expr::new(ExprKind::List(params, None), sig.name_span);
     let ret = type_expr_opt(sig.ret.as_ref(), sig.name_span, names)?;
     let tp_names = name_list(type_params, sig.name_span);
-    let where_texts: Vec<String> = type_params
-        .iter()
-        .filter(|t| !t.bounds.is_empty())
-        .map(type_param_text)
-        .collect();
-    let where_bounds = string_list(where_texts, sig.name_span);
-    let body = Expr::new(ExprKind::NoneLit, sig.name_span);
+    let where_bounds = string_list(bound_texts(type_params, where_bounds), sig.name_span);
     let member = names.get("Member")?;
-    Ok(ctor(
-        &member,
-        vec![
-            str_lit(&sig.name, sig.name_span),
-            params,
-            ret,
-            tp_names,
-            where_bounds,
-            body,
-            span_value(sig.name_span, names)?,
-            doc_str(sig.doc.as_deref(), sig.name_span),
-        ],
-        sig.name_span,
-    ))
+    let mut args = vec![
+        str_lit(&sig.name, sig.name_span),
+        params,
+        ret,
+        tp_names,
+        where_bounds,
+        body,
+        span_value(sig.name_span, names)?,
+        doc_str(sig.doc.as_deref(), sig.name_span),
+    ];
+    args.extend(rest);
+    Ok(ctor(&member, args, sig.name_span))
+}
+
+/// `std.meta.Member.where_bounds` of a declaration: the bounds in its `[…]`, then those after `where`.
+pub(super) fn bound_texts(type_params: &[TypeParam], where_bounds: &[TypeParam]) -> Vec<String> {
+    let bounded = type_params.iter().filter(|t| !t.bounds.is_empty());
+    bounded.chain(where_bounds).map(type_param_text).collect()
 }
 
 fn type_expr(t: &Type, span: Span, names: &MetaNames) -> Result<Expr, ResolveError> {
@@ -953,7 +986,11 @@ fn generated_method(sig: &MethodSig, where_bounds: &[TypeParam], result: Decoded
         Decoded::Block(stmts) => as_returning_body(stmts, sig.ret.is_some()),
         // A member list is spliced by `spliced_member`, never through the marked signature; an
         // attribute decorates a declaration, so it never becomes a generated method body.
-        Decoded::Member(_) | Decoded::Members(_) | Decoded::Attr(_) | Decoded::Attrs(_) => {
+        Decoded::Member(_)
+        | Decoded::Members(_)
+        | Decoded::Attr(_)
+        | Decoded::Attrs(_)
+        | Decoded::Decls(_) => {
             unreachable!("a returned member is spliced with its own signature")
         }
     };
@@ -965,6 +1002,7 @@ fn generated_method(sig: &MethodSig, where_bounds: &[TypeParam], result: Decoded
         where_bounds: where_bounds.to_vec(),
         params: sig.params.clone(),
         ret: sig.ret.clone(),
+        body_source: None,
         is_generator: crate::parser::body_contains_yield(&body),
         body,
         is_test: false,
@@ -977,7 +1015,7 @@ fn generated_method(sig: &MethodSig, where_bounds: &[TypeParam], result: Decoded
 /// A statement body for a member with a return type: a trailing bare expression becomes the
 /// return (the one rule both splice paths share — a quoted body reads the same written either
 /// way). Without a return type the statements stand as written.
-fn as_returning_body(mut stmts: Vec<Stmt>, has_ret: bool) -> Vec<Stmt> {
+pub(super) fn as_returning_body(mut stmts: Vec<Stmt>, has_ret: bool) -> Vec<Stmt> {
     if has_ret && let Some(last) = stmts.last_mut() {
         let end = std::mem::replace(&mut last.kind, StmtKind::Return(None));
         last.kind = if let StmtKind::Expr(e) = end {
@@ -998,7 +1036,7 @@ fn as_returning_body(mut stmts: Vec<Stmt>, has_ret: bool) -> Vec<Stmt> {
 /// into real `TypeParam`s merged over the member's own `type_params` names. A generic PROTOCOL's
 /// parameters are substituted in the returned signature too (an own param of the same name shadows
 /// the protocol's), and owner-param receiver bounds ride along.
-fn spliced_member(
+pub(super) fn spliced_member(
     m: &QuotedMember,
     map: &HashMap<String, Type>,
     receiver_bounds: &[TypeParam],
@@ -1040,6 +1078,7 @@ fn spliced_member(
         where_bounds,
         params,
         ret,
+        body_source: None,
         is_generator: crate::parser::body_contains_yield(&body),
         body,
         is_test: false,
