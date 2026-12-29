@@ -576,7 +576,7 @@ impl Checker {
                 }
             }
             StmtKind::Expr(e) => self.check_discarded(e),
-            StmtKind::Assert { cond, msg } => {
+            StmtKind::Assert { cond, msg, .. } => {
                 self.expect_bool(cond, "assert condition");
                 if let Some(m) = msg {
                     let t = self.infer_value(m);

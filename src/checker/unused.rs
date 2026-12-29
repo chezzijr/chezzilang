@@ -413,7 +413,7 @@ impl Scan {
                     self.block(b);
                 }
             }
-            StmtKind::Assert { cond, msg } => {
+            StmtKind::Assert { cond, msg, .. } => {
                 self.expr(cond);
                 if let Some(m) = msg {
                     self.expr(m);

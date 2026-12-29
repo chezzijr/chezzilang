@@ -137,7 +137,7 @@ fn assert_true_with_msg_does_not_evaluate_msg() {
 #[test]
 fn assert_false_default_message() {
     let err = run_capture("assert false\n").unwrap_err();
-    assert_eq!(err.message, "assertion failed");
+    assert_eq!(err.message, "assertion failed: false");
     assert_eq!(err.span.line, 1);
 }
 
@@ -185,10 +185,10 @@ fn assert_comparison_renders_every_operator() {
 }
 
 #[test]
-fn assert_non_comparison_message_unchanged() {
+fn assert_non_comparison_message() {
     assert_eq!(
         run_capture("assert 4 in [1, 2, 3]\n").unwrap_err().message,
-        "assertion failed"
+        "assertion failed: 4 in [1, 2, 3]"
     );
     assert_eq!(
         run_capture("assert false, \"boom\"\n").unwrap_err().message,

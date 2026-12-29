@@ -1642,6 +1642,7 @@ fn refusing_body(message: &str, span: Span) -> Vec<Stmt> {
         kind: StmtKind::Assert {
             cond: Expr::new(ExprKind::Bool(false), span),
             msg: Some(str_lit(message, span)),
+            source: None,
         },
         span,
     };

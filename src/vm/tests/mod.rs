@@ -95,6 +95,7 @@ pub(crate) fn empty_program() -> Program {
         cffi_defs: vec![],
         tests: vec![],
         nested_tests: Default::default(),
+        assert_texts: vec![],
     }
 }
 
@@ -327,6 +328,7 @@ fn strip_inline_test_mods(text: &str) -> String {
     out
 }
 
+mod assert_text;
 mod autodrain;
 mod channels;
 mod defaults_witness;

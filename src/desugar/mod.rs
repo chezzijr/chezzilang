@@ -24,6 +24,7 @@ use crate::resolver::{ModuleGraph, ResolveError};
 use std::collections::HashMap;
 
 mod quote;
+pub(crate) use quote::binary_text;
 pub use quote::{
     ArmAt, ArmNames, Template, Templates, as_block, meta_member_name, meta_member_names,
     meta_prefix, rename_binders,
@@ -777,7 +778,7 @@ fn walk_block_idents_and_types(
             StmtKind::Return(Some(e)) | StmtKind::Yield(e) | StmtKind::Expr(e) => {
                 walk_idents_and_types(e, f, tf)
             }
-            StmtKind::Assert { cond, msg } => {
+            StmtKind::Assert { cond, msg, .. } => {
                 walk_idents_and_types(cond, f, tf);
                 if let Some(m) = msg {
                     walk_idents_and_types(m, f, tf);
@@ -1163,7 +1164,7 @@ impl Walker {
                 DeferTarget::Block(body) => self.walk_block(body)?,
             },
             StmtKind::Expr(e) => self.walk_expr(e)?,
-            StmtKind::Assert { cond, msg } => {
+            StmtKind::Assert { cond, msg, .. } => {
                 self.walk_expr(cond)?;
                 if let Some(m) = msg {
                     self.walk_expr(m)?;

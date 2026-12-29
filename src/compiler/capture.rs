@@ -114,7 +114,7 @@ pub(crate) fn collect_frame_binds(stmts: &[Stmt], out: &mut impl Extend<String>)
             StmtKind::Return(Some(e)) | StmtKind::Yield(e) | StmtKind::Expr(e) => {
                 collect_frame_binds_expr(e, out)
             }
-            StmtKind::Assert { cond, msg } => {
+            StmtKind::Assert { cond, msg, .. } => {
                 collect_frame_binds_expr(cond, out);
                 if let Some(m) = msg {
                     collect_frame_binds_expr(m, out);
@@ -160,7 +160,7 @@ pub(super) fn find_boundary_free_block(stmts: &[Stmt], out: &mut HashSet<String>
             StmtKind::Return(Some(e)) | StmtKind::Yield(e) | StmtKind::Expr(e) => {
                 find_boundary_free_expr(e, out)
             }
-            StmtKind::Assert { cond, msg } => {
+            StmtKind::Assert { cond, msg, .. } => {
                 find_boundary_free_expr(cond, out);
                 if let Some(m) = msg {
                     find_boundary_free_expr(m, out);
@@ -859,7 +859,7 @@ pub(crate) fn free_names_block(stmts: &[Stmt], bound: &HashSet<String>, out: &mu
                 free_names_expr(e, &b, out)
             }
             StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
-            StmtKind::Assert { cond, msg } => {
+            StmtKind::Assert { cond, msg, .. } => {
                 free_names_expr(cond, &b, out);
                 if let Some(m) = msg {
                     free_names_expr(m, &b, out);

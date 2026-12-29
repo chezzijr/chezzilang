@@ -21,6 +21,12 @@ impl Compiler {
         if expr.id.0 != crate::ast::NodeId::SYNTH.0 {
             self.emit_wrap_at(fc, expr.id, expr.span)?;
         }
+        if let Some(kept) = fc.kept.get_mut(&expr.id.0) {
+            kept.stored = true;
+            let slot = kept.slot;
+            fc.emit_hidden_set(slot, expr.span);
+            fc.emit_hidden_get(slot, expr.span);
+        }
         Ok(())
     }
 

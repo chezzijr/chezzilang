@@ -5,6 +5,7 @@
 use super::stmt::BoxCore;
 use super::*;
 use crate::base::hooks::Hook;
+use crate::base::op::{AssertPart, cut_shown};
 
 /// `Fd(open)` / `Fd(closed)`: a file handle's text, without its number.
 fn io_handle_text(open: bool) -> String {
@@ -411,73 +412,90 @@ impl Vm {
         Ok(())
     }
 
-    /// `Op::Assert`, which only runs on its failing path: a comparison's operands render
-    /// ([`Vm::assert_text`]), then it faults ([`Vm::assert_fault`]). Out of line for `step`'s
-    /// frame (commit 1450077).
+    /// `Op::Assert`, which only runs on its failing path: its text renders ([`Vm::assert_text`]),
+    /// then it faults ([`Vm::assert_fault`]). Out of line for `step`'s frame (commit 1450077).
     #[cold]
     #[inline(never)]
     pub(super) fn op_assert(&mut self, span: Span) -> Result<(), RuntimeError> {
-        match self.assert_op().1 {
-            Some(_) => self.assert_text(0, String::new(), span),
-            None => Err(self.assert_fault(None, span)),
-        }
+        self.assert_text(None, String::new(), span)
     }
 
-    /// The top frame's failing `Op::Assert`: its `has_msg` and `cmp`.
-    fn assert_op(&self) -> (bool, Option<crate::base::op::AssertCmp>) {
+    /// The top frame's failing `Op::Assert`: its `has_msg` and its text's index.
+    fn assert_op(&self) -> (bool, usize) {
         let f = self.frames.last().expect("an assert runs in a frame");
-        let Op::Assert { has_msg, cmp } = &self.program.protos[f.proto].code[f.ip - 1] else {
+        let Op::Assert { has_msg, text } = &self.program.protos[f.proto].code[f.ip - 1] else {
             unreachable!("an assert text is rendered only by Op::Assert")
         };
-        (*has_msg, *cmp)
+        (*has_msg, *text as usize)
     }
 
-    /// A failed comparison `assert`'s text from operand `side` on, onto `s`: `l`, ` <op> `, `r`,
-    /// each nested; then its fault. The two operand values sit on the stack under `msg`
-    /// (duplicated by the compiler before the comparison consumed the originals), rooted until the
-    /// last render ends. A render that parks goes on in [`StrThen::Assert`]. One that faults drops
-    /// the operand text only, and so does a fault in its `str` hook frame ([`Vm::fault_in`]): a
-    /// faulting operand never makes a failed assertion an error.
+    /// A failed `assert`'s text, onto `s`; then its fault. `parked` is the part whose value's hook
+    /// just returned and where that value starts in `s`: the text goes on after it. The values sit
+    /// on the stack under `msg`, rooted until the last render ends. A render that parks goes on in
+    /// [`StrThen::Assert`]. One that faults drops the text, and so does a fault in its `str` hook
+    /// frame ([`Vm::fault_in`]): a faulting value never makes a failed assertion an error.
     pub(super) fn assert_text(
         &mut self,
-        side: usize,
+        parked: Option<(usize, usize)>,
         mut s: String,
         span: Span,
     ) -> Result<(), RuntimeError> {
-        let (has_msg, cmp) = self.assert_op();
-        let symbol = cmp.expect("a comparison assert").symbol();
-        let at = self.stack.len() - 2 - usize::from(has_msg);
-        for side in side..2 {
-            if side == 1 {
-                s.push(' ');
-                s.push_str(symbol);
-                s.push(' ');
+        let (has_msg, text) = self.assert_op();
+        let program = Arc::clone(&self.program);
+        let text = &program.assert_texts[text];
+        let base = self.stack.len() - usize::from(has_msg) - text.values;
+        let mut i = parked.map_or(0, |(i, _)| i);
+        let mut from = parked.map(|(_, from)| from);
+        let mut has_value = false;
+        while let Some(part) = text.parts.get(i) {
+            match part {
+                AssertPart::Text(t) => s.push_str(t),
+                AssertPart::Only { at, is, n } => {
+                    if self.stack[base + at].as_int() != *is {
+                        i += n;
+                    }
+                }
+                AssertPart::Value { at, cut } => {
+                    has_value = true;
+                    let start = match from.take() {
+                        Some(start) => start,
+                        None => {
+                            let start = s.len();
+                            let state = [Value::int(i as i64), Value::int(start as i64)];
+                            let (v, then) = (self.stack[base + at], Some(StrThen::Assert));
+                            match self.str_walk(&mut s, v, true, 0, then, &state, span) {
+                                Ok(true) => start,
+                                Ok(false) => return Ok(()),
+                                Err(_) => return Err(self.assert_fault(None, span)),
+                            }
+                        }
+                    };
+                    if *cut {
+                        cut_shown(&mut s, start);
+                    }
+                }
             }
-            let v = self.stack[at + side];
-            let then = StrThen::Assert { right: side == 1 };
-            match self.str_walk(&mut s, v, true, 0, Some(then), &[], span) {
-                Ok(true) => {}
-                Ok(false) => return Ok(()),
-                Err(_) => return Err(self.assert_fault(None, span)),
-            }
+            i += 1;
         }
-        Err(self.assert_fault(Some(s), span))
+        // Beside a message, source text alone says nothing that the fault's line does not.
+        let shown = !s.is_empty() && (has_value || !has_msg);
+        Err(self.assert_fault(shown.then_some(s), span))
     }
 
-    /// THE fault of a failed `assert`, with its comparison's text if that rendered: its operands
-    /// and `msg` leave the stack. The one site that flags an assert failure: the test runner
-    /// buckets it as FAIL, every other fault (`is_assert: false`) as ERROR.
-    pub(super) fn assert_fault(&mut self, cmp_text: Option<String>, span: Span) -> RuntimeError {
-        let (has_msg, cmp) = self.assert_op();
+    /// THE fault of a failed `assert`, with its text if that rendered: its values and `msg` leave
+    /// the stack. The one site that flags an assert failure: the test runner buckets it as FAIL,
+    /// every other fault (`is_assert: false`) as ERROR.
+    pub(super) fn assert_fault(&mut self, text: Option<String>, span: Span) -> RuntimeError {
+        let (has_msg, index) = self.assert_op();
         let n = self.stack.len();
         let msg = if has_msg {
             self.val_str(self.stack[n - 1])
         } else {
             None
         };
-        self.stack
-            .truncate(n - usize::from(has_msg) - if cmp.is_some() { 2 } else { 0 });
-        let message = match (msg, cmp_text) {
+        let values = self.program.assert_texts[index].values;
+        self.stack.truncate(n - usize::from(has_msg) - values);
+        let message = match (msg, text) {
             (Some(m), Some(c)) => format!("assertion failed: {m} ({c})"),
             (Some(m), None) => format!("assertion failed: {m}"),
             (None, Some(c)) => format!("assertion failed: {c}"),
@@ -494,8 +512,8 @@ impl Vm {
         }
     }
 
-    /// The fault `e` left a failed `assert`'s operand `str` hook frame (its walk's header on the
-    /// stack top): the walk's slots go, and the assert faults with no operand text
+    /// The fault `e` left a failed `assert`'s value's `str` hook frame (its walk's header on the
+    /// stack top): the walk's slots go, and the assert faults with no text
     /// ([`Vm::assert_text`]; base ran the hook nested and dropped a faulting render's text). A halt
     /// [`Vm::cleanup_halt`] keeps is `Err`, itself.
     pub(super) fn assert_hook_fault(
@@ -506,7 +524,8 @@ impl Vm {
         self.cleanup_halt(e)?;
         let n = self.stack.len();
         let levels = self.stack[n - 2].as_int() as usize;
-        self.stack.truncate(n - STR_HEADER - levels * STR_LEVEL - 2);
+        self.stack
+            .truncate(n - STR_HEADER - levels * STR_LEVEL - 2 - StrThen::Assert.slots());
         Ok(self.assert_fault(None, span))
     }
 
@@ -1331,7 +1350,7 @@ impl Vm {
                 self.stack.truncate(base - 2 - then.slots());
                 self.repr_active.truncate(ra);
                 match then {
-                    StrThen::Assert { .. } => Err(self.assert_fault(None, span)),
+                    StrThen::Assert => Err(self.assert_fault(None, span)),
                     StrThen::ToStr
                     | StrThen::Fmt
                     | StrThen::Push
@@ -1384,7 +1403,11 @@ impl Vm {
                 let n = self.pop().as_int() as usize;
                 self.build_str(n, i + 1, out, span)
             }
-            StrThen::Assert { right } => self.assert_text(usize::from(right) + 1, out, span),
+            StrThen::Assert => {
+                let from = self.pop().as_int() as usize;
+                let part = self.pop().as_int() as usize;
+                self.assert_text(Some((part, from)), out, span)
+            }
             StrThen::KeyText => Err(self.key_fault(&out, span)),
         }
     }
@@ -1404,9 +1427,9 @@ pub(super) enum StrThen {
     Print { custom: bool },
     /// an interpolated part (`Op::BuildStr`): the parts run on; `[n, i]` sit below the walk
     Build,
-    /// a failed `assert`'s left (or `right`) operand: its text runs on, then the assert faults
-    /// ([`Vm::assert_text`]); the operands sit below the walk
-    Assert { right: bool },
+    /// a value of a failed `assert`: its text runs on, then the assert faults
+    /// ([`Vm::assert_text`]); `[part, where the value starts in the text]` sit below the walk
+    Assert,
     /// a missing map key: the lookup faults with its text ([`Vm::key_not_found`])
     KeyText,
 }
@@ -1415,12 +1438,8 @@ impl StrThen {
     /// The `state` slots its caller keeps below the walk.
     fn slots(self) -> usize {
         match self {
-            StrThen::ToStr
-            | StrThen::Fmt
-            | StrThen::Push
-            | StrThen::Assert { .. }
-            | StrThen::KeyText => 0,
-            StrThen::Print { .. } | StrThen::Build => 2,
+            StrThen::ToStr | StrThen::Fmt | StrThen::Push | StrThen::KeyText => 0,
+            StrThen::Print { .. } | StrThen::Build | StrThen::Assert => 2,
         }
     }
 }

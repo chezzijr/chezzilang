@@ -1106,7 +1106,7 @@ impl Visitor for TakeHoles<'_> {
             return false;
         }
         let written = self.source.and_then(|s| {
-            let (from, to) = node_range(s, e.id)?;
+            let (from, to) = s.node_range(e.id)?;
             // The node's range has the parentheses around the hole.
             s.holes.iter().find(|h| h.0 >= from && h.1 <= to)
         });
@@ -1126,11 +1126,6 @@ impl Visitor for TakeHoles<'_> {
     }
 }
 
-fn node_range(source: &SourceText, id: NodeId) -> Option<TextRange> {
-    let at = source.nodes.iter().find(|(n, _)| n.0 == id.0);
-    at.map(|(_, range)| *range)
-}
-
 /// `Code.node(…)`: one statement, or one expression as an expression statement, as a value of kind
 /// `Other(text)`. The tree goes to [`Lower::templates`], and the value holds its id and what the
 /// holes evaluate to, each once. `loose` is [`is_loose`].
@@ -1142,7 +1137,7 @@ fn code(stmt: Stmt, loose: bool, a: &Lower) -> Result<Expr, ResolveError> {
     let source = a.source.as_ref();
     let range = source.and_then(|s| {
         if let StmtKind::Expr(e) = &stmt.kind {
-            return node_range(s, e.id);
+            return s.node_range(e.id);
         }
         let at = s.stmts.iter().find(|(at, _)| *at == span);
         at.map(|(_, range)| *range)
@@ -1309,7 +1304,7 @@ fn is_parenthesized(
     chars: &[char],
 ) -> bool {
     // `(a) ?? b` starts with a parenthesis too, but it is the operand's.
-    let operand = first_operand(template).and_then(|x| node_range(source?, x.id));
+    let operand = first_operand(template).and_then(|x| source?.node_range(x.id));
     let is_expr = matches!(template[0].kind, StmtKind::Expr(_));
     is_expr && chars[from as usize] == '(' && operand.is_none_or(|(start, _)| start != from)
 }
@@ -1404,7 +1399,8 @@ fn bool_lit(b: bool, span: Span) -> Expr {
     Expr::new(ExprKind::Bool(b), span)
 }
 
-fn binary_text(op: crate::ast::BinaryOp) -> String {
+/// The operator as written.
+pub(crate) fn binary_text(op: crate::ast::BinaryOp) -> String {
     use crate::ast::BinaryOp::*;
     match op {
         Add => "+",

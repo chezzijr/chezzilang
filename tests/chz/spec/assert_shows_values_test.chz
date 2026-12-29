@@ -1,0 +1,442 @@
+# What a failed `assert` shows for each shape of condition (docs/reference/syntax/11-testing-and-entry.md).
+
+import std.meta
+import std.path
+import std.time
+import Eq from std.cmp
+import Iterator from std.iter
+
+calls: List[str] = []
+
+fn note(name: str, answer: bool) -> bool {
+    calls.push(name)
+    return answer
+}
+
+fn reset() {
+    while calls.len() > 0 {
+        _ := calls.pop()
+    }
+}
+
+fn num(name: str, n: int) -> int {
+    calls.push(name)
+    return n
+}
+
+fn text(r: !) -> str {
+    match r {
+        ?_ { return "no fault" }
+        !e { return e.error() }
+    }
+}
+
+fn shown(run: fn()) -> str {
+    return text(recover: run())
+}
+
+fn is_even(n: int) -> bool {
+    return n % 2 == 0
+}
+
+fn between(n: int, low: int = 0, high: int = 10) -> bool {
+    return low <= n and n < high
+}
+
+fn any_big(limit: int, ...ns: int) -> bool {
+    return ns.any(fn(n): n > limit)
+}
+
+fn same[T: Eq](a: T, b: T) -> bool {
+    return a == b
+}
+
+fn holds[T](xs: List[T], want: int) -> bool {
+    return xs.len() == want
+}
+
+fn none[T](xs: List[T]) -> bool {
+    return xs.len() == 0
+}
+
+fn maybe(ok: bool) -> bool? {
+    if ok {
+        return ?true
+    }
+    return ?false
+}
+
+fn checker() -> fn(int) -> bool {
+    return is_even
+}
+
+struct User {
+    name: str
+    admin: bool
+
+    fn is_admin(self) -> bool {
+        return self.admin
+    }
+
+    fn is_called(self, name: str) -> bool {
+        return self.name == name
+    }
+
+    fn check(self, name: str) -> ! {
+        return recover {
+            assert self.is_called(name) and self.admin
+        }
+    }
+}
+
+# Its `str` hook faults.
+struct Broken {
+    n: int
+
+    fn str(self) -> str {
+        panic("no text")
+    }
+}
+
+# Its `str` hook parks.
+struct Slow {
+    n: int
+
+    fn str(self) -> str {
+        time.sleep_ms(5)
+        ch := Channel[int]()
+        spawn ch.send(self.n)
+        return "slow {ch.recv().unwrap()}"
+    }
+}
+
+# The operands are locals of the frame that asserts, and parameters.
+fn local_shapes(a: int, xs: List[int], ok: bool) -> List[str] {
+    b := a + 1
+    got: List[str] = []
+    r1 := recover {
+        assert a == b
+    }
+    got.push(text(r1))
+    r2 := recover {
+        assert xs.contains(a) and b in xs, "msg"
+    }
+    got.push(text(r2))
+    r3 := recover {
+        assert not (a in xs or b == a) and ok
+    }
+    got.push(text(r3))
+    return got
+}
+
+test "locals and parameters" {
+    assert local_shapes(1, [1], true) == [
+        "assertion failed: 1 == 2",
+        "assertion failed: msg (2 in [1])",
+        "assertion failed: not (1 in [1])",
+    ]
+    assert local_shapes(3, [4, 5], false) == [
+        "assertion failed: 3 == 4",
+        "assertion failed: msg ([4, 5].contains(3))",
+        "assertion failed: ok",
+    ]
+}
+
+test "in" {
+    xs := [1, 2, 3]
+    assert shown(fn() { assert 4 in xs }) == "assertion failed: 4 in [1, 2, 3]"
+    assert shown(fn() { assert 4 in xs, "id" }) == "assertion failed: id (4 in [1, 2, 3])"
+    assert shown(fn() { assert "a" in {"b": 1} }) == "assertion failed: 'a' in {{'b': 1}}"
+    assert shown(fn() { assert "z" in "abc" }) == "assertion failed: 'z' in 'abc'"
+}
+
+test "not" {
+    xs := [1, 2, 4]
+    off := true
+    assert shown(fn() { assert not (4 in xs) }) == "assertion failed: not (4 in [1, 2, 4])"
+    assert shown(fn() { assert not 4 in xs }) == "assertion failed: not (4 in [1, 2, 4])"
+    assert shown(fn() { assert not (4 in xs), "id" }) == "assertion failed: id (not (4 in [1, 2, 4]))"
+    assert shown(fn() { assert not is_even(2) }) == "assertion failed: not is_even(2)"
+    assert shown(fn() { assert not off }) == "assertion failed: not off"
+    assert shown(fn() { assert not off, "msg" }) == "assertion failed: msg"
+    assert shown(fn() { assert not not (1 == 2) }) == "assertion failed: not not (1 == 2)"
+}
+
+test "and shows the first false part" {
+    a := 1
+    ok := true
+    bad := false
+    assert shown(fn() { assert a == 2 and a == 1 }) == "assertion failed: 1 == 2"
+    assert shown(fn() { assert a == 1 and a == 2 }) == "assertion failed: 1 == 2"
+    assert shown(fn() { assert a == 1 and bad }) == "assertion failed: bad"
+    assert shown(fn() { assert bad and a == 1 }) == "assertion failed: bad"
+    assert shown(fn() { assert ok and a == 1 and a > 5 and bad }) == "assertion failed: 1 > 5"
+    assert shown(fn() { assert a == 1 and a == 2, "msg" }) == "assertion failed: msg (1 == 2)"
+    assert shown(fn() { assert a == 1 and bad, "msg" }) == "assertion failed: msg"
+    assert shown(fn() { assert bad and a == 1, "msg" }) == "assertion failed: msg"
+}
+
+test "or shows both parts" {
+    a := 3
+    bad := false
+    assert shown(fn() { assert a == 1 or a + 2 == 2 }) == "assertion failed: 3 == 1 or 5 == 2"
+    assert shown(fn() { assert a == 1 or a == 2 or bad }) == "assertion failed: 3 == 1 or 3 == 2 or bad"
+    assert shown(fn() { assert a == 1 or a == 2, "msg" }) == "assertion failed: msg (3 == 1 or 3 == 2)"
+    assert shown(fn() { assert bad or bad, "msg" }) == "assertion failed: msg"
+}
+
+test "nested and, or, not" {
+    a := 1
+    b := 2
+    bad := false
+    assert shown(fn() { assert not (a == 1 and b == 2) }) == "assertion failed: not (1 == 1 and 2 == 2)"
+    assert shown(fn() { assert not (a == 1 or b == 2) }) == "assertion failed: not (1 == 1)"
+    assert shown(fn() { assert not (a == 9 or b == 2) }) == "assertion failed: not (2 == 2)"
+    assert shown(fn() { assert (a == 1 and b == 9) or (a == 9 and b == 2) }) == "assertion failed: 2 == 9 or 1 == 9"
+    assert shown(fn() { assert (a == 9 or b == 9) and bad }) == "assertion failed: 1 == 9 or 2 == 9"
+    assert shown(fn() { assert (a == 1 or b == 9) and b == 7 }) == "assertion failed: 2 == 7"
+    assert shown(fn() { assert not ((a == 9 or b == 2) and is_even(b)) }) == "assertion failed: not (2 == 2 and is_even(2))"
+    assert shown(fn() { assert not ((a == 1 or is_even(b)) and not bad) }) == "assertion failed: not (1 == 1 and not bad)"
+    assert shown(fn() { assert not (not (a == 9) and not (b == 9)) }) == "assertion failed: not (not (1 == 9) and not (2 == 9))"
+    for x in [1, 2, 3] {
+        # Each value of `x` takes another way to the failure.
+        want := {1: "not (1 == 1)", 2: "not (2 == 2)", 3: "not (3 in [3])"}
+        got := shown(fn() { assert not (x == 1 or num("n", x) == 2 or x in [3]) })
+        assert got == "assertion failed: " + want[x]
+    }
+}
+
+test "the values of a part that did not run are not read" {
+    big := [1, 2, 3]
+    i := 0
+    while i < 200 {
+        got := shown(fn() { assert (num("a", i) == -1 and num("b", i) in [i, i + 1]) or (num("c", i) in big and num("d", i) == -2) })
+        want := if i in big: "{i} == -1 or {i} == -2" else: "{i} == -1 or {i} in [1, 2, 3]"
+        assert got == "assertion failed: " + want
+        i = i + 1
+    }
+    reset()
+}
+
+test "a method call" {
+    xs := [1, 2, 3]
+    s := "abc"
+    assert shown(fn() { assert xs.contains(4) }) == "assertion failed: [1, 2, 3].contains(4)"
+    assert shown(fn() { assert xs.contains(4), "msg" }) == "assertion failed: msg ([1, 2, 3].contains(4))"
+    assert shown(fn() { assert s.starts_with("b") }) == "assertion failed: 'abc'.starts_with('b')"
+    assert shown(fn() { assert User("bo", false).is_admin() }) == "assertion failed: User(name='bo', admin=false).is_admin()"
+    assert shown(fn() { assert xs.any(fn(x): x > 3) }) == "assertion failed: [1, 2, 3].any(fn(x): x > 3)"
+    assert text(User("bo", false).check("bo")) == "assertion failed: self.admin"
+}
+
+test "a function call" {
+    n := 3
+    f := is_even
+    assert shown(fn() { assert is_even(n) }) == "assertion failed: is_even(3)"
+    assert shown(fn() { assert is_even(n), "msg" }) == "assertion failed: msg (is_even(3))"
+    assert shown(fn() { assert is_even(n + 2) }) == "assertion failed: is_even(5)"
+    assert shown(fn() { assert f(n) }) == "assertion failed: f(3)"
+    assert shown(fn() { assert checker()(n) }) == "assertion failed: checker()(3)"
+    assert shown(fn() { assert [is_even][0](n) }) == "assertion failed: [is_even][0](3)"
+    assert shown(fn() { assert path.is_abs("a/b") }) == "assertion failed: path.is_abs('a/b')"
+    assert shown(fn() { assert between(30) }) == "assertion failed: between(30)"
+    assert shown(fn() { assert between(low=5, n=n) }) == "assertion failed: between(low=5, n=3)"
+    assert shown(fn() { assert any_big(9, 1, n) }) == "assertion failed: any_big(9, 1, 3)"
+    assert shown(fn() { assert same(n, 4) }) == "assertion failed: same(3, 4)"
+    assert shown(fn() { assert same[int](n, 4) }) == "assertion failed: same[int](3, 4)"
+    assert shown(fn() { assert holds[int?]([?1, None], n) }) == "assertion failed: holds[int?]([1, None], 3)"
+}
+
+test "any other condition is its source text" {
+    ok := false
+    u := User("bo", false)
+    xs := [false]
+    n := 5
+    assert shown(fn() { assert ok }) == "assertion failed: ok"
+    assert shown(fn() { assert ok, "msg" }) == "assertion failed: msg"
+    assert shown(fn() { assert false }) == "assertion failed: false"
+    assert shown(fn() { assert u.admin }) == "assertion failed: u.admin"
+    assert shown(fn() { assert xs[0] }) == "assertion failed: xs[0]"
+    assert shown(fn() { assert 1 < n < 3 }) == "assertion failed: 1 < n < 3"
+    assert shown(fn() { assert maybe(false) ?? true }) == "assertion failed: maybe(false) ?? true"
+    assert shown(fn() { assert (ok
+            or
+            xs[0]) }) == "assertion failed: ok or xs[0]"
+    assert shown(fn() { assert xs[
+            0
+        ] }) == "assertion failed: xs[ 0 ]"
+}
+
+test "a comparison keeps its text" {
+    a := [1, 2]
+    n := 1
+    assert shown(fn() { assert a==[1] }) == "assertion failed: [1, 2] == [1]"
+    assert shown(fn() { assert (n >= 2) }) == "assertion failed: 1 >= 2"
+    assert shown(fn() { assert a.len() + 1 == 4 }) == "assertion failed: 3 == 4"
+}
+
+test "a long value is cut outside a comparison at the top" {
+    xs: List[int] = []
+    for i in 0..10000 {
+        xs.push(i)
+    }
+    whole := "{xs}"
+    cut := whole[0..200] + "…"
+    assert shown(fn() { assert -1 in xs }) == "assertion failed: -1 in " + cut
+    assert shown(fn() { assert xs.contains(-1) }) == "assertion failed: {cut}.contains(-1)"
+    assert shown(fn() { assert -1 in xs or xs == [] }) == "assertion failed: -1 in {cut} or {cut} == []"
+    assert shown(fn() { assert xs == [] }) == "assertion failed: {whole} == []"
+    s := "é".repeat(199)
+    assert shown(fn() { assert s.contains("x") }) == "assertion failed: '" + s + "….contains('x')"
+    s198 := "é".repeat(198)
+    assert shown(fn() { assert s198.contains("x") }) == "assertion failed: '" + s198 + "'.contains('x')"
+}
+
+test "a long source text is cut" {
+    xs := [false]
+    got := shown(fn() { assert xs[1111111111 * 0 + 1111111111 * 0 + 1111111111 * 0 + 1111111111 * 0 + 1111111111 * 0 + 1111111111 * 0 + 1111111111 * 0 + 1111111111 * 0 + 1111111111 * 0 + 1111111111 * 0 + 1111111111 * 0 + 1111111111 * 0 + 1111111111 * 0 + 1111111111 * 0 + 1111111111 * 0] })
+    assert got.starts_with("assertion failed: xs[1111111111 * 0 + 1111111111")
+    assert got.ends_with("…")
+    assert got.len() == "assertion failed: ".len() + 201
+}
+
+test "a value whose str faults drops the text" {
+    b := Broken(1)
+    bs := [b]
+    assert shown(fn() { assert none(bs) }) == "assertion failed"
+    assert shown(fn() { assert none(bs), "msg" }) == "assertion failed: msg"
+    assert shown(fn() { assert 1 == 2 or none(bs), "msg" }) == "assertion failed: msg"
+}
+
+test "a value whose str parks" {
+    xs := [Slow(1), Slow(2)]
+    assert shown(fn() { assert none(xs) }) == "assertion failed: none([slow 1, slow 2])"
+    assert shown(fn() { assert 1 == 2 or none(xs) or 3 == 4, "msg" }) == "assertion failed: msg (1 == 2 or none([slow 1, slow 2]) or 3 == 4)"
+    many: List[Slow] = []
+    for i in 0..30 {
+        many.push(Slow(i))
+    }
+    got := shown(fn() { assert none(many) or 1 == 2 })
+    assert got.ends_with("…) or 1 == 2")
+    assert got.len() == "assertion failed: ".len() + 201 + "none() or 1 == 2".len()
+}
+
+test "the condition runs once and in order" {
+    reset()
+    _ := shown(fn() { assert note("a", true) and num("b", 1) == num("c", 2) and note("d", true) })
+    assert calls == ["a", "b", "c"]
+    reset()
+    _ := shown(fn() { assert note("a", false) or num("b", 1) in [num("c", 2)] or note("d", false), "{note("msg", true)}" })
+    assert calls == ["a", "b", "c", "d", "msg"]
+    reset()
+    _ := shown(fn() { assert between(high=num("high", 5), n=num("n", 9)) })
+    assert calls == ["n", "high"]
+    reset()
+    assert note("a", false) or note("b", true) or note("c", true), "{note("msg", true)}"
+    assert calls == ["a", "b"]
+    reset()
+}
+
+test "a value is the one the condition had" {
+    n := 1
+    bump := fn() -> int {
+        n = n + 1
+        return n
+    }
+    assert shown(fn() { assert n == bump() + 1 }) == "assertion failed: 1 == 3"
+    assert shown(fn() { assert is_even(n + 1) or n == bump() + 1 }) == "assertion failed: is_even(3) or 2 == 4"
+}
+
+# Asserts at the start of the body; `t` is a hidden name.
+@macro
+fn checked(f: std.meta.Member, x: std.meta.Expr) -> std.meta.Member {
+    return f.with_body(@quote {
+        t := $x
+        assert t and is_even(3) == $x
+    })
+}
+
+@macro
+fn even(f: std.meta.Member, x: std.meta.Expr) -> std.meta.Member {
+    return f.with_body(@quote {
+        t := $x
+        assert is_even(t) and is_even($x + 1), "even"
+    })
+}
+
+@macro
+fn requires(f: std.meta.Member, x: std.meta.Expr) -> std.meta.Member {
+    return f.with_body(@quote {
+        assert $x
+        $(f.code)
+    })
+}
+
+@checked(false)
+fn hidden_name() {
+}
+
+@checked(true)
+fn hole_operand() {
+}
+
+@even(3)
+fn odd_three() {
+}
+
+@even(4)
+fn odd_five() {
+}
+
+@requires(n > 3)
+fn above_three(n: int) {
+}
+
+@requires(is_even(n))
+fn only_even(n: int) {
+}
+
+@requires(ok)
+fn only_ok(ok: bool) {
+}
+
+@requires(oks[0])
+fn only_first(oks: List[bool]) {
+}
+
+test "in a macro quote" {
+    assert shown(hidden_name) == "assertion failed: t"
+    assert shown(hole_operand) == "assertion failed: false == true"
+    assert shown(odd_three) == "assertion failed: even (is_even(3))"
+    assert shown(odd_five) == "assertion failed: even (is_even(5))"
+    assert shown(fn() { above_three(2) }) == "assertion failed: 2 > 3"
+    assert shown(fn() { only_even(3) }) == "assertion failed: is_even(3)"
+    assert shown(fn() { only_ok(false) }) == "assertion failed: ok"
+    # The macro gets the argument as a tree, so only a name has a text.
+    assert shown(fn() { only_first([false]) }) == "assertion failed"
+}
+
+test "in a closure" {
+    limit := 3
+    f := fn(n: int) {
+        assert n < limit and limit in [n]
+    }
+    assert shown(fn() { f(2) }) == "assertion failed: 3 in [2]"
+    assert shown(fn() { f(5) }) == "assertion failed: 5 < 3"
+}
+
+fn gen(xs: List[int]) -> Iterator[int] {
+    for x in xs {
+        yield x
+        assert x in [1] or is_even(x)
+    }
+}
+
+test "in a generator" {
+    got := shown(fn() {
+        for x in gen([1, 2, 5]) {
+            assert x > 0
+        }
+    })
+    assert got == "assertion failed: 5 in [1] or is_even(5)"
+}

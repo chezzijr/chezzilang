@@ -269,59 +269,8 @@ impl Compiler {
                 }
                 Ok(())
             }
-            StmtKind::Assert { cond, msg } => {
-                // A comparison condition is split so the operand VALUES survive the comparison
-                // opcode: duplicate them (`Op::Dup2`) before comparing, compare the copies, and on
-                // the failing path the originals are still on the stack (under `msg`) for
-                // `Op::Assert` to render. `In` is excluded (see `assert_cmp`).
-                if let ExprKind::Binary { op, lhs, rhs } = &cond.kind
-                    && let Some(c) = assert_cmp(*op)
-                {
-                    self.compile_expr(fc, lhs)?;
-                    self.compile_expr(fc, rhs)?;
-                    fc.emit(Op::Dup2, cond.span);
-                    fc.emit(binary_op(*op), cond.span);
-                    let to_fail = fc.emit_jump(Op::JumpIfFalse(0), stmt.span);
-                    // Passing path: pop the two duplicated operands so a passing comparison assert
-                    // leaves no residue on the stack (see ## Decisions — unbounded growth in a loop).
-                    fc.emit(Op::Pop, stmt.span);
-                    fc.emit(Op::Pop, stmt.span);
-                    let to_end = fc.emit_jump(Op::Jump(0), stmt.span);
-                    fc.patch_jump(to_fail);
-                    if let Some(m) = msg {
-                        self.compile_expr(fc, m)?;
-                    }
-                    fc.emit(
-                        Op::Assert {
-                            has_msg: msg.is_some(),
-                            cmp: Some(c),
-                        },
-                        stmt.span,
-                    );
-                    fc.patch_jump(to_end);
-                    return Ok(());
-                }
-                // Lazy message evaluation — `msg` is only evaluated on failure: compile `cond`, and
-                // only on the false path compile `msg` then
-                // `Op::Assert` (which always faults). A passing assert never touches `msg`, so a
-                // side-effecting/faulting message expression never runs on the passing path.
-                // `Op::Assert` carries `stmt.span` so the fault location points at the `assert` statement itself.
-                self.compile_expr(fc, cond)?;
-                let to_fail = fc.emit_jump(Op::JumpIfFalse(0), stmt.span);
-                let to_end = fc.emit_jump(Op::Jump(0), stmt.span);
-                fc.patch_jump(to_fail);
-                if let Some(m) = msg {
-                    self.compile_expr(fc, m)?;
-                }
-                fc.emit(
-                    Op::Assert {
-                        has_msg: msg.is_some(),
-                        cmp: None,
-                    },
-                    stmt.span,
-                );
-                fc.patch_jump(to_end);
-                Ok(())
+            StmtKind::Assert { cond, msg, source } => {
+                self.compile_assert(fc, cond, msg.as_ref(), source.as_deref(), stmt.span)
             }
             StmtKind::Defer(target) => self.compile_defer(fc, target, stmt.span),
             StmtKind::If { branches, else_block } => self.compile_if(fc, branches, else_block.as_deref(), stmt.span),

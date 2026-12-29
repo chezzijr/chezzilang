@@ -1501,7 +1501,7 @@ fn raw_str_usable_as_match_pattern() {
 #[test]
 fn assert_no_msg_parses() {
     match only("assert x == 1\n") {
-        StmtKind::Assert { cond, msg } => {
+        StmtKind::Assert { cond, msg, .. } => {
             assert!(matches!(cond.kind, ExprKind::Binary { .. }));
             assert!(msg.is_none());
         }
@@ -1512,7 +1512,7 @@ fn assert_no_msg_parses() {
 #[test]
 fn assert_with_msg_parses() {
     match only("assert x, \"boom\"\n") {
-        StmtKind::Assert { cond, msg } => {
+        StmtKind::Assert { cond, msg, .. } => {
             assert!(matches!(cond.kind, ExprKind::Ident(_)));
             assert!(matches!(msg.unwrap().kind, ExprKind::Str(_)));
         }

@@ -53,6 +53,15 @@ pub(super) struct FnComp {
     pub(super) is_test: bool,
     /// The tests nested directly in this body, in source order ([`crate::base::op::NestedTest`]).
     pub(super) nested_tests: Vec<crate::base::op::NestedTest>,
+    /// By node id: the expressions whose value the `assert` being compiled keeps for its text
+    /// (`assert.rs`).
+    pub(super) kept: HashMap<u32, Kept>,
+}
+
+/// Where [`Compiler::compile_expr`] stores a copy of a node's value, and whether it did.
+pub(super) struct Kept {
+    pub(super) slot: usize,
+    pub(super) stored: bool,
 }
 
 impl FnComp {
@@ -83,6 +92,7 @@ impl FnComp {
             is_generator: false,
             is_test: false,
             nested_tests: Vec::new(),
+            kept: HashMap::new(),
         }
     }
 

@@ -3019,9 +3019,9 @@ fn setup_output_goes_to_its_own_row() {
             RunOpts::default(),
             format!(
                 "FAIL outer ({p2}) 2 nested tests did not pass\n    outer own\n  \
-                 FAIL a ({p2}:6:5) assertion failed\n    \
+                 FAIL a ({p2}:6:5) assertion failed: false\n    \
                  at mk (called at {p2}:11:16)\n      setup stdout\n  \
-                 FAIL b ({p2}:14:9) assertion failed\n      b own\n\n\
+                 FAIL b ({p2}:14:9) assertion failed: false\n      b own\n\n\
                  3 test(s): 0 passed, 3 failed, 0 errored\n"
             ),
             format!("--- captured stderr: outer > a ({p2}) ---\nsetup stderr\n"),
@@ -3031,9 +3031,9 @@ fn setup_output_goes_to_its_own_row() {
             &outer_fault,
             RunOpts::default(),
             format!(
-                "FAIL outer ({p3}:6:5) assertion failed\n  \
+                "FAIL outer ({p3}:6:5) assertion failed: false\n  \
                  at mk (called at {p3}:10:5)\n    setup stdout\n\
-                 FAIL next ({p3}:16:5) assertion failed\n    next own\n\n\
+                 FAIL next ({p3}:16:5) assertion failed: false\n    next own\n\n\
                  2 test(s): 0 passed, 2 failed, 0 errored\n"
             ),
             format!("--- captured stderr: outer ({p3}) ---\nsetup stderr\n"),
@@ -3043,7 +3043,7 @@ fn setup_output_goes_to_its_own_row() {
             &init_filtered,
             opts_with(|o| o.filter = Some("second".into())),
             format!(
-                "FAIL second ({p4}:8:5) assertion failed\n    module top stdout\n\n\
+                "FAIL second ({p4}:8:5) assertion failed: false\n    module top stdout\n\n\
                  1 test(s): 0 passed, 1 failed, 0 errored (1 filtered out)\n"
             ),
             format!("--- captured stderr: second ({p4}) ---\nmodule top stderr\n"),
@@ -3053,7 +3053,7 @@ fn setup_output_goes_to_its_own_row() {
             &init_pass,
             RunOpts::default(),
             format!(
-                "PASS first ({p5})\nFAIL second ({p5}:10:5) assertion failed\n\n\
+                "PASS first ({p5})\nFAIL second ({p5}:10:5) assertion failed: false\n\n\
                  2 test(s): 1 passed, 1 failed, 0 errored\n"
             ),
             String::new(),
@@ -3064,7 +3064,7 @@ fn setup_output_goes_to_its_own_row() {
             opts_with(|o| o.show_output = true),
             format!(
                 "PASS first ({p5})\n    module top stdout\n\
-                 FAIL second ({p5}:10:5) assertion failed\n\n\
+                 FAIL second ({p5}:10:5) assertion failed: false\n\n\
                  2 test(s): 1 passed, 1 failed, 0 errored\n"
             ),
             format!("--- captured stderr: first ({p5}) ---\nmodule top stderr\n"),

@@ -1200,7 +1200,7 @@ fn overlay_stmt(stmt: &crate::ast::Stmt, map: &mut std::collections::HashMap<(us
                 overlay_type(t, map);
             }
         }
-        StmtKind::Assert { cond, msg } => {
+        StmtKind::Assert { cond, msg, .. } => {
             overlay_expr(cond, map);
             if let Some(m) = msg {
                 overlay_expr(m, map);

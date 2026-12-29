@@ -811,13 +811,17 @@ impl Parser {
     /// `assert <cond>` or `assert <cond>, <msg>` — line-oriented (the caller requires a stmt end).
     fn parse_assert(&mut self) -> PResult<StmtKind> {
         self.expect(&Token::Assert)?;
-        let cond = self.parse_expr()?;
+        let (cond, source) = self.with_source(Self::parse_expr)?;
         let msg = if self.eat(&Token::Comma) {
             Some(self.parse_expr()?)
         } else {
             None
         };
-        Ok(StmtKind::Assert { cond, msg })
+        Ok(StmtKind::Assert {
+            cond,
+            msg,
+            source: source.map(Box::new),
+        })
     }
 
     /// `defer` block (form 2) or `defer <call>` (form 1), the two forms of `spawn`: form 1 is

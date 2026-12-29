@@ -79,30 +79,40 @@ pub const VID_ERR: u32 = 1;
 pub const VID_SOME: u32 = 2;
 pub const VID_NONE_VARIANT: u32 = 3;
 
-/// The comparison operator an `Op::Assert { cmp: Some(_), .. }` renders between its two operands.
-/// `In` is excluded — its right operand is a whole collection, so rendering it would turn a
-/// one-line fault into an unbounded dump — and `And`/`Or` never reach this carrier at all (they
-/// take the short-circuit path in the compiler, never `binary_op`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AssertCmp {
-    Lt,
-    LtEq,
-    Gt,
-    GtEq,
-    Eq,
-    NotEq,
+/// What a failed `assert` shows, built by `src/compiler/assert.rs`: `Op::Assert` holds its index in
+/// [`Program::assert_texts`]. The values are on the stack, under the message.
+#[derive(Debug, Clone)]
+pub struct AssertText {
+    pub values: usize,
+    pub parts: Box<[AssertPart]>,
 }
 
-impl AssertCmp {
-    pub fn symbol(self) -> &'static str {
-        match self {
-            AssertCmp::Lt => "<",
-            AssertCmp::LtEq => "<=",
-            AssertCmp::Gt => ">",
-            AssertCmp::GtEq => ">=",
-            AssertCmp::Eq => "==",
-            AssertCmp::NotEq => "!=",
-        }
+/// One part of an [`AssertText`]. `at` is a value's place, 0 for the lowest one.
+#[derive(Debug, Clone)]
+pub enum AssertPart {
+    Text(String),
+    /// The value, rendered as an element of a list is, and cut ([`cut_shown`]) unless it is an
+    /// operand of a comparison that is the whole condition.
+    Value {
+        at: usize,
+        cut: bool,
+    },
+    /// The next `n` parts are shown only when the value is the int `is`: which side of an `and` or an
+    /// `or` decided is known at run time.
+    Only {
+        at: usize,
+        is: i64,
+        n: usize,
+    },
+}
+
+/// Cut what `s` has from byte `from` on to the length that one value or one source text may have in
+/// the text of a failed `assert`.
+pub fn cut_shown(s: &mut String, from: usize) {
+    const SHOWN_CHARS: usize = 200;
+    if let Some((end, _)) = s[from..].char_indices().nth(SHOWN_CHARS) {
+        s.truncate(from + end);
+        s.push('…');
     }
 }
 
@@ -177,16 +187,12 @@ pub enum Op {
     False,
     Nil,
     Pop,
-    /// The failing tail of `assert cond[, msg]`. The compiler tests `cond` with a preceding
-    /// `JumpIfFalse` and only reaches this op when `cond` was false, so it *always* faults: pop
-    /// `msg` (a str, if `has_msg`) and fault at this op's span with that message (or
-    /// `"assertion failed"`). `msg` is evaluated lazily on the failing path only. When `cmp` is
-    /// `Some`, the comparison's two operand VALUES sit on the stack UNDER `msg` (duplicated before
-    /// the comparison consumed the originals), and the fault message renders both around `cmp`'s
-    /// symbol (`"assertion failed: 3 == 4"`, or with a `msg`, `"assertion failed: <msg> (3 == 4)"`).
+    /// The failing tail of `assert cond[, msg]`. The compiler reaches this op only when `cond` was
+    /// false, so it *always* faults, at this op's span: pop `msg` (a str, if `has_msg`), which the
+    /// failing path alone evaluates, and the values of `Program::assert_texts[text]` below it.
     Assert {
         has_msg: bool,
-        cmp: Option<AssertCmp>,
+        text: u32,
     },
 
     /// Push a first-class UNIVERSE builtin FUNCTION value (`print`/`ord`/`chr`/`panic`) by id —
@@ -1004,6 +1010,8 @@ pub struct Program {
     pub tests: Vec<(String, ProtoId)>,
     /// The tests nested directly in the body of a test, by the proto of that body, in source order.
     pub nested_tests: HashMap<ProtoId, Vec<NestedTest>>,
+    /// What each `assert` shows when it fails, by [`Op::Assert`]'s `text`.
+    pub assert_texts: Vec<AssertText>,
 }
 
 /// One `test "name" { }` in the body of another test.

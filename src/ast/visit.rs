@@ -251,7 +251,7 @@ fn visit_stmt(stmt: &mut Stmt, f: &mut dyn Visitor, quotes: bool) -> bool {
                 None => true,
             }
         }
-        StmtKind::Assert { cond, msg } => {
+        StmtKind::Assert { cond, msg, .. } => {
             visit_expr(cond, f, quotes)
                 && match msg {
                     Some(m) => visit_expr(m, f, quotes),

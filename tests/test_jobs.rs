@@ -284,7 +284,7 @@ fn fail_fast_ends_the_files_after_the_first_failed_one() {
     assert!(!ok);
     assert_eq!(
         out,
-        "PASS slow (./a_test.chz)\nFAIL fails (b_test.chz:6:5) assertion failed\n\
+        "PASS slow (./a_test.chz)\nFAIL fails (b_test.chz:6:5) assertion failed: false\n\
          \n2 test(s): 1 passed, 1 failed, 0 errored\n",
         "{err}"
     );
@@ -315,7 +315,7 @@ fn fail_fast_reports_the_first_failed_file_in_path_order() {
     assert!(!ok);
     assert_eq!(
         out,
-        "FAIL fails last (a_test.chz:6:5) assertion failed\n\
+        "FAIL fails last (a_test.chz:6:5) assertion failed: false\n\
          \n1 test(s): 0 passed, 1 failed, 0 errored\n",
         "{err}"
     );

@@ -873,7 +873,7 @@ impl Vm {
     fn assert_hook_frame(&self, base_level: usize) -> Option<usize> {
         self.frames[base_level..]
             .iter()
-            .rposition(|f| matches!(f.ret, RetAction::StringifyWalk(StrThen::Assert { .. })))
+            .rposition(|f| matches!(f.ret, RetAction::StringifyWalk(StrThen::Assert)))
             .map(|i| base_level + i)
     }
 

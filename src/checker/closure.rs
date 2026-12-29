@@ -64,7 +64,7 @@ impl Checker {
                 StmtKind::Return(Some(e)) | StmtKind::Yield(e) | StmtKind::Expr(e) => {
                     self.scan_expr_for_pin(name, e, match_pin, member_pin)
                 }
-                StmtKind::Assert { cond, msg } => {
+                StmtKind::Assert { cond, msg, .. } => {
                     self.scan_expr_for_pin(name, cond, match_pin, member_pin);
                     if let Some(m) = msg {
                         self.scan_expr_for_pin(name, m, match_pin, member_pin);

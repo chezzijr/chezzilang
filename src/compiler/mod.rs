@@ -19,14 +19,15 @@ use crate::ast::{
 use crate::base::builtin::Builtin;
 use crate::base::module_id::ResolvedImport;
 use crate::base::op::{
-    AssertCmp, CapEntry, CapSrc, CffiDef, CompileError, ModuleProto, NO_IC, Op, Program, ProtoId,
-    StructDef, VariantDef,
+    CapEntry, CapSrc, CffiDef, CompileError, ModuleProto, NO_IC, Op, Program, ProtoId, StructDef,
+    VariantDef,
 };
 use crate::native::cffi::CType;
 use crate::resolver::ModuleGraph;
 use std::collections::HashMap;
 use std::collections::HashSet;
 
+mod assert;
 mod assign;
 mod call;
 mod capture;
@@ -636,6 +637,7 @@ impl Compiler {
             cffi_defs: Vec::new(),
             tests: Vec::new(),
             nested_tests: HashMap::new(),
+            assert_texts: Vec::new(),
         };
         // Built-in Result / Option variants, available without declaration. M19 lever #2 — these are
         // registered FIRST so they get the fixed dense ids `Ok`=VID_OK(0), `Err`=VID_ERR(1),
@@ -1299,33 +1301,6 @@ fn method_call_stmt(obj: Expr, method: &str, args: Vec<Expr>, span: Span) -> Stm
             span,
         }),
         span,
-    }
-}
-
-/// The `AssertCmp` an `assert`'s top-level condition renders, if it is a comparison. `In` is
-/// excluded — its right operand is a whole collection, so rendering it would turn a one-line fault
-/// into an unbounded dump — and `And`/`Or` never reach `binary_op` at all (short-circuit path).
-fn assert_cmp(op: BinaryOp) -> Option<AssertCmp> {
-    match op {
-        BinaryOp::Lt => Some(AssertCmp::Lt),
-        BinaryOp::LtEq => Some(AssertCmp::LtEq),
-        BinaryOp::Gt => Some(AssertCmp::Gt),
-        BinaryOp::GtEq => Some(AssertCmp::GtEq),
-        BinaryOp::Eq => Some(AssertCmp::Eq),
-        BinaryOp::NotEq => Some(AssertCmp::NotEq),
-        BinaryOp::Add
-        | BinaryOp::Sub
-        | BinaryOp::Mul
-        | BinaryOp::Div
-        | BinaryOp::Mod
-        | BinaryOp::And
-        | BinaryOp::Or
-        | BinaryOp::BitAnd
-        | BinaryOp::BitOr
-        | BinaryOp::BitXor
-        | BinaryOp::Shl
-        | BinaryOp::Shr
-        | BinaryOp::In => None,
     }
 }
 

@@ -1042,7 +1042,7 @@ impl Vm {
             self.pop();
             self.drop_ret(frame.ret, frame.base);
             // A failed `assert`'s operand `str` hook: its fault drops the operand text only.
-            if let RetAction::StringifyWalk(StrThen::Assert { .. }) = frame.ret {
+            if let RetAction::StringifyWalk(StrThen::Assert) = frame.ret {
                 return Err(self
                     .assert_hook_fault(e, frame.call_span)
                     .unwrap_or_else(|halt| halt));

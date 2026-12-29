@@ -13,13 +13,31 @@ assert even_sum(10) == 20, "0..10"  # with a custom message
   only on failure.
 - A passing assert does nothing. A failing one faults like any runtime error, with the line shown in
   `chezzi run` and in the test report.
-- For a **comparison** (`<`, `<=`, `>`, `>=`, `==`, `!=`) the message shows both operand values:
-  `assertion failed: 3 == 4`, or `assertion failed: <msg> (3 == 4)` with a `msg`. `in` is excluded
-  (its right operand can be a large collection). The operand text runs each value's `str` hook: a
-  fault in a hook drops the operand text (`assertion failed: <msg>`, still a failure), while a cancel or a
-  `--timeout` that lands in a hook ends the test with its own error. A hook that waits parks its
-  task, as any wait does.
-- Any other condition gives `assertion failed: <msg>`, or `assertion failed` without a `msg`.
+- The message shows the values that the condition had:
+
+  | condition | `assertion failed: …` |
+  |---|---|
+  | `n == 4` (also `!=`, `<`, `<=`, `>`, `>=`) | `3 == 4` |
+  | `n == 4, "size"` | `size (3 == 4)` |
+  | `4 in xs` | `4 in [1, 2, 3]` |
+  | `not (1 in xs)` | `not (1 in [1, 2, 3])` |
+  | `n == 3 and 4 in xs` | `4 in [1, 2, 3]`: the first part that is false |
+  | `n == 1 or n == 2` | `3 == 1 or 3 == 2` |
+  | `not (n == 3 or n == 4)` | `not (3 == 3)`: the part that decided |
+  | `xs.contains(4)` | `[1, 2, 3].contains(4)` |
+  | `is_even(n)` | `is_even(3)` |
+  | `xs.any(fn(x): x > 9)` | `[1, 2, 3].any(fn(x): x > 9)`: a lambda is shown as written |
+  | `ok`, `user.admin`, `1 < n < 3`, and any other form | the condition as written: `ok` |
+  | `ok, "not ready"` | `not ready`: a text with no value is left out beside a message |
+
+- A value is cut after 200 characters, with `…` at the end, and so is a condition as written. The operands
+  of a comparison that is the whole condition are not cut.
+- Each part of the condition runs once and in the usual order. A receiver or an argument that the call changes is
+  shown as it is after the call.
+- The text runs each value's `str` hook. A fault in a hook drops the text (`assertion failed: <msg>`, still a
+  failure), while a cancel or a `--timeout` that lands in a hook ends the test with its own error. A hook that
+  waits parks its task, as any wait does.
+- In a macro, code that came through a `$` hole has no text of its own, except a name; its values are shown.
 - `assert` works anywhere, not only in tests.
 
 **`test "name" { }`** is a test. At the top level of a file its name is a plain string. A test can hold

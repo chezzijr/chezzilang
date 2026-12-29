@@ -339,11 +339,15 @@ pub enum StmtKind {
         doc: Option<String>,
     },
     /// `assert <cond>` or `assert <cond>, <msg>` — fault with the assertion's source span if `cond`
-    /// is false. `cond` must be `Bool`; `msg` (if present) must be `str`. If `cond` is a comparison
-    /// (`<`/`<=`/`>`/`>=`/`==`/`!=`), the fault message renders both operand VALUES around the
-    /// operator (`assertion failed: 3 == 4`, or `assertion failed: <msg> (3 == 4)` with a `msg`).
-    /// Every other condition keeps the custom `msg` if given, else `"assertion failed"`.
-    Assert { cond: Expr, msg: Option<Expr> },
+    /// is false. `cond` must be `Bool`; `msg` (if present) must be `str`. What the fault shows is
+    /// decided in `src/compiler/assert.rs`.
+    Assert {
+        cond: Expr,
+        msg: Option<Expr>,
+        /// `cond` as written, for the parts of the text that hold no value. `None` as for
+        /// [`Quote::source`].
+        source: Option<Box<SourceText>>,
+    },
     /// A bare expression used as a statement, e.g. `print(x)`.
     Expr(Expr),
 }
@@ -1300,6 +1304,14 @@ pub struct SourceText {
     pub stmts: Vec<(Span, TextRange)>,
 }
 
+impl SourceText {
+    /// Where the expression `id` sits.
+    pub fn node_range(&self, id: NodeId) -> Option<TextRange> {
+        let at = self.nodes.iter().find(|(n, _)| n.0 == id.0);
+        at.map(|(_, range)| *range)
+    }
+}
+
 /// A `MacroCall` lifted out of the tree by the expander (plan M3): the node's id (so the rewritten
 /// tree can replace exactly that node), its name, an owned copy of its arguments, and spans. Owned
 /// so a `&mut` walk can hand it back without holding a borrow of the tree.
@@ -1691,7 +1703,7 @@ pub fn stmt_blocks<'a>(s: &'a Stmt, out: &mut Vec<&'a Block>) {
         StmtKind::Expr(e) | StmtKind::Yield(e) | StmtKind::Return(Some(e)) => {
             expr_recover_blocks(e, out)
         }
-        StmtKind::Assert { cond, msg } => {
+        StmtKind::Assert { cond, msg, .. } => {
             expr_recover_blocks(cond, out);
             if let Some(m) = msg {
                 expr_recover_blocks(m, out);
@@ -1999,7 +2011,7 @@ fn ids_in_stmt(s: &mut Stmt, f: &mut dyn FnMut(&mut NodeId, Span, u32)) {
                 ids_in_block(b, f);
             }
         }
-        StmtKind::Assert { cond, msg } => {
+        StmtKind::Assert { cond, msg, .. } => {
             ids_in_expr(cond, f);
             if let Some(m) = msg {
                 ids_in_expr(m, f);
