@@ -146,7 +146,7 @@ fn a_name_is_one_plain_line() {
         ),
         (
             "test {\n}\n",
-            "a test needs a name: write `test \"name\" { }`",
+            "a test needs a name in quotes: write `test \"name\" { }`",
         ),
     ] {
         let report = report_of(src);
@@ -356,7 +356,52 @@ fn a_timeout_cuts_one_test() {
 #[test]
 fn a_nested_test_cut_by_the_end_of_its_outer_one_is_cancelled() {
     let report = report_with(
-        "import std.os\nimport std.time\nimport cleanup from std.testing\n\ntest \"exit\" {\n    test \"cut\" {\n        cleanup(fn(): print(\"cleanup\"))\n        os.exit(3)\n    }\n}\ntest \"deadlock\" {\n    test \"cut\" {\n        cleanup(fn(): print(\"cleanup\"))\n        c := Channel[int]()\n        r := recover { c.recv() }\n        print(\"not here {r}\")\n    }\n}\ntest \"heap\" {\n    test \"cut\" {\n        cleanup(fn(): print(\"cleanup\"))\n        xs: List[str] = []\n        while true { xs.push(\"x\".repeat(100_000)) }\n    }\n}\ntest \"sibling\" {\n    parallel {\n        spawn {\n            time.sleep_ms(20)\n            panic(\"kid\")\n        }\n        test \"cut\" {\n            cleanup(fn(): print(\"cleanup\"))\n            time.sleep_ms(5000)\n        }\n        test \"ends\" { }\n    }\n}\ntest \"last\" { }\n",
+        r#"import std.os
+import cleanup from std.testing
+
+up := Channel[int]()
+never := Channel[int]()
+go := Channel[int]()
+
+test "exit" {
+    test "cut" {
+        cleanup(fn(): print("cleanup"))
+        os.exit(3)
+    }
+}
+test "deadlock" {
+    test "cut" {
+        cleanup(fn(): print("cleanup"))
+        c := Channel[int]()
+        r := recover { c.recv() }
+        print("not here {r}")
+    }
+}
+test "heap" {
+    test "cut" {
+        cleanup(fn(): print("cleanup"))
+        xs: List[str] = []
+        while true { xs.push("x".repeat(100_000)) }
+    }
+}
+test "sibling" {
+    parallel {
+        spawn {
+            _ := up.recv()
+            _ := go.recv()
+            panic("kid")
+        }
+        test "cut" {
+            cleanup(fn(): print("cleanup"))
+            up.send(1)
+            _ := never.recv()
+        }
+        parallel { test "ends" { } }
+        go.send(1)
+    }
+}
+test "last" { }
+"#,
         RunOpts {
             max_heap: 8_000_000,
             ..RunOpts::default()
@@ -392,7 +437,24 @@ fn a_nested_test_cut_by_the_end_of_its_outer_one_is_cancelled() {
 #[test]
 fn a_child_fault_stays_in_the_nested_test() {
     let report = report_of(
-        "import std.time\n\ntest \"a\" {\n    test \"b\" {\n        parallel {\n            spawn { panic(\"kid\") }\n            spawn time.sleep_ms(5000)\n        }\n    }\n    test \"c\" {\n        parallel {\n            test \"d\" { assert false }\n            test \"e\" { }\n        }\n    }\n    test \"f\" { }\n}\n",
+        r#"never := Channel[int]()
+
+test "a" {
+    test "b" {
+        parallel {
+            spawn { panic("kid") }
+            spawn { _ := never.recv() }
+        }
+    }
+    test "c" {
+        parallel {
+            test "d" { assert false }
+            test "e" { }
+        }
+    }
+    test "f" { }
+}
+"#,
     );
     assert_eq!(
         lines(&report),
@@ -513,33 +575,51 @@ fn json_and_quiet_show_nested_and_skipped_tests() {
     assert_eq!(report.text.lines().next(), Some("F.F.....S"));
 }
 
-/// The tests of a `parallel` block run at the same time, whatever one of them does, and the block
-/// waits for each. The report has the order of the source, each test's text under its own row.
+/// The tests of a `parallel` block run at the same time: two that wait for each other both go on. The
+/// block waits for each, whatever one of them does. The report has the order of the source, each test's text under its own row.
 #[test]
 fn tests_in_a_parallel_block_run_at_the_same_time() {
-    let start = std::time::Instant::now();
     let report = report_of(
-        "import std.time\n\ntest \"a\" {\n    parallel {\n        test \"slow\" {\n            time.sleep_ms(1000)\n        }\n        test \"early\" {\n            print(\"early 1\")\n            time.sleep_ms(20)\n            print(\"early 2\")\n            assert false\n        }\n        test \"bad\" {\n            print(\"bad 1\")\n            time.sleep_ms(1000)\n            print(\"bad 2\")\n            assert false\n        }\n    }\n    print(\"after\")\n}\n",
+        r#"test "a" {
+    one := Channel[int]()
+    two := Channel[int]()
+    parallel {
+        test "first" {
+            one.send(1)
+            _ := two.recv()
+        }
+        test "early" {
+            print("early")
+            assert false
+        }
+        test "last" {
+            print("last 1")
+            _ := one.recv()
+            two.send(1)
+            print("last 2")
+            assert false
+        }
+    }
+    print("after")
+}
+"#,
     );
-    let took = start.elapsed();
     assert_eq!(
         lines(&report),
         [
             "FAIL a (blocks_test.chz) 2 nested tests did not pass",
             "    after",
-            "  PASS slow (blocks_test.chz)",
-            "  FAIL early (blocks_test.chz:12:13) assertion failed",
-            "      early 1",
-            "      early 2",
-            "  FAIL bad (blocks_test.chz:18:13) assertion failed",
-            "      bad 1",
-            "      bad 2",
+            "  PASS first (blocks_test.chz)",
+            "  FAIL early (blocks_test.chz:11:13) assertion failed",
+            "      early",
+            "  FAIL last (blocks_test.chz:18:13) assertion failed",
+            "      last 1",
+            "      last 2",
             "4 test(s): 1 passed, 3 failed, 0 errored",
         ],
         "{}",
         report.text
     );
-    assert!(took.as_millis() < 1800, "the tests took {took:?}");
 }
 
 /// A failed, a skipped and a cut test leave the ones beside them alone: each ends by itself.
@@ -609,7 +689,45 @@ fn parallel_tests_nest_and_have_their_own_names() {
 #[test]
 fn a_fault_beside_parallel_tests_cancels_them() {
     let report = report_of(
-        "import std.time\nimport cleanup from std.testing\n\ntest \"spawn\" {\n    r := recover {\n        parallel {\n            test \"cut\" {\n                cleanup(fn(): print(\"cleanup\"))\n                defer print(\"defer\")\n                print(\"text\")\n                time.sleep_ms(5000)\n            }\n            test \"bad\" { assert false }\n            spawn {\n                time.sleep_ms(50)\n                panic(\"kid\")\n            }\n        }\n    }\n    print(\"caught {r}\")\n}\ntest \"own\" {\n    parallel {\n        test \"cut\" {\n            defer print(\"defer\")\n            time.sleep_ms(5000)\n        }\n        time.sleep_ms(50)\n        assert false\n    }\n}\n",
+        r#"import cleanup from std.testing
+
+up := Channel[int]()
+never := Channel[int]()
+go := Channel[int]()
+
+test "spawn" {
+    r := recover {
+        parallel {
+            test "cut" {
+                cleanup(fn(): print("cleanup"))
+                defer print("defer")
+                print("text")
+                up.send(1)
+                _ := never.recv()
+            }
+            spawn {
+                _ := up.recv()
+                _ := go.recv()
+                panic("kid")
+            }
+            parallel { test "bad" { assert false } }
+            go.send(1)
+        }
+    }
+    print("caught {r}")
+}
+test "own" {
+    parallel {
+        test "cut" {
+            defer print("defer")
+            up.send(1)
+            _ := never.recv()
+        }
+        _ := up.recv()
+        assert false
+    }
+}
+"#,
     );
     assert_eq!(
         lines(&report),
@@ -620,8 +738,8 @@ fn a_fault_beside_parallel_tests_cancels_them() {
             "  CANCELLED cut (blocks_test.chz) cancelled before it ended",
             "      text",
             "      defer",
-            "  FAIL bad (blocks_test.chz:13:26) assertion failed",
-            "FAIL own (blocks_test.chz:29:9) assertion failed",
+            "  FAIL bad (blocks_test.chz:22:37) assertion failed",
+            "FAIL own (blocks_test.chz:36:9) assertion failed",
             "  CANCELLED cut (blocks_test.chz) cancelled before it ended",
             "      defer",
             "5 test(s): 0 passed, 3 failed, 0 errored, 2 cancelled",
@@ -636,7 +754,37 @@ fn a_fault_beside_parallel_tests_cancels_them() {
 #[test]
 fn fail_fast_cancels_parallel_tests() {
     let report = report_with(
-        "import std.time\nimport cleanup from std.testing\n\ntest \"a\" {\n    parallel {\n        test \"cut\" {\n            cleanup(fn(): print(\"cleanup\"))\n            defer print(\"defer\")\n            time.sleep_ms(5000)\n        }\n        test \"around\" {\n            time.sleep_ms(50)\n            test \"bad\" { assert false }\n            print(\"goes on\")\n            test \"never\" { }\n        }\n        spawn {\n            time.sleep_ms(100)\n            print(\"task\")\n        }\n    }\n    print(\"after\")\n    test \"never\" { }\n}\ntest \"never\" { }\n",
+        r#"import cleanup from std.testing
+
+up := Channel[int]()
+never := Channel[int]()
+go := Channel[int]()
+
+test "a" {
+    parallel {
+        test "cut" {
+            cleanup(fn(): print("cleanup"))
+            defer print("defer")
+            up.send(1)
+            _ := never.recv()
+        }
+        test "around" {
+            _ := up.recv()
+            test "bad" { assert false }
+            test "never" { }
+            print("goes on")
+            go.send(1)
+        }
+        spawn {
+            _ := go.recv()
+            print("task")
+        }
+    }
+    print("after")
+    test "never" { }
+}
+test "never" { }
+"#,
         RunOpts {
             fail_fast: true,
             ..RunOpts::default()
@@ -653,7 +801,7 @@ fn fail_fast_cancels_parallel_tests() {
             "      defer",
             "  FAIL around (blocks_test.chz) 1 nested test did not pass",
             "      goes on",
-            "    FAIL bad (blocks_test.chz:13:26) assertion failed",
+            "    FAIL bad (blocks_test.chz:17:26) assertion failed",
             "4 test(s): 0 passed, 3 failed, 0 errored, 1 cancelled",
         ],
         "{}",
@@ -665,7 +813,30 @@ fn fail_fast_cancels_parallel_tests() {
 #[test]
 fn an_exit_in_a_parallel_test_ends_all() {
     let report = report_of(
-        "import std.os\nimport std.time\nimport cleanup from std.testing\n\ntest \"a\" {\n    parallel {\n        test \"sleeps\" {\n            cleanup(fn(): print(\"cleanup of sleeps\"))\n            print(\"sleeps\")\n            time.sleep_ms(5000)\n        }\n        test \"exits\" {\n            time.sleep_ms(50)\n            cleanup(fn(): print(\"cleanup of exits\"))\n            print(\"exits\")\n            os.exit(3)\n        }\n    }\n}\ntest \"b\" { }\n",
+        r#"import std.os
+import cleanup from std.testing
+
+up := Channel[int]()
+never := Channel[int]()
+
+test "a" {
+    parallel {
+        test "sleeps" {
+            cleanup(fn(): print("cleanup of sleeps"))
+            print("sleeps")
+            up.send(1)
+            _ := never.recv()
+        }
+        test "exits" {
+            _ := up.recv()
+            cleanup(fn(): print("cleanup of exits"))
+            print("exits")
+            os.exit(3)
+        }
+    }
+}
+test "b" { }
+"#,
     );
     assert_eq!(
         lines(&report),
@@ -690,15 +861,32 @@ fn an_exit_in_a_parallel_test_ends_all() {
 #[test]
 fn parallel_tests_can_deadlock() {
     let report = report_of(
-        "import std.time\nimport cleanup from std.testing\n\ntest \"a\" {\n    c := Channel[int]()\n    parallel {\n        test \"one\" {\n            cleanup(fn(): print(\"cleanup\"))\n            print(\"one\")\n            _ := c.recv()\n        }\n        test \"two\" {\n            time.sleep_ms(50)\n            _ := c.recv()\n        }\n        test \"ends\" { }\n    }\n}\ntest \"b\" { }\n",
+        r#"import cleanup from std.testing
+
+test "a" {
+    c := Channel[int]()
+    parallel {
+        test "one" {
+            cleanup(fn(): print("cleanup"))
+            print("one")
+            _ := c.recv()
+        }
+        test "two" {
+            _ := c.recv()
+        }
+        test "ends" { }
+    }
+}
+test "b" { }
+"#,
     );
     assert_eq!(
         lines(&report),
         [
-            "ERROR a (blocks_test.chz:6:5) deadlock: every task is blocked",
-            "  task 1: waiting for a nursery join at blocks_test.chz:6:5",
-            "  task 2: recv() on an empty channel at blocks_test.chz:10:18",
-            "  task 3: recv() on an empty channel at blocks_test.chz:14:18",
+            "ERROR a (blocks_test.chz:5:5) deadlock: every task is blocked",
+            "  task 1: waiting for a nursery join at blocks_test.chz:5:5",
+            "  task 2: recv() on an empty channel at blocks_test.chz:9:18",
+            "  task 3: recv() on an empty channel at blocks_test.chz:12:18",
             "    cleanup",
             "  CANCELLED one (blocks_test.chz) cancelled before it ended",
             "      one",
@@ -716,22 +904,70 @@ fn parallel_tests_can_deadlock() {
 #[test]
 fn a_daemon_of_a_nested_test_ends_with_it() {
     let report = report_of(
-        "import std.time\n\nfn serve(name: str, on: List[str]) {\n    on.push(name)\n    defer {\n        print(\"{name} stops\")\n        on.pop()\n    }\n    print(\"{name} starts\")\n    while true { time.sleep_ms(1) }\n}\n\ntest \"a\" {\n    on: List[str] = []\n    test \"in order\" {\n        spawn serve(\"s\", on)\n        time.sleep_ms(50)\n        assert on.len() == 0\n    }\n    assert on.len() == 0\n    parallel {\n        for i in 1..3 {\n            test \"p {i}\" {\n                mine: List[str] = []\n                spawn serve(\"p {i}\", mine)\n                time.sleep_ms(50)\n                assert false\n            }\n        }\n    }\n    r := recover {\n        parallel {\n            test \"cut\" {\n                spawn serve(\"c\", [])\n                time.sleep_ms(5000)\n            }\n            spawn {\n                time.sleep_ms(50)\n                panic(\"kid\")\n            }\n        }\n    }\n    spawn serve(\"own\", [])\n    time.sleep_ms(50)\n    r.unwrap()\n}\n",
+        r#"up := Channel[int]()
+never := Channel[int]()
+
+fn serve(name: str, on: List[str]) {
+    on.push(name)
+    defer {
+        print("{name} stops")
+        on.pop()
+    }
+    print("{name} starts")
+    up.send(1)
+    _ := never.recv()
+}
+
+test "a" {
+    on: List[str] = []
+    test "in order" {
+        spawn serve("s", on)
+        _ := up.recv()
+        assert on.len() == 0
+    }
+    assert on.len() == 0
+    parallel {
+        for i in 1..3 {
+            test "p {i}" {
+                mine: List[str] = []
+                spawn serve("p {i}", mine)
+                _ := up.recv()
+                assert false
+            }
+        }
+    }
+    r := recover {
+        parallel {
+            test "cut" {
+                spawn serve("c", [])
+                _ := never.recv()
+            }
+            spawn {
+                _ := up.recv()
+                panic("kid")
+            }
+        }
+    }
+    spawn serve("own", [])
+    _ := up.recv()
+    r.unwrap()
+}
+"#,
     );
     assert_eq!(
         lines(&report),
         [
             "ERROR a (std/prelude.chz:776:13) unwrap: kid",
-            "  at unwrap (called at blocks_test.chz:45:5)",
+            "  at unwrap (called at blocks_test.chz:47:5)",
             "    own starts",
             "    own stops",
-            "  FAIL in order (blocks_test.chz:18:9) assertion failed: 1 == 0",
+            "  FAIL in order (blocks_test.chz:20:9) assertion failed: 1 == 0",
             "      s starts",
             "      s stops",
-            "  FAIL p 1 (blocks_test.chz:27:17) assertion failed",
+            "  FAIL p 1 (blocks_test.chz:29:17) assertion failed",
             "      p 1 starts",
             "      p 1 stops",
-            "  FAIL p 2 (blocks_test.chz:27:17) assertion failed",
+            "  FAIL p 2 (blocks_test.chz:29:17) assertion failed",
             "      p 2 starts",
             "      p 2 stops",
             "  CANCELLED cut (blocks_test.chz) cancelled before it ended",
@@ -812,13 +1048,15 @@ fn a_hundred_parallel_tests() {
 #[test]
 fn a_daemon_fault_stays_in_the_nested_test() {
     let report = report_of(
-        r#"import std.time
-import cleanup from std.testing
+        r#"import cleanup from std.testing
+
+up := Channel[int]()
+never := Channel[int]()
 
 test "starts" {
     test "starts it" {
         spawn { panic("daemon boom") }
-        time.sleep_ms(50)
+        _ := never.recv()
     }
     test "innocent" { assert true }
 }
@@ -827,13 +1065,16 @@ test "waits" {
         cleanup(fn(): print("cleanup"))
         defer print("defer")
         spawn {
-            time.sleep_ms(20)
+            _ := up.recv()
             panic("daemon boom")
         }
         r := recover {
             parallel {
-                spawn time.sleep_ms(60_000)
-                test "beside" { time.sleep_ms(60_000) }
+                spawn { _ := never.recv() }
+                test "beside" {
+                    up.send(1)
+                    _ := never.recv()
+                }
             }
         }
         print("not here {r}")
@@ -843,20 +1084,20 @@ test "waits" {
 test "around" {
     test "middle" {
         test "spins" {
-            spawn {
-                time.sleep_ms(20)
-                panic("inner boom")
-            }
+            spawn { panic("inner boom") }
             while true { }
         }
         test "innocent" { }
     }
     test "ended with it" {
         spawn {
-            time.sleep_ms(20)
+            _ := up.recv()
             panic("middle boom")
         }
-        test "cut" { time.sleep_ms(60_000) }
+        test "cut" {
+            up.send(1)
+            _ := never.recv()
+        }
         print("not here")
     }
     print("goes on")
@@ -865,14 +1106,12 @@ test "parallel" {
     done := false
     parallel {
         test "faults" {
-            spawn {
-                time.sleep_ms(20)
-                panic("daemon boom")
-            }
-            time.sleep_ms(60_000)
+            defer up.send(1)
+            spawn { panic("daemon boom") }
+            _ := never.recv()
         }
         test "ends" {
-            time.sleep_ms(100)
+            _ := up.recv()
             done = true
         }
     }
@@ -884,12 +1123,12 @@ test "parallel" {
         lines(&report),
         [
             "FAIL starts (blocks_test.chz) 1 nested test did not pass",
-            "  ERROR starts it (blocks_test.chz:6:17) daemon boom",
-            "    at <spawned task> (called at blocks_test.chz:6:9)",
+            "  ERROR starts it (blocks_test.chz:8:17) daemon boom",
+            "    at <spawned task> (called at blocks_test.chz:8:9)",
             "  PASS innocent (blocks_test.chz)",
             "FAIL waits (blocks_test.chz) 1 nested test did not pass",
-            "  ERROR recovers (blocks_test.chz:17:13) daemon boom",
-            "    at <spawned task> (called at blocks_test.chz:15:9)",
+            "  ERROR recovers (blocks_test.chz:19:13) daemon boom",
+            "    at <spawned task> (called at blocks_test.chz:17:9)",
             "      defer",
             "      cleanup",
             "    CANCELLED beside (blocks_test.chz) cancelled before it ended",
@@ -897,16 +1136,16 @@ test "parallel" {
             "FAIL around (blocks_test.chz) 2 nested tests did not pass",
             "    goes on",
             "  FAIL middle (blocks_test.chz) 1 nested test did not pass",
-            "    ERROR spins (blocks_test.chz:34:17) inner boom",
-            "      at <spawned task> (called at blocks_test.chz:32:13)",
+            "    ERROR spins (blocks_test.chz:37:21) inner boom",
+            "      at <spawned task> (called at blocks_test.chz:37:13)",
             "    PASS innocent (blocks_test.chz)",
-            "  ERROR ended with it (blocks_test.chz:43:13) middle boom",
-            "    at <spawned task> (called at blocks_test.chz:41:9)",
+            "  ERROR ended with it (blocks_test.chz:45:13) middle boom",
+            "    at <spawned task> (called at blocks_test.chz:43:9)",
             "    CANCELLED cut (blocks_test.chz) cancelled before it ended",
             "FAIL parallel (blocks_test.chz) 1 nested test did not pass",
             "    done true",
-            "  ERROR faults (blocks_test.chz:56:17) daemon boom",
-            "    at <spawned task> (called at blocks_test.chz:54:13)",
+            "  ERROR faults (blocks_test.chz:60:21) daemon boom",
+            "    at <spawned task> (called at blocks_test.chz:60:13)",
             "  PASS ends (blocks_test.chz)",
             "16 test(s): 4 passed, 5 failed, 5 errored, 2 cancelled",
         ],
@@ -989,20 +1228,25 @@ test "a" {
 fn a_daemon_halt_keeps_its_reach() {
     let report = report_with(
         r#"import std.os
-import std.time
+
+up := Channel[int]()
+never := Channel[int]()
 
 test "own" {
     spawn {
-        time.sleep_ms(20)
+        _ := up.recv()
         panic("own boom")
     }
-    test "cut" { time.sleep_ms(60_000) }
+    test "cut" {
+        up.send(1)
+        _ := never.recv()
+    }
     test "never" { }
 }
 test "exit" {
     test "cut" {
         spawn { os.exit(3) }
-        time.sleep_ms(60_000)
+        _ := never.recv()
     }
     test "never" { }
 }
@@ -1012,7 +1256,7 @@ test "heap" {
             xs: List[str] = []
             while true { xs.push("x".repeat(100_000)) }
         }
-        time.sleep_ms(60_000)
+        _ := never.recv()
     }
     test "never" { }
 }
@@ -1037,8 +1281,8 @@ test "time" {
     assert_eq!(
         rows,
         [
-            "ERROR own (blocks_test.chz:7:9) own boom",
-            "  at <spawned task> (called at blocks_test.chz:5:5)",
+            "ERROR own (blocks_test.chz:9:9) own boom",
+            "  at <spawned task> (called at blocks_test.chz:7:5)",
             cut,
             "ERROR exit (blocks_test.chz:1:1) exit",
             cut,

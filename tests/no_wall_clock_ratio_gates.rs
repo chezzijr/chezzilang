@@ -368,7 +368,7 @@ fn sleep_synchronised_tests() -> BTreeSet<String> {
 /// rejected it (the walk returns 68). Obtain it by compiling once with an empty array and copying
 /// the "sleeps but is not listed" list `no_new_rust_test_sleeps_to_order_two_events` reports,
 /// verbatim, the same way `stack_trace_reports_call_chain`'s golden was obtained.
-const SLEEP_SYNCHRONISED_TESTS: [&str; 99] = [
+const SLEEP_SYNCHRONISED_TESTS: [&str; 105] = [
     // `tests/signal_cli.rs`. The sleep is the input under test: each round sends the Ctrl-C a few
     // microseconds later, to hit every moment of a child's start (`fork`, `exec`). Nothing can signal
     // from there. The assertions hold for every moment.
@@ -583,6 +583,18 @@ const SLEEP_SYNCHRONISED_TESTS: [&str; 99] = [
     // Plan 2026-12-28-cancel-io, `tests/halt_ladder_deadline.rs`. A poll interval in the fixture's
     // SOURCE STRING: a later test waits until `/proc` shows no child of the killed calls.
     "a_timed_out_call_leaves_no_child_and_no_signal_handler",
+    // Plan 2026-12-29-test-blocks, `src/test_runner/test_blocks.rs`. Every `time.sleep_ms` is inside a
+    // fixture .chz program's SOURCE STRING. In the first two the time itself is under test: which
+    // clock runs while which test sleeps. In the third a test must still sleep when the others ended,
+    // in the fourth a cleanup must still run when a daemon's fault lands, and nothing in a program can
+    // signal either. In the last two the sleeps only mix the order in which tests end, and the report
+    // is the same for every order.
+    "a_timeout_cuts_one_test",
+    "the_clock_of_a_test_stops_while_parallel_ones_run",
+    "a_failed_parallel_test_cancels_no_other",
+    "a_daemon_fault_does_not_cut_the_cleanups",
+    "a_hundred_parallel_tests",
+    "parallel_tests_nest_and_have_their_own_names",
 ];
 
 #[test]
