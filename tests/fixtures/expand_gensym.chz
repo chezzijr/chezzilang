@@ -1,7 +1,7 @@
 # Expansion determinism fixture: one macro that builds a `match` binder from `gensym`, called at two
 # sites. Two sites run in separate fresh VMs, so both mint `v$1`; the expander's per-run freshen
 # counter must separate them (`v$1$0`, `v$1$1`) and reproduce those names on every run. Not a test
-# file: no `test fn` here, so no suite picks it up.
+# file: it holds no test.
 
 import std.meta
 import Expr, Span, ExprKind, Pat, Arm from std.meta

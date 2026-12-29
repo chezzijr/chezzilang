@@ -780,7 +780,7 @@ impl Parser {
 
     /// Comma-separated `name[: Type]` until (but not consuming) the closing `)`.
     /// Parse a parameter list. `allow_defaults` is true for free `fn` declarations, for struct /
-    /// enum / native-struct methods (every `parse_fn` / `parse_test_fn` caller passes `true`) and
+    /// enum / native-struct methods (every `parse_fn` caller passes `true`) and
     /// for `native fn` decls; closures, `extern` fns and protocol signatures pass `false` and reject
     /// `= default`. A defaulted param may not be followed by
     /// a required (non-defaulted) one. A default may be any expression; the desugar pass rejects one

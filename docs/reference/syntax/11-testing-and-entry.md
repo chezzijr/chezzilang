@@ -126,7 +126,7 @@ FAIL users (users_test.chz) 1 nested test did not pass
   A test cut by `--timeout` or `--max-heap` has its open `parallel` tasks and its daemons (a pool's
   workers included) stopped and joined before the next test starts, so their `defer`s run and a later test
   never sees them. A task inside a blocking host call delays the next test until that call returns.
-- `--filter=text` runs the tests whose joined name has `text` in it, and the tests around them.
+- `--filter text` (`-k text`) runs the tests whose joined name has `text` in it, and the tests around them.
 - `--timeout` counts one test alone: its clock stands still while a nested test runs, and a nested
   test that passes it does not stop the others. `--max-heap` counts the whole file, so it ends the top-level test.
   A nested test that ends because the test around it ended is `CANCELLED`.

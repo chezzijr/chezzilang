@@ -238,12 +238,12 @@ Resource caps, measured:
 
 | Test | `CHEZZI_THREADS=1` | `=2` | default |
 |---|---|---|---|
-| `a job grows the test fn sleeps` | 0.11-0.12 s | 0.11 s | 0.11-0.12 s |
+| `a job grows the test sleeps` | 0.11-0.12 s | 0.11 s | 0.11-0.12 s |
 | `a child grows a sibling sleeps` | 0.09-0.11 s | 0.09-0.12 s | 0.09-0.11 s |
 | `a job grows another job sleeps` | 0.10-0.12 s | 0.09-0.10 s | 0.09-0.11 s |
 | `the body grows a child sleeps` | 0.10-0.12 s | 0.11 s | 0.10-0.12 s |
-| `the test fn grows forever a job sleeps` | 0.10 s | 0.09-0.11 s | 0.10-0.12 s |
-| `the test fn appends 400 lists a job sleeps` | 0.16-0.20 s | 0.20 s | 0.17-0.21 s |
+| `the test grows forever a job sleeps` | 0.10 s | 0.09-0.11 s | 0.10-0.12 s |
+| `the test appends 400 lists a job sleeps` | 0.16-0.20 s | 0.20 s | 0.17-0.21 s |
 | `three hundred jobs capture a megabyte each` | 0.02 s | 0.02 s | 0.02-0.03 s |
 
 No cell waits for a sleep: the test's own over-memory abort halts the run too, so it cuts a
@@ -281,7 +281,7 @@ fn hold(s: str) -> int {
     return s.len()
 }
 
-test "a job grows the test fn sleeps" {
+test "a job grows the test sleeps" {
     ex := Executor.new(1)
     _ := ex.submit(fn(_): grow())
     time.sleep_ms(3000)
@@ -309,14 +309,14 @@ test "the body grows a child sleeps" {
     }
 }
 
-test "the test fn grows forever a job sleeps" {
+test "the test grows forever a job sleeps" {
     ex := Executor.new(1)
     _ := ex.submit(fn(_): nap())
     grow()
     ex.shutdown()
 }
 
-test "the test fn appends 400 lists a job sleeps" {
+test "the test appends 400 lists a job sleeps" {
     ex := Executor.new(1)
     _ := ex.submit(fn(_): nap())
     for _ in 0..400 {
