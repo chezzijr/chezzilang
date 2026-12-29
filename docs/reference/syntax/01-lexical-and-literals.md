@@ -111,7 +111,7 @@ struct Point {
 
 ## 2. Literals
 
-```chezzi
+```chezzi fragment
 42            # int   (i64)
 1_000_000     # int   — '_' is a digit-group separator (only between digits)
 0xFF 0b1010 0o17   # int — hex / binary / octal literals ('_' ok between digits, and ONE right after the prefix: `0x_ff`)
@@ -242,7 +242,7 @@ returns one (Rust `(i64,)`); `a, := t` unpacks one (CPython `a, = t`); a nested 
 literal. Tuples are immutable, so `.N` is read-only. Accesses chain: `t.0.1` is the second element of
 `t.0` (the lexer never reads `0.1` after a field `.` as a float):
 
-```chezzi
+```chezzi fragment
 t := ("a", 1)
 print(t.0)        # a
 print(t.1)        # 1

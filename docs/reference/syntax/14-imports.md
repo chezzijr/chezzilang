@@ -1,10 +1,10 @@
 ## 12. Imports & modules
 
-```chezzi
-import std.io                    # use as  io.read(...)
-import std.io as fs              # module alias → fs.read(...)
-import read, write from std.io   # pull names in (no braces)
-import read as r from std.io     # named + alias
+```chezzi fragment
+import std.io                    # use as  io.read_file(...)
+import std.io as sio             # module alias → sio.read_file(...)
+import read_file, write_file from std.io   # pull names in (no braces)
+import read_file as rf from std.io         # named + alias
 import core.db.pool              # local module → <root>/core/db/pool.chz
 pool.get()                       # …by its last segment,
 core.db.pool.get()               # …or by its full path (un-aliased import only)
@@ -16,7 +16,7 @@ import math from std             # a std module by name, like `import std.math` 
 `import V from Enum` makes an enum variant a bare name in the importing module (Rust's
 `use Enum::Variant`). The enum is one this file declares, or a name a from-import of this file binds.
 
-```chezzi
+```chezzi fragment
 enum Color {
     Red
     Green
@@ -61,7 +61,7 @@ greeter = { git = "https://github.com/alice/greeter", tag = "v0.1.0" }
 local = { path = "../local" }
 ```
 
-```chezzi
+```chezzi fragment
 import greeter.hello       # -> <greeter root>/hello.chz
 import greeter.hello as h  # the same module, bound as `h`
 ```
@@ -175,7 +175,7 @@ the module's global (`M.bump()`) is not visible through the bare name; read `M.C
 value. A container is the same heap object, so mutating through the binding works; rebinding it is
 rejected:
 
-```chezzi
+```chezzi fragment
 import COUNT, LST from lib.st
 LST.push(7)     # ok — same heap object as lib.st's LST
 COUNT = 99      # error: cannot assign to 'COUNT' imported from module 'lib.st' (a from-imported
@@ -188,7 +188,7 @@ COUNT := 99     # ok — a fresh binding this module owns; `COUNT = 100` after i
 **A module global that holds a function is callable through the module:** `m.G()` (CPython and Go
 agree). A non-callable member is `module 'm' member 'N' is not callable (it has type int)`.
 
-```chezzi
+```chezzi fragment
 # l.chz
 import k
 BARE := k.one     # a global whose TYPE is a fn
@@ -200,7 +200,7 @@ print(l.BARE())   # ok — calls through the module member
 **Types are module-scoped** like functions (exported by default, no `pub`), visible elsewhere only
 through an import:
 
-```chezzi
+```chezzi fragment
 import core.geo
 p: geo.Point = geo.Point(1, 2)   # qualified construct + annotate
 c := geo.Color.Red               # qualified enum variant
@@ -219,7 +219,7 @@ col := geo.Color.first()         # enum static via the qualified type (variant s
 alias, protocol, method and struct field. The declaring module keeps access; another module reaches
 it neither by import nor by qualification, and reports `'_helper' is private to module 'lib'`:
 
-```chezzi
+```chezzi fragment
 # lib.chz
 fn _helper() -> int {
     return 1
@@ -241,7 +241,7 @@ the same declaration: its type, defaults, keyword names and type parameters are 
 import. Write `area as area` when the file itself does not use the name, or it is an
 [unused import](#unused-imports-warn). Rename it to a `_` name to keep it private:
 
-```chezzi
+```chezzi fragment
 # shapes.chz, the front file of the directory shapes/
 import area as area, Circle as Circle from shapes.circle
 import helper as _helper from util
@@ -262,7 +262,7 @@ shapes._helper()                     # error: '_helper' is private to module 'sh
 
 An import whose name stands nowhere else in its file emits a **warning** (never an error):
 
-```chezzi
+```chezzi fragment
 import std.json        # unused import 'json': remove it, or write 'import std.json as _' …
 import f, g from lib   # unused import 'g': remove it, or write 'g as g' to pass it on …
 print(f())
@@ -284,7 +284,7 @@ These never warn:
 A module-qualified generic fn takes the member turbofish and the expected-type hint, so a return-only
 type param is reachable through `M.f`:
 
-```chezzi
+```chezzi fragment
 import lib.geo                       # fn empty_list[T]() -> List[T]
 xs := geo.empty_list[int]()          # turbofish
 ys: List[str] = geo.empty_list()     # …or solved from the annotation

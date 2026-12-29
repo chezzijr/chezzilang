@@ -88,7 +88,7 @@ that names the enum (unless imported, §12 "Variant import"). Two enums may shar
 (`Color.Red`, `Light.Red`). A local or parameter named like the enum wins over it. The built-in
 `?x`/`!e`/`None` stay bare.
 
-```chezzi
+```chezzi fragment
 p: Shape = Shape.Point          # qualified value
 c: Shape = Shape.Circle(2)      # qualified constructor
 match s {
@@ -101,7 +101,7 @@ match s {
 A `match` arm may use `module.Enum.Variant`, so an enum from a whole-module `import geo` matches
 without a named import:
 
-```chezzi
+```chezzi fragment
 import geo
 import geo as g                  # an `as` alias works as the binder too
 c := geo.Color.Red
@@ -124,7 +124,7 @@ owns the enum. `module.Variant` without the enum name is not accepted.
 
 `match` also works on `T!E`/`T?`:
 
-```chezzi
+```chezzi fragment
 match safe_div(10, 2) {
     ?v:  print("got {v}")
     !e: print("failed: {e}")
@@ -151,7 +151,7 @@ it does not bind).
 `{x}`) and an all-digit hole is text (`"{4}"` matches `{4}`). A real hole (`"{x}"`) is a parse error
 (CPython: `patterns may only match literals`); compare in a guard. A raw `r"{x}"` keeps its braces.
 
-```chezzi
+```chezzi fragment
 match point {                  # tuple scrutinee
     (0, 0):  "origin"
     (0, y):  "on the y axis"
@@ -175,7 +175,7 @@ constructor. A struct has one constructor, so a lone all-binding `Point(x, y)` a
 patterns nest (`Line(Point(x, y), _)`), instantiate generics (`Box(v)` on a `Box[int]` binds `v: int`)
 and take refutable literal fields (`Point(0, y)`, which needs a `_` or a catch-all binding after it):
 
-```chezzi
+```chezzi fragment
 struct Point {
     x: int
     y: int
@@ -207,7 +207,7 @@ match p {
 arm and in sub-positions (`(1 | 2, x)`, `?(1 | 2)`). Every alternative binds the same variables with
 unifiable types:
 
-```chezzi
+```chezzi fragment
 match c {
     Color.Red | Color.Green | Color.Blue: "primary"   # a full enum or-pattern is exhaustive WITHOUT a `_`
 }
@@ -242,7 +242,7 @@ example `a` in `match x { (a, b): match a { E.A: … } }` where `x` was only sha
 cannot rescue it. Literal/range/`_`/binding patterns are allowed there. A mixed literal match (`1` then
 `"b"`) is rejected. Annotate the parameter (`fn(x: (E, int)): …`).
 
-```chezzi
+```chezzi fragment
 match n {
     x if x < 0: "neg"
     0:          "zero"
@@ -252,7 +252,7 @@ match n {
 
 **Range patterns** (`start..end:`) match an int in `start <= v < end` (int-only, refutable, need a `_`):
 
-```chezzi
+```chezzi fragment
 match score {
     0..60:  "F"
     60..90: "B"
@@ -264,7 +264,7 @@ The range must be non-empty: `5..1`, `3..3`, `0..-5` are the compile error `empt
 (rustc E0579), in every position. Int literals and range bounds may be negative (`-3:`, `-10..-5:`,
 `-10..5`). A range is int-only: a float bound (`1.5..2.5:`) is a parse error.
 
-```chezzi
+```chezzi fragment
 match temp {
     -3:       "exactly minus three"
     -10..-5:  "cold"
@@ -297,7 +297,7 @@ A bare name always binds, so a **bare constant in a pattern is rejected**:
 `` `LIMIT` is a constant; to compare write `x if x == LIMIT`, to bind use a new name ``. A bare variant
 is rejected unless imported (§12 "Variant import"): write `Color.Red`.
 
-```chezzi
+```chezzi fragment
 LIMIT: const int = 3
 match n {
     x if x == LIMIT: print("at the limit")   # compare with a guard
@@ -307,7 +307,7 @@ match n {
 
 ### `match` and `if` as expressions
 
-```chezzi
+```chezzi fragment
 # match-expression: multiline, exhaustive, each arm body is a single value-expression
 label := match shape {
     Shape.Circle(r): "round"

@@ -68,7 +68,7 @@ type parameter and lists its protocols (`+`-joined; entries comma-separated); th
 into the `[T]` parameter. A `where` entry needs a bound: `where T:` and `where T, U: Eq` are
 ``a `where` entry needs a bound (`where T: Proto`)``:
 
-```chezzi
+```chezzi fragment
 import Comparable from std.cmp
 import Add, Mul from std.ops
 
@@ -93,7 +93,7 @@ callable only when the receiver's type argument satisfies the bound (Rust's
 `impl<T: Ord> Box<T> { fn top(…) }`), like the built-in `List[T].sort` / `sum`. The bound is
 checker-only; it compiles to nothing.
 
-```chezzi
+```chezzi fragment
 import Comparable from std.cmp
 
 struct Box[T] {
@@ -298,7 +298,7 @@ Q.zero()           # static method
 The same holds for an imported alias (`import F from m`, with `as` too, or `m.F`) and a local alias
 of `module.Type`. Each resolves to the aliased type itself; an alias never creates a runtime value:
 
-```chezzi
+```chezzi fragment
 import F, Q from m           # m declares: type F = E, type Q = P
 import m
 type R = m.P                 # a local alias of a qualified type

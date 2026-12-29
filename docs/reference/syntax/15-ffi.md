@@ -70,6 +70,8 @@ until they return; see `chezzi docs std.io` / `chezzi docs std.fs`).
 and types define the C layout; libffi computes size, alignment and offsets for the platform ABI:
 
 ```chezzi
+import int32 from std.ffi
+
 # div_t div(int numer, int denom) — returns a small POD struct BY VALUE.
 struct DivT {
     quot: int32
@@ -330,7 +332,7 @@ back. Declare it `ptr`, imported from `std.ffi` (`import ptr from std.ffi`, or `
 - It prints as `<ptr null>` / `<ptr>`, never the address. A task or a channel gets the address itself.
 
 ```chezzi
-import null, is_null from std.ffi
+import is_null, ptr from std.ffi
 
 extern "libc" {
     fn fopen(path: str, mode: str) -> ptr
@@ -338,7 +340,7 @@ extern "libc" {
 }
 
 f := fopen("/dev/null", "r")
-if is_null(f) {              # or: f == null()
+if is_null(f) {
     print("open failed")
 } else {
     print(fclose(f))       # 0 — the FILE* handed straight back; zero-copy
@@ -440,6 +442,8 @@ Both are return-only: as a parameter they are *not C-marshallable*. `owned_str` 
 cannot be used as a general type annotation*.
 
 ```chezzi
+import owned_str from std.ffi
+
 extern "libc" {
     fn strdup(s: str) -> owned_str   # owned malloc'd char* — copied AND freed (no leak)
     fn getenv(name: str) -> str?     # nullable — NULL → None instead of a fault

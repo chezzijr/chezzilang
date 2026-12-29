@@ -4,7 +4,7 @@ Chezzi has a built-in test facility in three pieces.
 
 **`assert`** is a statement that faults with its source line when its condition is false:
 
-```chezzi
+```chezzi fragment
 assert x == 1                       # bare form
 assert even_sum(10) == 20, "0..10"  # with a custom message
 ```

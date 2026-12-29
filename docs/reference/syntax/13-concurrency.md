@@ -4,7 +4,7 @@ This is a syntax summary. The full reference is [`concurrency.md`](../concurrenc
 uses the OS-thread M:N scheduler; set its worker count with `--threads=N` / `CHEZZI_THREADS`
 (`0` = all cores).
 
-```chezzi
+```chezzi fragment
 fn worker(id: int, prefix: str, out: Channel[str]) {
     out.send("{prefix}-{id}")
 }
@@ -53,7 +53,7 @@ main()
   `?` in a `parallel` body, in a nested `fn`/closure declared in the task, in a `recover`
   inside the task, and in an argument of the call form `spawn f(g()?)` (arguments run in the parent). A `?` in a `defer` inside the task is the `defer` error.
 
-```chezzi
+```chezzi fragment
 fn fetch_all(urls: List[str]) {
     parallel {
         for u in urls {

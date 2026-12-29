@@ -99,7 +99,7 @@ A quotation holds every expression and every statement that a function body can 
 assignment, a closure, a comprehension, a string with `{…}`. So does a macro argument. A hole fits
 wherever an expression fits, also inside a string's `{…}`: `@quote: "v={$(e)}"`.
 
-```chezzi
+```chezzi fragment
 @quote: [x * 2 for x in $(e)]
 @quote: "v={$(e)}"
 @quote {
@@ -126,6 +126,8 @@ comprehension, a `match` arm, a `wait` arm, a parameter of a closure, a nested `
 parameters, the error of an `else` guard) is hidden from all other code. A hole never sees it:
 
 ```chezzi
+import std.meta
+
 @macro
 fn scaled(e: std.meta.Expr) -> std.meta.Expr {
     return @quote: (fn(t: int) -> int: t * 100 + $(e))(2)
@@ -149,7 +151,7 @@ print(@scaled(t))   # 207: the caller's `t`, not the parameter
 **A name in a quotation means the macro module's own name.** When the module that holds the `@quote`
 declares or imports the name at its top level, the spliced code uses that one, wherever the call stands:
 
-```chezzi
+```chezzi fragment
 # lib.chz
 import std.meta
 
@@ -233,7 +235,7 @@ required one. A member whose name matches the marked member supplies it with tha
 checker still owns conformance, so a wrong signature is an ordinary conformance error, never an
 expander refusal. Two returned members with one name are a compile error at the marked member.
 
-```chezzi
+```chezzi fragment
 import std.meta
 import Item from std.meta
 import describe from vendor.derive
@@ -330,6 +332,8 @@ token): `Team.read(Decoder(MySource(doc)))` and `team.write(Encoder(MySink()))` 
 `Team`. A hand-written member works on the same `Decoder` and `Encoder`:
 
 ```chezzi
+import Decoder, Encoder, Schema from std.codec
+
 struct Pair(Schema) {
     at: (int, int)
 
@@ -384,7 +388,7 @@ its body holds (`ShapeField`, `ShapeVariant`) need no import.
 
 A macro is reached by name through an ordinary import, as in Rust's `use` or Elixir's `import`:
 
-```chezzi
+```chezzi fragment
 import derive_shape from std.codec    # a dependency (here, std) module
 import twice as double from helpers        # alias: @double(1)
 

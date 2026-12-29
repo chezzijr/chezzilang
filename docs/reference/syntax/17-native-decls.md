@@ -4,7 +4,7 @@ The internal analog of `extern "lib"`. A `native` decl declares the **signature*
 body the engine implements, bound by name. The universe builtins are declared this way in
 `std/prelude.chz`, which is linked into every program.
 
-```chezzi
+```chezzi fragment
 native fn ord(c: str) -> int      # first-class universe FUNCTION
 native fn panic(msg: str) -> never
 native ctor int() -> int          # non-first-class scalar CONSTRUCTOR: the zero value, no parameter
@@ -35,7 +35,7 @@ signature; the call still uses dedicated opcodes). The `List`/`Map`/`Set` ctors 
 A body-less `native struct Name` declares a native type's checker signature (its fields) in Chezzi;
 the runtime layout and method dispatch stay native. Std-only and top-level only.
 
-```chezzi
+```chezzi fragment
 # std/regex.chz — a file-backed, import-gated native module
 native struct Match {              # regex.Match's SIGNATURE (fields-only)
     text: str
@@ -97,7 +97,7 @@ A body-less `native enum Name[T…]` declares a reserved builtin enum's variant 
 top-level only, and it maps onto an existing reserved type. The only native enums are the two carrier
 enums in `std/prelude.chz`:
 
-```chezzi
+```chezzi fragment
 native enum Carrier[T] {    # the shape of a declaration; the prelude's two are the enums
     Present(T)             # behind `T?` (a value / None) and `T!E` (a value / an error)
     Absent

@@ -225,7 +225,12 @@ local, a `push` on a captured list, a field store on a spawned receiver, a write
 its argument. The parent reads it after the join:
 
 ```chezzi
-c := Counter(0)              # struct Counter: n: int, fn bump(self): self.n += 1
+struct Counter {
+    n: int
+    fn bump(self) { self.n += 1 }
+}
+
+c := Counter(0)
 parallel {
     spawn c.bump()
 }
@@ -392,11 +397,13 @@ Go's `all goroutines are asleep`. A one-worker pool whose job `get()`s another j
 the shape to know:
 
 ```chezzi
+import Executor from std.concurrency.executor
+
 ex := Executor.new(1)
-outer := ex.submit(fn(_) {
+outer := ex.submit(fn(_) -> int! {
     inner := ex.submit(fn(_): 1)
     return inner.get() })
-outer.get()      # deadlock: every task is blocked, rc=1; the listing names both jobs
+outer.get()      # deadlock: every task is blocked, rc=1; the listing names main and the outer job
 ```
 
 A PARTIAL deadlock (a subset stuck while the rest runs on) is not reported: it hangs, as in Go.

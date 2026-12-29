@@ -40,7 +40,7 @@ fn save(path: str) -> !str {
     if path == "" {
         return !"empty path"     # prefix `!` builds an error value; there is no `fail` keyword
     }
-    write(path)                  # falling off the end returns success
+    print(path)                  # falling off the end returns success
 }
 
 fn find(xs: List[int], k: int) -> int? {
@@ -111,7 +111,7 @@ fn main() {
 works everywhere. For a structured error, define a struct that LISTS `Error` and writes `error()`, then
 name it in `T!E`:
 
-```chezzi
+```chezzi fragment
 protocol Error {                 # built-in; shown for reference
     fn error(self) -> str
     fn origin(self) -> Location? {        # a default, not a requirement
@@ -125,7 +125,7 @@ struct Location {                # built-in; what `origin()` gives
     file: str
 }
 
-struct DbErr {
+struct DbErr(Error) {
     code: int
     fn error(self) -> str {
         return "db error {self.code}"
@@ -160,7 +160,7 @@ error type must fit the fn's), a `T?`-`?` a `T?`-returning fn; mixing kinds is a
 
 **Optional chaining `?.`** works on both carriers:
 
-```chezzi
+```chezzi fragment
 name := user?.profile?.name ?? "anon"   # T?: None anywhere short-circuits, then ?? defaults
 n    := fetch()?.len()                  # T!E: propagate the error (`?`), then `.len()` the value
 ```
@@ -256,7 +256,7 @@ A **runtime fault** (index out of bounds, divide by zero, integer overflow, a mi
 *panic* and ends the program by default. A `recover` block catches any panic beneath it, at any
 depth, and yields a `!` (the error or nothing):
 
-```chezzi
+```chezzi fragment
 total := 0
 r := recover {
     rows := parse(file)       # may panic deep inside
@@ -269,8 +269,8 @@ match r {
 ```
 
 **The inline form** `recover: expr` is an expression of type `T!`, legal in every expression position:
-`print(recover: a / b)`, `x := (recover: parse(s))`, `f(a, key=recover: g())`, `[recover: 1]`,
-`print(1 + recover: 1)`. Its body is one expression that extends to the right like a lambda body
+`print(recover: a / b)`, `x := (recover: parse(s))`, `f(a, key=recover: g())`, `[recover: 1]`.
+Its body is one expression that extends to the right like a lambda body
 (`recover: a + b` recovers `a + b`); use parentheses to end it earlier (`(recover: a) + b`). For an
 assignment, an `assert` or a `return`, use the block form. A body that diverges
 (`recover: panic(…)`) fits any success type.
@@ -283,7 +283,7 @@ statement (`x / 2` there is discarded). To get a value out, assign inside the bl
 A `?` inside the block goes to the boundary (the `!e` lands in `r`), so one `recover` handles panics
 and propagated errors, even in a function that does not return `T!E`:
 
-```chezzi
+```chezzi fragment
 fn run() -> str {                       # not a `T!E`-returning function
     n := 0
     r := recover {
@@ -325,7 +325,7 @@ made it an error (Python's rule: the traceback starts at the `raise`). It is an 
 default of `protocol Error` (`std/prelude.chz`), whose body asks a private engine seam for the stored
 stamp: not a requirement, so a type that lists `Error` and writes only `error()` still gets `origin()`.
 
-```chezzi
+```chezzi fragment
 match e.origin() {
     ?o:   print("{o.file}:{o.line}:{o.col}")
     None: print("no origin")
@@ -368,7 +368,7 @@ match e.origin() {
 - `defer` is a statement, so it needs a block: `if c: defer f()` is a parse error, write
   `if c { defer f() }`.
 
-```chezzi
+```chezzi fragment
 fn process(path: str) -> int! {
     f := open(path)
     defer f.close()           # runs however `process` exits
@@ -432,7 +432,7 @@ Top-level defers run LIFO when the program ends (or while unwinding an unhandled
   deferred block runs at scope exit, outside the loop`. A `return` in a nested `fn` declared in the
   block is fine.
 
-```chezzi
+```chezzi fragment
 fn handle(conn: Conn) {
     x := 1
     defer {                        # both lines run at scope exit, top-to-bottom
@@ -462,7 +462,7 @@ runs with the error bound to `e` (`else _` binds nothing, like `else`) and MUST 
 an `if` / `match` whose every branch leaves. The block never produces a value; use `??` for a
 default and `match` for a computed value.
 
-```chezzi
+```chezzi fragment
 fn load(path: str) -> Config!str {
     text := read(path) else e {
         log("cannot read {path}: {e}")
@@ -474,21 +474,21 @@ fn load(path: str) -> Config!str {
     save(path) else e {                 # a `!E` call: the statement form (or `_ := … else e { … }`)
         return !e
     }
-    return Config(port)
+    return ?Config(port)
 }
 ```
 
 A destructuring binding takes the guard too; the error is the call's own. For a `T?` the form is `else`.
 
-```chezzi
+```chezzi fragment
 fn span(path: str) -> int!str {
     lo, hi := bounds(path) else e {     # bounds() -> (int, int)!str
         return !e
     }
     a, b := find(path) else {           # find() -> (int, int)?
-        return 0
+        return ?0
     }
-    return hi - lo + a + b
+    return ?(hi - lo + a + b)
 }
 ```
 
@@ -532,7 +532,7 @@ Both panic (a recoverable fault, catchable by `recover`) rather than returning a
 calls the carrier's method and `x?.m()` the payload's. Prefer `?`, `??`, `else` or `match` for an
 expected failure. `else` is a statement form, so a one-line closure body cannot hold it; `expect` is the expression-shaped force form there:
 
-```chezzi
+```chezzi fragment
 nums := text.split_lines().map(fn(s): s.to_int().expect("day 1"))
 ```
 

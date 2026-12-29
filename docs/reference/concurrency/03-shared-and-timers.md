@@ -50,7 +50,7 @@ in every task that holds it (M3.4); `Shared[T]` adds the guard that orders the w
 A `Shared[T]` holds its value by handle, in the run's one heap. `update(f)` and `read(f)` run `f` in
 the caller's task, on the live value, while the task holds the box's guard:
 
-```chezzi
+```chezzi fragment
 s := Shared(Table(keys, 0))            # keys: 100000 items
 s.update(fn(t): hit(t))                # hit: t.hits += 1; return t   -- in place, no copy
 n := s.read(fn(t): t.hits)             # f's result, no copy
@@ -134,6 +134,8 @@ under a lock and every task shares the stored object (Go `atomic.Value`); constr
 over any `T`; the arithmetic methods are restricted to numeric `T`.
 
 ```chezzi
+import Atomic from std.concurrency
+
 a := Atomic(0)
 parallel {
     for _ in 0..100 {
@@ -253,6 +255,8 @@ over `Shared` when reads dominate** (a shared config/registry/map read on every 
 don't exclude each other. Reach for `Shared` when access is write-heavy (one lock is simpler).
 
 ```chezzi
+import RwShared from std.concurrency
+
 fn put(r: RwShared[Map[str, int]], k: str, v: int) {
     r.write(fn(m): m.merge({k: v}))      # exclusive write lock
 }
@@ -403,7 +407,7 @@ when the channel can accept the value: a **bounded** channel with a free slot, a
 which is why no separate `recv_timeout` exists. See `examples/wait_select.chz` and
 `examples/wait_send.chz`.
 
-```chezzi
+```chezzi fragment
 fn step(orders: Channel[Order], cancels: Channel[str], outbox: Channel[Msg], next: Msg) -> !RecvError {
     wait {
         r := orders.recv():        handle(r?)       # recv-arm: arm-local `r: Order!RecvError`; `?` passes a close up
@@ -444,7 +448,7 @@ takes the first one.
 **A closed arm in a loop fires on every pass**, as in Go: nothing makes a closed channel un-ready. To
 stop taking it, switch the arm off with a guard (see **Guards**) — Go sets the channel to `nil`:
 
-```chezzi
+```chezzi fragment
 a_open := true
 b_open := true
 while a_open or b_open {
@@ -511,7 +515,7 @@ rule is tokio `select!`'s precondition (`, if cond`) and Ada's `when` guard.
   `"wait: every arm is off (its guard is false) and there is no else"` — guards are not re-checked,
   so nothing could ever finish it (tokio panics here too). The fault is recoverable.
 
-```chezzi
+```chezzi fragment
 paused := false
 while true {
     wait {

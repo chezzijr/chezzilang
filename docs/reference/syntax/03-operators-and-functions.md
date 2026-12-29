@@ -26,7 +26,7 @@ The relative order follows Python (comparison looser than `..` < `|` < `^` < `&`
 **A method chain may continue on the next line.** Only `.` and `?.` continue a chain, in either
 form: a leading dot on a deeper-indented line, or a dot at the end of a line.
 
-```chezzi
+```chezzi fragment
 xs
     .map(fn(x: int) -> int: x * 2)
     .filter(fn(x: int) -> bool: x > 2)
@@ -111,7 +111,7 @@ the left operand.
 
 ## 5. Functions
 
-```chezzi
+```chezzi fragment
 fn add(a: int, b: int) -> int {     # param types REQUIRED; '-> T' optional
     return a + b
 }
@@ -337,7 +337,7 @@ value. Everywhere else it runs and its value is dropped.
 `struct`, `enum`, `protocol`, `extern` and the arms list of `match` and `wait` take only `{ … }`.
 A statement after a `:` is a parse error:
 
-```chezzi
+```chezzi fragment
 if c: return 1          # a statement needs a block: write `{ … }`; a `:` takes one expression, the value
 ```
 
@@ -391,7 +391,7 @@ Methods follow the same rules. A method's return type reaches call sites and pro
 **Returns on every path.** A multiline function with a declared non-void return type must return a
 value on every path:
 
-```chezzi
+```chezzi fragment
 fn a() -> int {             # ERROR: function 'a' has return type int but can fall off the end
     10                     #   without returning a value; write `return 10`
 }
@@ -567,7 +567,7 @@ sum_all()                        # 0  — zero args → empty list
 - Every parameter after it is keyword-only: with a default it is optional, without one it is a
   required keyword argument.
 
-```chezzi
+```chezzi fragment
 fn labeled(prefix: str, ...xs: int, sep: str = ", ") -> str: ...
 labeled("nums: ", 1, 2, 3)             # sep defaults to ", "
 labeled("dash: ", 4, 5, 6, sep="-")    # keyword-only `sep`

@@ -8,6 +8,10 @@ module page from the `std/*.chz` declarations. `chezzi docs` with no topic print
 The binary embeds the chapter files below, in file-name order, and renders the stdlib pages from the
 embedded declaration ASTs.
 
+A ` ```chezzi ` sample in a chapter must pass `chezzi check` as a file of its own. One that cannot (it uses
+names from the text around it, or it shows an error) is marked ` ```chezzi fragment `.
+`tests/doc_fences_lex.rs` checks both.
+
 ## Reference (for people who write Chezzi)
 
 | Topic | Chapters |

@@ -27,8 +27,9 @@ and `%` by zero fault. A constant int expression that always faults is a type er
 with the run-time text: an overflow (`9223372036854775807 + 1`), `1 / 0`, `1 % 0` and `1 << 64`. A
 constant divisor of zero, or a constant shift amount outside `0..64`, is a type error
 whatever the int left operand is: `x / 0`, `x % 0`, `x << 64`, `x >> -1`, and each compound form
-(`x /= 0`, `x <<= 64`). Go and rustc reject the same forms. A float left operand (`1.5 / 0`, `1.0 / 0.0`), a left operand of a
-type with a `div` hook, and a generic `T` left operand stay legal. A divisor or shift amount that is
+(`x /= 0`, `x <<= 64`). Go and rustc reject the same forms. A float left operand (`1.5 / 0`, `1.0 / 0.0`)
+stays legal. A generic `T: Div` and a type with a `div` hook divide only by their own type, so `x / 0` is a
+type error there too (`cannot apply / to T and int`). A divisor or shift amount that is
 not a constant faults at run time, and `recover` catches it.
 `a.checked_add(b)`, `checked_sub`, `checked_mul`, `checked_div`, `checked_rem`, `checked_shl`, `checked_shr`
 and `a.checked_neg()` give an `int?`: the operator's value, or `None` where the operator faults
@@ -279,7 +280,8 @@ Full rules: [Numeric semantics](03-semantics-and-conversions.md#numeric-semantic
 *intrinsically* (no user method), the protocol's method is callable on it: directly (`(5).str()`, `(5).add(1)`, `xs.index(0)`), inside an
 erased generic body, or through a protocol-typed value (the method set is owned by
 [A type's method set](../syntax/05-structs.md)), and it is defined as **exactly** the operator/primitive form:
-- `a.add(b)` ≡ `a + b` (same overflow / divide-by-zero faults, same int↔float promotion), `a.neg()` ≡
+- `a.add(b)` ≡ `a + b` (same overflow / divide-by-zero faults; `b` must have the type of
+  `a`, so `(5).add(1.5)` is a type error where `5 + 1.5` is `6.5`), `a.neg()` ≡
   `-a`, and `a.compare(b)` is what `<` orders by.
 - `a.eq(b)` ≡ `a == b` for a struct/enum: a struct/enum that defines `fn eq(self, other: Self) -> bool`
   OWNS its `==`. An `eq` with a GENERIC operand is an ordinary method that the operator leaves alone,

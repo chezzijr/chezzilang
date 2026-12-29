@@ -9,6 +9,7 @@ ch := Channel[str]()       # construct; capitalized like Shared[T] / T?. Unbound
 rch := Channel[int](0)     # RENDEZVOUS: send blocks until a receiver is already waiting (Go's make(chan T)),
                             # but a parked sender's value is visible to try_recv/wait: polls, not just recv
 bch := Channel[int](2)     # BOUNDED: holds ≤2 queued messages; a 3rd `send` blocks until a `recv` frees a slot
+x := "hi"
 ch.send(x)                 # x itself → channel queue (one word; an object is shared, not copied)
 v := ch.recv()?            # the sender's value itself; `!RecvError` once closed and drained
 opt := ch.try_recv()       # non-blocking poll: v if queued, None if empty
@@ -155,7 +156,7 @@ c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0);
   ```chezzi
   fn take(ch: Channel[int]) -> int!RecvError {
       v := ch.recv()?              # pass the close up
-      return v * 2
+      return ?(v * 2)
   }
 
   fn drain(ch: Channel[int]) -> int {
@@ -268,6 +269,8 @@ A receiver that falls behind loses its oldest values. Its next receive reports t
 continues with the oldest value still held (tokio `RecvError::Lagged(n)`):
 
 ```chezzi
+import Broadcast from std.concurrency.broadcast
+
 b := Broadcast[int].new(2)
 rx := b.subscribe()
 for i in 1..6 {

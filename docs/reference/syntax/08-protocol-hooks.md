@@ -23,6 +23,10 @@ fn first[X: Container[int]](c: X) -> int {   # T pinned to int; c.get(0) is int
   value type has unbound params, so a struct with a concrete-typed method does not conform; supply the args.
 
 ```chezzi
+protocol Container[T] {
+    fn get(self, i: int) -> T
+}
+
 fn first(c: Container[int]) -> int {   # existential value slot
     return c.get(0) + 1               # c.get(0) recovers to int
 }
@@ -151,7 +155,7 @@ first(Both(2))
 `Iterable[int]`, not an `Iterable[Any]`. A new literal takes its element type from the protocol, for every
 protocol that its type lists (`Iterable`, `Contains`, `Index`, `IndexSet`, `Slice`, `Collection`):
 
-```chezzi
+```chezzi fragment
 x: Iterable[Any] = [1, "a"]                 # ok: the literal is a List[Any]
 m: Index[str, Any] = {"k": 1}               # ok: a Map[str, Any]
 ys := [1, 2]
@@ -251,7 +255,7 @@ print([Point(5, 6)])          # [(5, 6)]      — dispatches when nested too
 else (a list/tuple/map/set element, a struct field, an enum payload) it is quoted and escaped, as in
 Python:
 
-```chezzi
+```chezzi fragment
 print("a, b")                 # a, b
 print(["a", "b"])             # ['a', 'b']       — two elements
 print(["a, b"])               # ['a, b']         — one element (was identical before)
@@ -333,7 +337,9 @@ mutating your original after the insert cannot corrupt the stored key.
   (`for k in m.keys() { k.x = 9 }`) corrupts the collection. Do not mutate keys you get from iteration.
 
 ```chezzi
-struct Point {
+import Hashable from std.cmp
+
+struct Point(Hashable) {
     x: int
     y: int
     fn hash(self) -> int {

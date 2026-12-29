@@ -10,7 +10,7 @@ binding is never written after it is made, and it is one of:
 
 A write to either name voids an alias.
 
-```chezzi
+```chezzi fragment
 fn greet(name: str, greeting: str) {
     print(greeting, name)
 }
@@ -76,7 +76,7 @@ return type is covariant.
 by a turbofish or by a known concrete `fn(...) -> ...` type (an annotation, a HOF parameter, a return
 position, an assignment target). The value has the substituted concrete type.
 
-```chezzi
+```chezzi fragment
 fn ident[T](x: T) -> T {
     return x
 }
@@ -119,7 +119,7 @@ arguments; one that fixes them takes no more (`type BI = Bx[int]`: `BI[str].make
 `fn o[U]`, `h: fn(U) -> U = ident`, `ap(Bx.get, b)`, `?ident` at `(fn(U) -> U)?` and a default
 `f: fn(U) -> U = ident` all check.
 
-```chezzi
+```chezzi fragment
 m := Bx[int].make                    # fn(int) -> Bx[int]
 g := Bx[int].get   # g(b): the receiver is the first argument
 type B = Bx[int]
@@ -136,7 +136,7 @@ Refused paths, each with its own message:
 variant and a builtin type name (`int`, `str`, `List`, `Shared`, `int32`, `Self`) are types. Rust and
 CPython accept a constructor as a value; Chezzi does not. Call the constructor, or wrap it in a closure:
 
-```chezzi
+```chezzi fragment
 struct P {
     x: int
 }
@@ -164,7 +164,7 @@ a join with a sibling: `if`/`elif`/`match` branches, `??`, a list/map literal, `
 an inline `recover: expr`. `(o ?? g)(5)` with `o: (fn(int) -> int)?` pins `T = int`, and so does
 `if c: inc else: g`.
 
-```chezzi
+```chezzi fragment
 fn main() {
     g := ident    # open until a use in this body pins it
     print(g(5))   # 5
@@ -220,14 +220,14 @@ determined here` (Go: `cannot use generic function cmp.Max without instantiation
 `-> …!`/`-> …?` return type. The `?` propagates to the closure's return, not the enclosing function.
 Otherwise it is a type error.
 
-```chezzi
+```chezzi fragment
 fn parse(s: str) -> int!: ...
 rs := ["2"].map(fn(s: str) -> int!: ?(parse(s)? * 2))   # ? lands in the closure's own return type
 ```
 
 ## 6. Control flow
 
-```chezzi
+```chezzi fragment
 if x > 0 {
     print("pos")
 } elif x == 0 {           # 'elif' (Python-style single keyword), chainable
@@ -387,13 +387,13 @@ Lazy sequences are adapter structs over this protocol (Rust-style; see
 Every collection has `.iter()`, which returns a cursor of type `Iterator[T]` with `.next() -> T?` (a
 value per step, then `None` on every later call). It lets a plain collection enter an adapter pipeline:
 
-```chezzi
+```chezzi fragment
 pipe := Mapped(Take([10, 20, 30, 40].iter(), 2), fn(x): x * 2)   # a list → Take → Mapped
 for v in pipe {             # 20, 40
     print(v)
 }
 it := {1: "a", 2: "b"}.iter()   # map iterates (key, value) pairs; str → 1-char str; bytes/bytearray → int 0..=255
-print(it.next())           # 1
+print(it.next())           # (1, 'a')
 ```
 
 `Iterable` only promises `iter()`; `Iterator` also has `next`. Every `Iterator` is `Iterable`: its
@@ -475,7 +475,7 @@ match g.next() {            # 0
 one member, and a `match` needs the arms its value has. A function with an empty body returns
 `()`, like a lone `return`:
 
-```chezzi
+```chezzi fragment
 fn todo() {}            # returns `()` (same as `return`)
 for x in xs {}          # a deliberately empty loop body
 noop := fn() {}         # the no-op closure
@@ -507,7 +507,7 @@ fn log(s: str) { print(s) }
 
 x := log("a")          # warning: 'log' always returns (); call it in a statement of its own, or, if the `()` is meant, bind it with its type: `x: () = ..`
 print([2, 1].sort())   # the same warning for 'sort'; `sorted()` gives the list
-x: () = log("a")       # no warning: the type says it is meant
+y: () = log("a")       # no warning: the type says it is meant
 _ := log("a")          # no warning
 log("a")               # no warning: a statement
 ```
@@ -569,7 +569,7 @@ With `xs = [10, 20, 30]`: `xs[-2..]` is `[20, 30]`, `xs[0..=-1]` is `[10, 20, 30
 
 ## 6c. Comprehensions
 
-```chezzi
+```chezzi fragment
 [x * 2 for x in xs]              # list: map each element
 [x for x in xs if x > 0]         # list: with an `if` guard
 [i for i in 0..10]               # over a range (any iterable works)

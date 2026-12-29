@@ -160,7 +160,7 @@ it is `unknown type 'Self'`.
 
 ### Ordering: `Comparable`
 
-```chezzi
+```chezzi fragment
 protocol Comparable(Eq) {             # std protocol — this is its declaration in std/cmp.chz, where
                                      # `Eq` needs no import; a program imports it from std.cmp.
                                      # `(Eq)`: its parent, ordered ⇒ equatable (Rust's `Ord: Eq`)
@@ -200,11 +200,13 @@ print(max(Point(1, 2), Point(3, 0)).x)   # works: Point is Comparable
   the `Eq` hook on (listing `Eq` too is harmless). Keeping `compare` and `eq` in agreement is your
   job (the checker cannot verify `eq(a, b) == (compare(a, b) == 0)`).
 
-```chezzi
+```chezzi fragment
 print(Point(1, 1) < Point(5, 5))     # true  — `<` calls Point.compare
 ```
 
 ```chezzi
+import Comparable from std.cmp
+
 struct Ver(Comparable) {
     maj: int
     fn compare(self, other: Ver) -> int {
@@ -324,11 +326,13 @@ A user `eq` reaches every equality site: `Map`/`Set` key lookup (`m[k]`, `contai
 compares inside `==` on a container:
 
 ```chezzi
-struct K {
+import Hashable from std.cmp
+
+struct K(Hashable) {
     a: int
     b: str
     fn hash(self) -> int { return self.a }
-    fn eq(self, other: K) -> bool { return self.a == o.a }
+    fn eq(self, other: K) -> bool { return self.a == other.a }
 }
 
 x := K(1, "x")
@@ -354,7 +358,9 @@ print([x] == [y])      # true — the recursion reaches the element's `eq`
   the identity check cannot help:
 
   ```chezzi
-  struct Never {
+  import Hashable from std.cmp
+
+  struct Never(Hashable) {
       a: int
       fn hash(self) -> int { return self.a }
       fn eq(self, other: Never) -> bool { return false }     # never reflexive — a bug, not a feature
@@ -429,18 +435,14 @@ other: Self) -> Self` for `+ - * / %`) and **`Neg`** (`neg(self) -> Self` for un
 satisfy all six. `/` truncates and `%` is the int remainder, so `Div`/`Mod` are `Self -> Self`.
 
 ```chezzi
-struct Vec2 {
+import Add, Div, Neg from std.ops
+
+struct Vec2(Add, Div, Neg) {
     x: int
     y: int
-    fn add(self, other: Vec2) -> Vec2 {
-        return Vec2(self.x + other.x, self.y + other.y)
-    }
-    fn div(self, other: Vec2) -> Vec2 {
-        return Vec2(self.x / other.x, self.y / other.y)
-    }
-    fn neg(self) -> Vec2 {
-        return Vec2(-self.x, -self.y)
-    }
+    fn add(self, other: Vec2) -> Vec2: Vec2(self.x + other.x, self.y + other.y)
+    fn div(self, other: Vec2) -> Vec2: Vec2(self.x / other.x, self.y / other.y)
+    fn neg(self) -> Vec2: Vec2(-self.x, -self.y)
 }
 
 print((Vec2(1, 2) + Vec2(3, 4)).x)   # 4    — `+` calls Vec2.add
@@ -553,19 +555,15 @@ are recovered at the call site.
 - `index` alone is a read-only type; `set_index` alone is not index-assignable.
 
 ```chezzi
-import Index from std.ops
+import Index, IndexSet, Slice from std.ops
 
-struct Ring {
+struct Ring(Index[int, int], IndexSet[int, int], Slice[List[int]]) {
     data: List[int]
-    fn index(self, k: int) -> int {
-        return self.data[k % self.data.len()]
-    }
+    fn index(self, k: int) -> int: self.data[k % self.data.len()]
     fn set_index(self, k: int, v: int) {
         self.data[k % self.data.len()] = v
     }
-    fn slice(self, r: Range) -> List[int] {
-        return self.data[r]
-    }
+    fn slice(self, r: Range) -> List[int]: self.data[r]
 }
 
 r := Ring([10, 20, 30])

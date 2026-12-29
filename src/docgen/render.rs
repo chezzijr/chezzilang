@@ -23,20 +23,20 @@ pub fn module_page(qualified: &str, module: &Module) -> String {
     out
 }
 
-/// First line of the module header doc, for the generated index.
-pub fn first_doc_line(module: &Module) -> String {
-    module
-        .doc
-        .as_deref()
-        .and_then(|doc| doc.lines().map(str::trim).find(|l| !l.is_empty()))
-        .map(|line| {
-            let line = line.trim_start_matches("# ");
-            match line.split_once(" — ") {
-                Some((head, rest)) if head.starts_with("std.") => rest.to_string(),
-                _ => line.to_string(),
-            }
-        })
-        .unwrap_or_else(|| "(no module doc)".to_string())
+/// First paragraph of the module header doc on one line, for the generated index.
+pub fn first_doc_paragraph(module: &Module) -> String {
+    let doc = module.doc.as_deref().unwrap_or("").trim();
+    let lines: Vec<&str> = doc
+        .lines()
+        .map(str::trim)
+        .take_while(|l| !l.is_empty())
+        .collect();
+    let text = lines.join(" ");
+    match text.split_once(" — ") {
+        _ if text.is_empty() => "(no module doc)".to_string(),
+        Some((head, rest)) if head.starts_with("std.") => rest.to_string(),
+        _ => text,
+    }
 }
 
 /// A short summary of the public surface, for the generated index.

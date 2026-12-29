@@ -4,12 +4,14 @@ Type declarations (`struct`, `enum`, `protocol`, `type`) are top-level only. A n
 error (Python accepts a `class` inside a function).
 
 ```chezzi
+import std.math
+
 struct Point {
     x: int
     y: int
 
     fn dist(self) -> float {           # method: first param is 'self'
-        return math.sqrt((self.x*self.x + self.y*self.y).to_float())   # needs: import std.math
+        return math.sqrt((self.x*self.x + self.y*self.y).to_float())
     }
 }
 
@@ -34,7 +36,7 @@ protocol must have its own methods written on the struct with the protocol's sig
 struct must satisfy each of the protocol's parents (`protocol Greeter(Named)` needs `Named`; listing
 `Greeter` does not list `Named`). A miss is an error at the entry:
 
-```chezzi
+```chezzi fragment
 import Stringable from std.string
 
 struct P(Stringable) {
@@ -67,7 +69,7 @@ name is `unknown macro`. See [Macros § Attributes](16-macros.md#attributes).
 instance, so a write through either name is visible through both, and a callee can mutate a struct
 passed to it. The same holds for a struct in a `List` or as a `Map` value:
 
-```chezzi
+```chezzi fragment
 q := p
 q.x = 99
 print(p.x)              # 99  — one object, two names (CPython prints 99; Go would print 3)
@@ -252,7 +254,7 @@ protocol Default {
     fn default() -> Self          # STATIC requirement: no `self` receiver
 }
 
-struct Counter {
+struct Counter(Default) {
     n: int
     fn default() -> Counter {
         return Counter(7)
@@ -342,7 +344,7 @@ Protocol requirements match static-to-static and instance-to-instance, never acr
 
 **Uniform parse rule (any receiver).** `recv.name[X](args)` is a method turbofish on any receiver:
 
-```chezzi
+```chezzi fragment
 W(1).cast[str]("a")          # call-result receiver
 mk().cast[str]("a")          # factory-result receiver
 h.w.cast[str]("a")           # field receiver
@@ -365,7 +367,7 @@ and as an expression. A generic fn or a type head takes type arguments; any valu
 type spelling works as a type argument in value position, and a parenthesised path is the path value
 applied (Rust's `(i64::abs)(-6)`):
 
-```chezzi
+```chezzi fragment
 g := idt[(int, str)]            # tuple type argument
 h := idt[fn(int) -> int]        # fn type argument
 d := json.decode[Map[str, int]] # nested generic

@@ -3,10 +3,10 @@
 Grammar: dot paths, `import..from`, alias at both levels, **no** `from..import`:
 
 ```chezzi
-import std.io                       # whole module → io.read()
-import std.io as fs                 # module alias → fs.read()
-import read, write from std.io      # named (no braces)
-import read as r from std.io        # named + alias
+import std.io                       # whole module → io.read_file(...)
+import std.io as sio                # module alias → sio.read_file(...)
+import read_file, write_file from std.io   # named (no braces)
+import read_file as rf from std.io  # named + alias
 import math from std                # a std module by name, like `import std.math`
 ```
 
@@ -81,7 +81,7 @@ module. Every top-level type is exported by default (like functions; no `pub`), 
 imports included ([details](../syntax/14-imports.md#what-an-import-binds)), and other modules reach
 it **only via import**, by the same bound last-segment name a function uses:
 
-```chezzi
+```chezzi fragment
 import core.geo                      # binds `geo`
 p: geo.Point = geo.Point(1, 2)       # qualified construction + annotation
 c := geo.Color.Red                   # qualified enum variant

@@ -4,7 +4,7 @@
 name := "chezzi"
 age := 30
 print("hi {name}, age {age}")     # {expr} interpolates
-print("sum: {a + b}")             # any expression
+print("next: {age + 1}")            # any expression
 print("brace: {{not interpolated}}")   # '{{' / '}}' = literal braces
 ```
 
@@ -24,7 +24,7 @@ print("brace: {{not interpolated}}")   # '{{' / '}}' = literal braces
 **Triple-quoted strings.** `"""…"""` and `'''…'''` have the same escapes and interpolation; an
 unescaped quote inside is literal. (Regular strings already span newlines.)
 
-```chezzi
+```chezzi fragment
 print("""She said "hello" to {name}""")   # unescaped quotes + interpolation
 print('''it's a "quoted" word''')          # apostrophes and double-quotes, literal
 ```
@@ -46,7 +46,7 @@ value: `\u{41}` → `A`, `\u{1F600}` → 😀). A surrogate (`D800`-`DFFF`), a v
 `\u{}`, a missing brace, a non-hex digit or any other unknown escape is an error. An escape resolves
 once, in the literal's text, and an escaped brace is text: `"\u{7B}x\u{7D}"` is `{x}`, not a hole.
 
-```chezzi
+```chezzi fragment
 print("tab\tgap, quote \"x\", path C:\\tmp")
 print('single quotes work too: {name}, with \'apostrophe\' and \u{2728}')
 print("literal {{x}} vs value {x}")
@@ -87,6 +87,7 @@ print("{greet(greeting='yo', name='ada')}")   # yo, ada ← named args, any orde
 ```chezzi
 print("{ {1, 2}.len() }")     # 2          ← set literal's brace is nested, and padding is fine
 print("{ {'a': 1}['a'] }")    # 1
+d := {"a}}b": 2}
 print("{d['a}}b']}")          # value at key `a}b` — the quoted brace does not close the fragment
 ```
 
@@ -111,6 +112,8 @@ An interpolation may carry a Python-style spec after a `:` (`{expr:spec}`):
 ```
 
 ```chezzi
+name := "chezzi"
+greeting := "hello there"
 print("|{name:<10}|")     # left,  width 10            → "|chezzi    |"
 print("|{name:>10}|")     # right                      → "|    chezzi|"
 print("|{name:^10}|")     # center                     → "|  chezzi  |"
@@ -214,7 +217,7 @@ where CPython prints `nan`, on every path (`print`, interpolation, container ele
 
 ### Built-in methods on core types
 
-```chezzi
+```chezzi fragment
 s.len()          s.upper()        s.lower()
 s.trim()         s.strip()        s.split(",")
 s.starts_with("ab")  s.ends_with("yz")  s.contains("b")

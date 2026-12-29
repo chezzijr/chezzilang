@@ -239,6 +239,8 @@ compile-time error or run-time fault guards it.
 ### Syntax sketch
 
 ```chezzi
+import std.math
+
 fn add(a: int, b: int) -> int {        # explicit params; '-> T' optional (inferred from body)
     return a + b
 }
@@ -249,7 +251,7 @@ print("hi {name}")                     # interpolation
 struct Point {
     x: int
     y: int
-    fn dist(self) -> float {            # struct method (needs: import std.math)
+    fn dist(self) -> float {            # struct method
         return math.sqrt((self.x*self.x + self.y*self.y).to_float())
     }
 }
@@ -261,8 +263,8 @@ enum Shape {
 
 fn area(s: Shape) -> float {
     match s {                           # pattern matching, exhaustive
-        Circle(r) { return 3.14 * r * r }
-        Square(n) { return (n * n).to_float() }
+        Shape.Circle(r) { return 3.14 * r * r }
+        Shape.Square(n) { return (n * n).to_float() }
     }
 }
 

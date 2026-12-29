@@ -53,7 +53,7 @@ parallel {
 
 A task that must decide itself where it stops asks the token:
 
-```chezzi
+```chezzi fragment
 # CPU-bound: poll cancelled() at the loop back-edge.
 fn crunch(tok: Token, out: Shared[int]) {
     i := 0

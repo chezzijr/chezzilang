@@ -1,6 +1,6 @@
 ## 3. Variables & types
 
-```chezzi
+```chezzi fragment
 x := 5                 # declare + infer  (type = int)
 name: str = "chezzi"   # declare with explicit type
 count := 0
@@ -34,7 +34,7 @@ fields and map values.
   plain `obj[k] = v` only checks against `set_index`'s `val`.
 - `//=` and `**=` do not exist (there is no `//`/`**` operator).
 
-```chezzi
+```chezzi fragment
 x *= 3        # x = x * 3
 xs[0] <<= 1   # xs[0] = xs[0] << 1
 p.n |= 4      # p.n = p.n | 4
@@ -46,7 +46,7 @@ Targets may be variables, list elements or struct fields. The RHS is a same-arit
 tuple-valued expression (`a, b = f()`). Only plain `=` is allowed (a compound op with several targets
 is a parse error).
 
-```chezzi
+```chezzi fragment
 a, b = b, a                              # swap two variables
 data[0], data[1] = data[1], data[0]      # swap two list elements
 p, q, r = r, p, q                        # three-way rotation (RHS evaluated first)
@@ -59,7 +59,7 @@ a, b = compute()                         # compute() returns (int, int)
 rejects any later reassignment. It is an immutable binding (JS `const`, Java `final`), not a
 compile-time constant: the RHS is any runtime expression, evaluated once.
 
-```chezzi
+```chezzi fragment
 PI: const float = 3.14159
 ANSWER: const int = 6 * 7     # runtime RHS is fine — const ≠ constexpr
 PI = 3.0                      # ✗ type error: cannot reassign const binding 'PI'
@@ -70,7 +70,7 @@ A `const List[int]` rejects `xs += ys` too. Extend it in place with `xs.extend(y
 
 - **Shallow.** `const` freezes the binding, not the object. A `const` container's contents stay mutable:
 
-  ```chezzi
+  ```chezzi fragment
   xs: const List[int] = [1, 2]
   xs.push(3)                    # ✓ mutating THROUGH the const is fine
   xs[0] = 9                     # ✓ (index/field assignment is object mutation, not a rebind)
@@ -144,7 +144,7 @@ and a value (`fn`, `extern` fn, `:=`, an import) never share a name (owner 2026-
 for a callable type). A second declaration of a name is an error, in either source order. A
 constructor with logic is a static `S.new(...)` (§7a):
 
-```chezzi
+```chezzi fragment
 x := 1
 x := 2          # ✗ variable 'x' is already defined
 x = 2           # ✓ reassignment
@@ -174,7 +174,7 @@ outside, the read is `unknown name 'fact'` with the help ``use `fn fact(...)` fo
 name is in scope in the whole module, so at top level the value reaching its own binder is that error
 too, a builtin or prelude name included (`print := fn(s: str): print(s)`).
 
-```chezzi
+```chezzi fragment
 fact := fn(n: int) -> int: if n == 0: 1 else: n * fact(n - 1)   # ✗ unknown name 'fact'
 
 fn fact(n: int) -> int {             # ✓ recursion uses a fn declaration, top level or nested

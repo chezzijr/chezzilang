@@ -140,6 +140,11 @@ variable gets a cell per iteration (Go 1.22). A `spawn f(xs)` argument, a `spawn
 and an `Executor.submit(f)` job's captures are the parent's objects, not copies:
 
 ```chezzi
+fn fill(m: Map[int, int], done: Channel[int]) {
+    m[2] = 2
+    done.send(1)
+}
+
 xs: Map[int, int] = {}
 n := 0
 done := Channel[int](1)
@@ -149,7 +154,7 @@ parallel {
         xs[1] = 1
         n = 5
     }
-    spawn fill(xs, done)    # fn fill(m, done): m[2] = 2, then done.send(1)
+    spawn fill(xs, done)
 }
 print(xs.len(), n)          # 2 5
 ```
@@ -192,7 +197,7 @@ and a race is your bug, as in Go. Go finds a race with `go run -race`; Chezzi ha
 
 `spawn` is a **statement** in two forms:
 
-```chezzi
+```chezzi fragment
 spawn worker(1, ch)        # form 1: spawn a named call (Go's `go f(x)`)
 
 spawn {                     # form 2: spawn an anonymous block (a statement, not an expr)
@@ -265,7 +270,7 @@ func main() {
 **To observe what a task produced, collect it explicitly** — send it on a `Channel[T]`, or reduce it
 into a `Shared[T]`/`AtomicInt`, then read after the join:
 
-```chezzi
+```chezzi fragment
 served := AtomicInt(0)
 parallel {
     for _ in 0..n {
@@ -302,7 +307,7 @@ like Go. This is **structured concurrency**: Python `trio` / `asyncio.TaskGroup`
 - **"Directly" is lexical.** A helper called from the block, a closure, a `spawn` body and a
   `defer` body are their own bodies, so a `spawn` in one of them is a daemon:
 
-  ```chezzi
+  ```chezzi fragment
   fn helper() {
       spawn g()            # a daemon: `helper` has no `parallel` of its own
   }
@@ -316,7 +321,7 @@ like Go. This is **structured concurrency**: Python `trio` / `asyncio.TaskGroup`
 - **A background task that must finish = an outer nursery.** Spawn it into a *higher* `parallel`
   that spans the lifetime you want:
 
-  ```chezzi
+  ```chezzi fragment
   parallel {                        # app-lifetime nursery
       spawn logger(ch)             # "background": lives as long as THIS block
       parallel {                    # short-lived inner work
@@ -363,6 +368,8 @@ How a `parallel` block runs (`chezzi run`):
 4. At the **barrier**, the parent waits for every task, then proceeds past the block.
 
 ```chezzi
+import std.time
+
 print("A")
 spawn {
     print("SPAWNED")

@@ -54,7 +54,7 @@ pub fn page_names() -> Vec<String> {
     out
 }
 
-/// The generated stdlib index: every module with its first doc line and a summary of its public
+/// The generated stdlib index: every module with its first doc paragraph and a summary of its public
 /// surface.
 pub fn render_index() -> String {
     let catalog = catalog();
@@ -64,8 +64,8 @@ pub fn render_index() -> String {
         let module = page_module(index)
             .unwrap_or_else(|| panic!("embedded std module {name} does not decode"));
         let summary = render::summary(&module);
-        let line = render::first_doc_line(&module);
-        let entry = format!("- `{name}` — {line} ({summary})\n");
+        let about = render::first_doc_paragraph(&module);
+        let entry = format!("- `{name}` — {about} ({summary})\n");
         if name == "std.prelude" {
             prelude = Some(entry);
         } else {
