@@ -185,6 +185,14 @@ impl MnSched {
                 let core = self.daemon_core()?;
                 self.quiesce.publish_daemon_fault(&core, err, trace)
             }
+            // A `defer` of a cancelled daemon faulted (the end of its test cancelled it). The
+            // fault that caused the cancel, if any, is in the cell already and stays the report.
+            TaskOutcome::CancelledFault { err, .. }
+                if c.is_daemon_slot(scope_id) && !super::hard_halt(err) =>
+            {
+                let core = self.daemon_core()?;
+                self.quiesce.publish_daemon_fault(&core, err, &[])
+            }
             TaskOutcome::Fault { .. }
             | TaskOutcome::Exit { .. }
             | TaskOutcome::Done(_)

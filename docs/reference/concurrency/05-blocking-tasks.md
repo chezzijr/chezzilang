@@ -181,7 +181,8 @@ print("main ends")      # the only line printed; rc=0
   <msg>`, with its frames, and the test still counts once: a daemon's fault after the test failed, a `cleanup` that fails
   after the body, a `defer` that faults while a daemon's fault ends the body.
   - Only a fault of the cleanup itself has the prefix `cleanup failed:`.
-  - A daemon reports its first fault only. A fault in a `defer` that runs because the test ended is not reported.
+  - A daemon reports its first fault only. When the daemons of a test end together, the first of their faults is reported.
+  - **A fault in a `defer` that runs because the test ended fails the test**, as in a cancelled `parallel` child.
   - A test reports the `--max-heap` limit once, whichever task went over it.
   - A fault that belongs to no test has its own row, such as `(file daemon)` for one during the top level; every test is then
     `not run`.

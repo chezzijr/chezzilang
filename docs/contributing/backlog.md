@@ -31,9 +31,6 @@ comment on generics or carriers are the rules of a finished design: `git log -- 
 - **W12-23 (P3, scheduler):** debug binary only: the 10k-fiber D3 program runs past 120 s at `CHEZZI_THREADS` = nproc while other
   builds use the box (0.3 s at 8 workers). The release binary takes 0.17 s beside 20 CPU hogs, and a 4-core `CPUQuota` did not
   stall it, so the trigger is contention on the whole box. Probable cause, not measured: a wait that spins instead of parking.
-- **`chezzi test`, daemons (P2):** a panic in a `defer` of a daemon that the end of its test cancels is lost, and the test passes. The
-  same `defer` in a `parallel` child is reported. Repro: `fn bad() { defer panic("x") … time.sleep_ms(5000) }`, and a test that does
-  `spawn bad()`, then `time.sleep_ms(50)`.
 - **Wrong protocol in an overload error (P3, checker):** a `from` overload that returns `R!str` says `a fallible conversion is read`,
   not `is try_from`. `src/checker/from_overload.rs` takes the first protocol by name whose method returns a `T!`.
 - **A default blamed on a parameter that nobody passed (P3, checker):** with `fn f[T](a: T, xs: List[T] = mkq(), k: int = 9)`,
