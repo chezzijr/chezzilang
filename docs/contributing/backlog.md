@@ -150,7 +150,7 @@ Numbers: [`benchmarks.md`](benchmarks.md). The JIT contract: [`jit-abi.md`](../d
 | lever | verdict |
 |---|---|
 | A loop over a `Range` value | 5M steps take 0.09 s, against 0.04 s for the literal `a..b` (2026-12-30; 1.6 s before it had a cursor): the literal is a counter loop, the value steps a cursor |
-| Memory and time of an empty program | 23.5 MB, against 8.9 MB in 2026-07 and in Go; 21 ms on one CPU. Cause not measured. For std imports see `PROGRESS.md` |
+| Memory of an empty program | 15.6 MB (2026-12-30; 24 MB before the checker stopped decoding every std file): 3 MB is its own, the rest is pages of the 30 MB binary and libc |
 | Arena for short-lived objects (Go, V8) | good fit: `str` builds many short strings; an arena per safepoint window removes the free of each object |
 | Find a `str` map key inline | open: the string object has no fixed layout, so it calls the helper; its hash is cached |
 | Loop optimizations: hoisting, unrolling | later. Writing a slot only on the way out of a loop would save about 8 points more on `loop` and 11 on `float`, with the risk of a stale slot |
