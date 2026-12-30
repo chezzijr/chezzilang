@@ -60,7 +60,7 @@ struct P(Stringable) {
   `fn compare(self, other: Box[T]) -> int where T: Comparable` is legal, and `Box[X]` is `Comparable` only when `X` is
   ([conditional methods](06-generics.md#conditional-methods-and-conformance)).
 - **`Eq` and `Stringable` are free:** without a list, every struct and enum has `==` by fields and a default display. An
-  `eq(self, other: Self) -> bool` or a `str(self) -> str` that you write replaces it, listed or not. If you list one, write it.
+  `eq(self, other: Self) -> bool` or a `str(self) -> str` that you write replaces it, listed or not.
 
 ### A struct is a reference
 

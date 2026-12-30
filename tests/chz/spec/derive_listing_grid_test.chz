@@ -1,0 +1,140 @@
+# tests/chz/spec/derive_listing_grid_test.chz — listing `Eq`, `Stringable`, `Hashable` or `Comparable`
+# is enough: a struct or enum that writes no method of the protocol gets it from its fields or
+# payloads. A written method wins.
+
+import Eq, Hashable, Comparable from std.cmp
+import Stringable from std.string
+
+struct P(Eq, Stringable, Hashable, Comparable) {
+    x: int
+    s: str
+}
+
+struct Empty(Eq, Stringable, Hashable, Comparable) {}
+
+enum C(Eq, Stringable, Hashable, Comparable) {
+    A
+    B(int, str)
+    D(P)
+    Z
+}
+
+enum Unit(Hashable, Comparable) {
+    Lo
+    Mid
+    Hi
+}
+
+struct Box[T](Eq, Stringable) {
+    v: T
+}
+
+enum Tree[T](Eq, Stringable) {
+    Leaf
+    Node(T, List[Tree[T]])
+}
+
+enum Key[T: Hashable + Comparable](Hashable, Comparable) {
+    One(T)
+    Two(T, T)
+}
+
+struct OnlyHash(Hashable) {
+    x: int
+}
+
+struct OnlyCmp(Comparable) {
+    x: float
+}
+
+struct Own(Eq, Stringable, Hashable, Comparable) {
+    x: int
+    note: str
+    fn eq(self, other: Self) -> bool { return self.x == other.x }
+    fn str(self) -> str { return "own {self.x}" }
+    fn hash(self) -> int { return self.x }
+    fn compare(self, other: Self) -> int { return other.x.compare(self.x) }
+}
+
+enum OwnE(Eq, Stringable, Hashable, Comparable) {
+    A(int)
+    B(int)
+    fn eq(self, other: Self) -> bool { return true }
+    fn str(self) -> str { return "own" }
+    fn hash(self) -> int { return 7 }
+    fn compare(self, other: Self) -> int { return 0 }
+}
+
+struct Node(Eq, Stringable) {
+    v: int
+    next: Node?
+}
+
+fn same[T: Eq](a: T, b: T) -> bool { return a.eq(b) and a == b }
+fn text[T: Stringable](a: T) -> str { return a.str() }
+fn hashed[T: Hashable](a: T) -> int { return a.hash() }
+fn less[T: Comparable](a: T, b: T) -> bool { return a.compare(b) < 0 and a < b }
+fn absent[T](x: T?) -> bool { return x == None and not (None != x) }
+
+test "Eq: struct, empty struct, enum" {
+    assert same(P(1, "a"), P(1, "a")) and not same(P(1, "a"), P(1, "b"))
+    assert same(Empty(), Empty())
+    assert same(C.A, C.A) and not same(C.A, C.Z)
+    assert same(C.B(1, "x"), C.B(1, "x")) and C.B(1, "x") != C.B(2, "x")
+    assert same(C.D(P(1, "a")), C.D(P(1, "a")))
+}
+
+test "Stringable: struct, empty struct, enum" {
+    assert text(P(1, "a")) == "P(x=1, s='a')" and P(1, "a").str() == "{P(1, "a")}"
+    assert text(Empty()) == "{Empty()}"
+    assert text(C.A) == "A" and text(C.B(1, "x")) == "B(1, 'x')"
+}
+
+test "Hashable: struct, empty struct, enum" {
+    assert hashed(P(1, "a")) == P(1, "a").hash()
+    assert {Empty(): 1}[Empty()] == 1
+    m := {C.A: 0, C.B(1, "x"): 1, C.B(2, "x"): 2, C.D(P(1, "a")): 3, C.Z: 4}
+    assert m[C.A] == 0 and m[C.B(1, "x")] == 1 and m[C.B(2, "x")] == 2
+    assert m[C.D(P(1, "a"))] == 3 and m[C.Z] == 4
+    assert Set.from_iter([Unit.Lo, Unit.Hi, Unit.Lo]).len() == 2
+}
+
+test "Comparable: an enum orders by variant, then by payload" {
+    assert less(P(1, "a"), P(1, "b")) and Empty().compare(Empty()) == 0
+    xs := [C.Z, C.D(P(2, "a")), C.B(2, "a"), C.D(P(1, "b")), C.B(1, "b"), C.A, C.B(1, "a")]
+    xs.sort()
+    assert "{xs}" == "[A, B(1, 'a'), B(1, 'b'), B(2, 'a'), D(P(x=1, s='b')), D(P(x=2, s='a')), Z]"
+    assert less(Unit.Lo, Unit.Mid) and less(Unit.Mid, Unit.Hi) and not less(Unit.Hi, Unit.Lo)
+    assert C.Z.compare(C.Z) == 0 and C.B(1, "a").compare(C.B(1, "a")) == 0
+}
+
+test "a generic type has it when its argument has it" {
+    assert same(Box(1), Box(1)) and Box([1]) != Box([2])
+    assert text(Box("a")) == "Box(v='a')"
+    t := Tree.Node(1, [Tree.Leaf, Tree.Node(2, [])])
+    assert same(t, Tree.Node(1, [Tree.Leaf, Tree.Node(2, [])])) and t != Tree.Leaf
+    assert text(t) == "Node(1, [Leaf, Node(2, [])])"
+    assert less(Key.One(9), Key.Two(1, 2)) and less(Key.Two(1, 2), Key.Two(1, 3))
+    assert {Key.Two("a", "b"): 5}[Key.Two("a", "b")] == 5
+}
+
+test "Hashable or Comparable alone brings Eq" {
+    assert same(OnlyHash(1), OnlyHash(1)) and OnlyHash(1) != OnlyHash(2)
+    assert same(OnlyCmp(1.5), OnlyCmp(1.5)) and same(Unit.Lo, Unit.Lo)
+}
+
+test "a written method wins" {
+    assert same(Own(1, "a"), Own(1, "b")) and text(Own(1, "a")) == "own 1" and hashed(Own(3, "")) == 3
+    assert less(Own(2, ""), Own(1, ""))
+    assert same(OwnE.A(1), OwnE.B(2)) and text(OwnE.A(1)) == "own" and "{OwnE.A(1)}" == "own"
+    assert OwnE.A(1).hash() == 7 and OwnE.A(1).compare(OwnE.B(1)) == 0
+}
+
+test "a recursive type" {
+    a := Node(1, ?Node(2, None))
+    assert same(a, Node(1, ?Node(2, None))) and a != Node(1, None)
+}
+
+test "a literal None needs no Eq" {
+    assert absent[int](None) and not absent(?1)
+}

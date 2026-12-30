@@ -1,6 +1,6 @@
-//! `Comparable` derive grid: a struct that LISTS `Comparable` and writes no `compare` derives a
-//! lexicographic one from its fields. A member that is not `Comparable` is rejected AT THE FIELD,
-//! and a custom `eq` without a custom `compare` is refused.
+//! `Comparable` derive grid: a struct or enum that LISTS `Comparable` and writes no `compare` derives
+//! a lexicographic one from its fields or payloads. A member that is not `Comparable` is rejected AT
+//! THE FIELD, and a custom `eq` without a custom `compare` is refused.
 
 use std::process::Command;
 
@@ -74,9 +74,21 @@ fn derive_cmp_grid() {
             Want::Err("field 'v' is not Comparable"),
         ),
         (
-            "reject_enum",
+            "ok_enum",
             format!("{HEAD}enum V(Comparable) {{\n    A(int)\n    B\n}}\nprint(V.A(1) < V.B)\n"),
-            Want::Err("missing method 'compare'"),
+            Want::Ok,
+        ),
+        (
+            "reject_enum_payload",
+            format!("{HEAD}enum V(Comparable) {{\n    A(int?)\n    B\n}}\nprint(1)\n"),
+            Want::Err("variant 'A' payload 0 is not Comparable"),
+        ),
+        (
+            "reject_enum_custom_eq",
+            format!(
+                "{HEAD}enum V(Comparable) {{\n    A\n    fn eq(self, other: V) -> bool {{\n        return true\n    }}\n}}\nprint(1)\n"
+            ),
+            Want::Err("but writes `eq`"),
         ),
         (
             "reject_custom_eq",

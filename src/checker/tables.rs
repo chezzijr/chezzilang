@@ -65,7 +65,8 @@ pub type ListedProtocolTable = HashMap<String, Vec<String>>;
 /// the compiler points the type's row for that default at the override.
 pub type DefaultOverrideTable = HashMap<String, Vec<(String, String)>>;
 
-/// A method a protocol listing derives from the fields: `Hashable.hash` or `Comparable.compare`.
+/// A method a protocol listing derives from the fields of a struct or the payloads of an enum:
+/// `Hashable.hash` or `Comparable.compare`.
 /// The checker validates the derive (every field satisfies the protocol, no custom `eq` without it)
 /// and records it here; the compiler synthesizes the body. One owner: the checker decides, the
 /// compiler only writes the method it names.

@@ -190,13 +190,13 @@ print(max(Point(1, 2), Point(3, 1)).x)   # 3
 | `int`, `float`, `bool`, `str`, `bytes`, `bytearray` | built in; `false < true` |
 | a tuple, `List[T]` | by the first element that differs, and a shorter prefix comes first; every element type must be `Comparable` |
 | a struct that lists `Comparable` with no `compare` | by the first field that differs; a field that is not `Comparable` is an error at that field |
-| an enum that lists `Comparable` | it must write `compare` |
+| an enum that lists `Comparable` with no `compare` | by the place of the variant in the declaration, then by the first payload that differs (Rust's derived order); a payload that is not `Comparable` is an error at that variant |
 | `T?`, `T!E`, `Map`, `Set` | none: `a < b` is `cannot compare int? and int?`, `xs.sort()` is `type int? does not satisfy Comparable` |
 
 - So `(1, 2) < (1, 3)` is `true`, and a tuple works as the key of `sort_by_key`.
 - `Comparable` has the parent `Eq`, which is free, so `compare` alone is enough. `==` does not use `compare`: without an `eq`
   it still compares the fields.
-- A struct that writes `eq` and lists `Comparable` must write `compare` too. That the two agree is your job; the checker
+- A struct or enum that writes `eq` and lists `Comparable` must write `compare` too. That the two agree is your job; the checker
   cannot see it.
 - With a `NaN` the operators are `false`, while `sort`, `min`, `max` and `compare` use one [total
   order](../spec/03-semantics-and-conversions.md#floats).

@@ -5,6 +5,7 @@ use super::*;
 use crate::ast::{Expr, MatchArm, Pattern, Span};
 use crate::base::op::{NO_IC, Op};
 use crate::checker::Resolution;
+use std::borrow::Cow;
 
 impl Compiler {
     /// True if these arms form a literal/range/wildcard/binding match (no enum or tuple patterns), so
@@ -18,7 +19,13 @@ impl Compiler {
     /// What the checker recorded for a pattern head (`Pattern::Variant` or a nested
     /// `Pattern::Ident`): `Variant`, `PatStruct` or `PatBinding`. The checker records every head
     /// of a pattern it accepts, so a miss is an internal error. `None` for a pattern with no head.
-    fn pat_resolution(&self, p: &Pattern, span: Span) -> Option<Result<&Resolution, CompileError>> {
+    /// A head of a derived body (`compiler/derive.rs`, [`crate::ast::NodeId::SYNTH`]) is answered by
+    /// its shape: `Name.V` names a variant of an enum of this module, a bare name binds.
+    fn pat_resolution(
+        &self,
+        p: &Pattern,
+        span: Span,
+    ) -> Option<Result<Cow<'_, Resolution>, CompileError>> {
         let id = match p {
             Pattern::Variant { id, .. }
             | Pattern::Ident(_, _, id)
@@ -29,9 +36,31 @@ impl Compiler {
             | Pattern::Wildcard
             | Pattern::Or(_) => return None,
         };
+        if id.0 == crate::ast::NodeId::SYNTH.0 {
+            let res = match p {
+                Pattern::Variant {
+                    name,
+                    enum_name: Some(owner),
+                    ..
+                } => Resolution::Variant {
+                    enum_key: self.type_key(self.current_module_idx, owner),
+                    variant: name.clone(),
+                },
+                Pattern::Variant { .. }
+                | Pattern::Ident(..)
+                | Pattern::Carrier { .. }
+                | Pattern::Tuple(_)
+                | Pattern::Literal(_)
+                | Pattern::Range { .. }
+                | Pattern::Wildcard
+                | Pattern::Or(_) => Resolution::PatBinding,
+            };
+            return Some(Ok(Cow::Owned(res)));
+        }
         Some(
             self.resolutions
                 .get(&(self.current_module_idx, id.0))
+                .map(Cow::Borrowed)
                 .ok_or_else(|| CompileError {
                     message: "internal: no name resolution recorded for this pattern -- the \
                               type-checker and the backend disagree"
@@ -45,7 +74,7 @@ impl Compiler {
     fn pat_is_variant(&self, p: &Pattern) -> bool {
         matches!(
             self.pat_resolution(p, Span::RUNTIME),
-            Some(Ok(Resolution::Variant { .. }))
+            Some(Ok(r)) if matches!(*r, Resolution::Variant { .. })
         )
     }
 
@@ -127,7 +156,7 @@ impl Compiler {
             // record takes the general path, whose `emit_pattern` reports it.
             Pattern::Variant { bindings, .. } if bindings.is_empty() => matches!(
                 self.pat_resolution(p, Span::RUNTIME),
-                Some(Ok(r)) if !matches!(r, Resolution::Variant { .. })
+                Some(Ok(r)) if !matches!(*r, Resolution::Variant { .. })
             ),
             Pattern::Or(alts) => alts.iter().all(|a| self.pattern_is_literal(a)),
             Pattern::Ident(..)
@@ -249,7 +278,7 @@ impl Compiler {
         let res = self
             .pat_resolution(pattern, span)
             .transpose()?
-            .cloned()
+            .map(Cow::into_owned)
             .expect("a Variant pattern has a head");
         // Struct pattern (L2): `Point(x, y)` destructures a struct by DECLARED FIELD NAME.
         // A struct has one constructor, so this is structurally IRREFUTABLE — no `MatchArm`
@@ -388,7 +417,10 @@ impl Compiler {
                     // refutable variant match (`Some(None)`); it binds nothing and is tested like a
                     // top-level nullary variant. Otherwise it is a binding capturing the whole
                     // sub-value.
-                    let res = self.pat_resolution(pattern, span).transpose()?.cloned();
+                    let res = self
+                        .pat_resolution(pattern, span)
+                        .transpose()?
+                        .map(Cow::into_owned);
                     if let Some(Resolution::Variant { enum_key, variant }) = res {
                         let bind_start = fc.next_slot();
                         let variant_id = self.variant_id_of_key(&enum_key, &variant);

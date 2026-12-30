@@ -1030,9 +1030,8 @@ impl Compiler {
                 // Its inherited defaults join the row after Pass 2.5, when they are compiled.
                 let listed = self.listed_protocols.get(&key).cloned().unwrap_or_default();
                 // The field-wise methods the checker decided (never one the user wrote).
-                let field_names: Vec<String> = fields.iter().map(|f| f.name.clone()).collect();
                 for method in self.derived.get(&key).cloned().unwrap_or_default() {
-                    let decl = derive::synthesize(method, &field_names)?;
+                    let decl = derive::synthesize(method, derive::Shape::Struct(fields))?;
                     let mname = self.method_name(module_idx, &decl);
                     self.pending_witnesses = Vec::new();
                     let pid = self.compile_fn(&decl, false)?;
@@ -1050,7 +1049,13 @@ impl Compiler {
         // Compile enum methods next (type-erased — no `StructDef`/`tid`), recording proto ids under
         // the enum's module-scoped runtime key. Mirrors the struct-method pass above.
         for stmt in &module.stmts {
-            if let StmtKind::Enum { name, methods, .. } = &stmt.kind {
+            if let StmtKind::Enum {
+                name,
+                methods,
+                variants,
+                ..
+            } = &stmt.kind
+            {
                 let key = self.type_key(module_idx, name);
                 // An enum with no own method may still inherit a default, so only a type with
                 // neither is skipped.
@@ -1068,6 +1073,13 @@ impl Compiler {
                     let mname = self.method_name(module_idx, m);
                     self.pending_witnesses = self.member_witnesses(module_idx, &key, &mname);
                     let pid = self.compile_fn(m, false)?;
+                    compiled.insert(mname, pid);
+                }
+                for method in self.derived.get(&key).cloned().unwrap_or_default() {
+                    let decl = derive::synthesize(method, derive::Shape::Enum(name, variants))?;
+                    let mname = self.method_name(module_idx, &decl);
+                    self.pending_witnesses = Vec::new();
+                    let pid = self.compile_fn(&decl, false)?;
                     compiled.insert(mname, pid);
                 }
                 if !listed.is_empty() {

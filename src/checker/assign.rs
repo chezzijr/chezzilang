@@ -491,9 +491,14 @@ impl Checker {
         // (`int += float`) is `=`'s (`x = 1.5` into an `int` slot).
         let val_ty = match op.to_binop() {
             None => val_ty.clone(),
-            Some(bin) => {
-                self.binary_result(bin, read_ty.scalar().clone(), val_ty.clone(), span, span)
-            }
+            Some(bin) => self.binary_result(
+                bin,
+                read_ty.scalar().clone(),
+                val_ty.clone(),
+                span,
+                span,
+                false,
+            ),
         };
         if self.occurs_conflict(target_ty, &val_ty) {
             let [val_s, target_s] = Ty::render_distinct([&val_ty, target_ty]);

@@ -1118,21 +1118,28 @@ impl Checker {
                 continue;
             }
             // A field-wise derive: the std `Hashable`/`Comparable`, listed with no method of its
-            // name, gets one built from the type's fields. The checker decides (every member
+            // name, gets one built from the type's fields or payloads. The checker decides (every member
             // satisfies the protocol, and no custom `eq` disagrees); the compiler writes the body.
-            let derive = if is_struct {
-                match crate::base::words::bare_display(&top.name).as_str() {
-                    "Hashable" if pinfo.is_std => Some(DerivedMethod::Hash),
-                    "Comparable" if pinfo.is_std => Some(DerivedMethod::Compare),
-                    _ => None,
-                }
-            } else {
-                None
+            let derive = match shown.as_str() {
+                "Hashable" if pinfo.is_std => Some(DerivedMethod::Hash),
+                "Comparable" if pinfo.is_std => Some(DerivedMethod::Compare),
+                _ => None,
             };
+            // `Eq` and `Stringable`, listed with no method of its name: the VM's own walk over the
+            // members answers, so there is no body to write and no signature to install.
+            if pinfo.is_std
+                && matches!(shown.as_str(), "Eq" | "Stringable")
+                && pinfo.methods.iter().all(|(m, _)| !methods.contains_key(m))
+            {
+                self.check_walked_members(s, &shown, &top);
+                continue;
+            }
+            let written = derive.is_some_and(|m| methods.contains_key(m.name()));
             if let Some(method) = derive
-                && !methods.contains_key(method.name())
+                && !written
             {
                 let mut ok = true;
+                let parts = if is_struct { "fields" } else { "payloads" };
                 if methods.contains_key("eq") {
                     let span = method_name_span(s, "eq").unwrap_or(entry.span);
                     self.error(
@@ -1150,7 +1157,7 @@ impl Checker {
                         self.error(
                             span,
                             format!(
-                                "'{name}' lists {shown}, so it derives `{}` from its fields, but \
+                                "'{name}' lists {shown}, so it derives `{}` from its {parts}, but \
                                  {label} is not {shown}: {why}",
                                 method.name()
                             ),
@@ -1184,7 +1191,8 @@ impl Checker {
                         if let Some(info) = self.structs.get_mut(&key) {
                             info.methods.insert(method.name().to_string(), sig);
                         }
-                    } else if let Some(ms) = self.enum_methods.get_mut(&key) {
+                    } else {
+                        let ms = self.enum_methods.entry(key.clone()).or_default();
                         ms.insert(method.name().to_string(), sig);
                     }
                 }
@@ -1258,6 +1266,14 @@ impl Checker {
                     .iter()
                     .any(|b| b.name == parent.name && b.args == parent.args)
                 {
+                    continue;
+                }
+                // `Hashable`/`Comparable` bring `Eq`, answered over the members as for a listed
+                // `Eq`. A derived `hash`/`compare` has checked each member already.
+                if derive.is_some() && !methods.contains_key("eq") {
+                    if written {
+                        self.check_walked_members(s, &parent.name, &top);
+                    }
                     continue;
                 }
                 if self
@@ -1338,6 +1354,44 @@ impl Checker {
         if !overrides.is_empty() {
             self.default_overrides.insert(key.to_string(), overrides);
         }
+    }
+
+    /// Reports each member of `s` that does not satisfy `walked` (`Eq` or `Stringable`), which `s`
+    /// has through its list entry `listed` with no method of its own. A type parameter is taken to
+    /// satisfy `listed`: `Box[X]` has it when `X` does.
+    fn check_walked_members(&mut self, s: &Stmt, walked: &str, listed: &TyBound) {
+        let (StmtKind::Struct { name, .. } | StmtKind::Enum { name, .. }) = &s.kind else {
+            return;
+        };
+        let carried = self.type_params.clone();
+        for bounds in self.type_params.values_mut() {
+            bounds.push(listed.clone());
+        }
+        let shown = crate::base::words::bare_display(&listed.name).to_string();
+        let (what, parts) = (
+            if walked == "Eq" {
+                "`==` compares"
+            } else {
+                "`str` shows"
+            },
+            if matches!(s.kind, StmtKind::Struct { .. }) {
+                "fields"
+            } else {
+                "payloads"
+            },
+        );
+        for (label, member, span) in self.derive_members(s) {
+            if let Err(why) = self.satisfies_args(&member, walked, &[]) {
+                self.error(
+                    span,
+                    format!(
+                        "'{name}' lists {shown}, so {what} its {parts}, but {label} is not \
+                         {walked}: {why}"
+                    ),
+                );
+            }
+        }
+        self.type_params = carried;
     }
 
     /// Every member a field-wise derive must check: each struct field, or each enum payload

@@ -75,8 +75,8 @@ y := [1, 2.5]      # list elements differ: int vs float — write 1.0 (or x.to_f
 - **Map keys and set elements** may be of any `Hashable` type. `Hashable` includes `Eq`, so a generic `[T: Hashable]` may use
   `Map[T, V]` and `Set[T]` and compare two `T`s.
 - **Methods and hooks.** An enum has methods as a struct has. A type that lists a protocol and writes its method gets the
-  operator: `Add` for `+`, `Comparable` for `<`. `==` and display are free. A struct that lists `Hashable` with no `hash`
-  gets one from its fields. See [hooks](../syntax/08-protocol-hooks.md#one-rule-for-every-hook).
+  operator: `Add` for `+`, `Comparable` for `<`. `==` and display are free. A type that lists `Eq`,
+  `Stringable`, `Hashable` or `Comparable` and does not write the method gets it from its fields or payloads. See [hooks](../syntax/08-protocol-hooks.md#one-rule-for-every-hook).
 - **There is no `newtype`** (it is an ordinary name). For a distinct type, use a struct with one field:
 
 ```chezzi

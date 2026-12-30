@@ -232,8 +232,7 @@ A `Map` key and a `Set` element must be `Hashable`: `hash(self) -> int`, with th
 |---|---|
 | `int`, `str`, `bool`, `bytes` | yes |
 | a tuple | when every element type is; else the error names it: `element List[int] is not Hashable` |
-| a struct that lists `Hashable` | yes; with no `hash` it gets one from its fields, and a field that is not `Hashable` is an error there |
-| an enum that lists `Hashable` | it must write `hash` |
+| a struct or enum that lists `Hashable` | yes; with no `hash` it gets one from its fields or payloads, and one that is not `Hashable` is an error there |
 | a struct or enum that does not list it, also an empty one | no |
 | `float`, `List`, `Map`, `Set`, `T?` | no; for an optional key declare an enum |
 
@@ -252,7 +251,7 @@ p.x = 9                              # does not change the stored key
 print(label[Point(1, 2)])            # here
 ```
 
-- A struct that lists `Hashable` and writes `eq` must write `hash` too: ``a custom `eq` needs a custom `hash` ``.
+- A struct or enum that lists `Hashable` and writes `eq` must write `hash` too: ``a custom `eq` needs a custom `hash` ``.
 - **Two equal keys must have equal hashes.** Two unequal keys may have the same hash, because `eq` decides
   ([limits](07-protocols.md#limits-of-a-user-eq)). A `hash` from the fields fulfils this and never faults.
 - `[T: Hashable]` is enough to compare two `T`s and to use `Map[T, V]` and `Set[T]`. Without it, every mention of such a
