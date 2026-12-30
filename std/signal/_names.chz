@@ -4,9 +4,10 @@
 # with the rest of `std.signal` (measured: 1.5 ms of startup, not 7).
 
 import Eq from std.cmp
+import Stringable from std.string
 
 # An OS signal. Each value has a short name too: `signal.INT` is `signal.Signal.INT`.
-enum Signal(Eq) {
+enum Signal(Eq, Stringable) {
     # the terminal is gone
     HUP
     # Ctrl-C

@@ -24,6 +24,7 @@ import std.io as io
 import std.os as os
 import std.duration
 import Eq from std.cmp
+import Stringable from std.string
 
 # ---- floor-division helpers (Chezzi /,% truncate toward zero; we need floor for negative epochs) ----
 
@@ -329,7 +330,7 @@ _ZONEINFO := "/usr/share/zoneinfo/"
 # `kind` 0 = `Mm.w.d` (month, week of month 1..5 with 5 = last, weekday 0=Sunday),
 # `kind` 1 = `Jn` (Julian day 1..365, February 29 never counted),
 # `kind` 2 = `n` (zero-based day 0..365, February 29 counted).
-struct TzRule(Eq) {
+struct TzRule(Eq, Stringable) {
     # Rule kind: 0 = `Mm.w.d`, 1 = `Jn`, 2 = `n`.
     kind: int
     # Month, 1..12 (kind 0).
@@ -345,7 +346,7 @@ struct TzRule(Eq) {
 }
 
 # The POSIX TZ footer: standard/DST offsets (east-positive) and the two transition rules.
-struct PosixTz(Eq) {
+struct PosixTz(Eq, Stringable) {
     # Standard-time offset in seconds east of UTC.
     std_offset: int
     # Standard-time abbreviation.
@@ -366,7 +367,7 @@ struct PosixTz(Eq) {
 # transition values, and the footer rule that governs instants after the last transition (and ALL
 # instants when the file has no transitions). `None` when the file has no footer or only a v1 block;
 # then the last transition's type (or the initial type) holds.
-struct Zone(Eq) {
+struct Zone(Eq, Stringable) {
     # Zone name as passed to `zone(name)`.
     name: str
     # Ascending transition times in Unix epoch seconds.

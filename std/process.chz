@@ -58,7 +58,7 @@ import Signal from std.signal._names
 import Eq from std.cmp
 
 # The captured outcome of a finished child: raw `stdout` and `stderr` bytes and the exit `code`.
-struct ProcResult(Eq) {
+struct ProcResult(Eq, Stringable) {
     # raw bytes written to stdout
     stdout: bytes
     # raw bytes written to stderr

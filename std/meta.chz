@@ -15,6 +15,7 @@
 
 import std.concurrency
 import Eq from std.cmp
+import Stringable from std.string
 
 # Internal: `file` is the span's owning module (0 = synthesized), so `compile_error` reports a
 # span in the file that owns it: a field handed to a derive is the listing type's file, a protocol
@@ -22,7 +23,7 @@ import Eq from std.cmp
 # D28, D42's sibling).
 
 # A source position: 1-based `line` and `col`, plus `file` (0 for a synthesized position).
-struct Span(Eq) {
+struct Span(Eq, Stringable) {
     # The 1-based source line.
     line: int
     # The 1-based source column.
@@ -45,7 +46,7 @@ struct Span(Eq) {
 }
 
 # One statement of a generated body. `Ret(None)` is a bare `return`.
-enum Stmt(Eq) {
+enum Stmt(Eq, Stringable) {
     # A local binding: `name := expr`.
     Let(str, Expr)
     # A return of an optional expression; `Ret(None)` is a bare `return`.
@@ -56,7 +57,7 @@ enum Stmt(Eq) {
 }
 
 # The kinds of quoted code a macro can take apart. `Other`, the last, is every other kind.
-enum ExprKind(Eq) {
+enum ExprKind(Eq, Stringable) {
     # An integer literal.
     Int(int)
     # A float literal.
@@ -99,7 +100,7 @@ enum ExprKind(Eq) {
 }
 
 # An expression node: its source span and kind.
-struct Expr(Eq) {
+struct Expr(Eq, Stringable) {
     # Source span of the expression.
     span: Span
     # The expression's kind and children.
@@ -126,7 +127,7 @@ struct Expr(Eq) {
 }
 
 # Quoted code that has no `ExprKind` variant: the tree itself stays in the compiler.
-struct Code(Eq) {
+struct Code(Eq, Stringable) {
     # The compiler's number for the tree.
     id: int
     # What stands in each `$` hole of the tree, in source order; a `List` for a `$(xs...)`.
@@ -152,7 +153,7 @@ struct Code(Eq) {
 
 # A pattern a generated `match` arm can use: a variant with bindings, a string
 # literal, or the wildcard.
-enum Pat(Eq) {
+enum Pat(Eq, Stringable) {
     # `Enum.Variant(a, b)` / qualified unit `Enum.Variant`: the enum name, the variant name and
     # its binding names, in order. The enum name is required: a bare variant name is not a legal
     # pattern in a module that did not import the variants.
@@ -164,7 +165,7 @@ enum Pat(Eq) {
 }
 
 # One `match` arm: a pattern and its body expression.
-struct Arm(Eq) {
+struct Arm(Eq, Stringable) {
     # The arm's pattern.
     pat: Pat
     # The arm's result expression.
@@ -174,7 +175,7 @@ struct Arm(Eq) {
 # A type as written in source: its text plus a span. `to_source()` is the text itself; the view is
 # deliberately flat (no structural type enum yet), so a macro that needs the head name can split
 # the text on '['.
-struct TypeExpr(Eq) {
+struct TypeExpr(Eq, Stringable) {
     # The type as written in source.
     text: str
     # Source span of the type.
@@ -196,7 +197,7 @@ struct TypeExpr(Eq) {
 # One attribute as a macro sees it: `@name` or `@name(args…)`. `args` holds each argument's
 # rendered source text in source order, so `@rename("user_name")` reaches a derive as
 # `["\"user_name\""]` and needs no second parser. `to_source()` renders the attribute back.
-struct Attr(Eq) {
+struct Attr(Eq, Stringable) {
     # The attribute name.
     name: str
     # Rendered source text of each argument.
@@ -219,7 +220,7 @@ struct Attr(Eq) {
 # One struct field: its name, its declared type, the span of the field's name and the doc comment
 # immediately above it (empty when there is none). `attrs` holds the field's attributes in source
 # order, as data a derive can read (`@rename("wire")`).
-struct Field(Eq) {
+struct Field(Eq, Stringable) {
     # The field's name.
     name: str
     # The field's declared type.
@@ -240,7 +241,7 @@ struct Field(Eq) {
 }
 
 # One parameter of a protocol member: its name, its declared type and the span of the name.
-struct Param(Eq) {
+struct Param(Eq, Stringable) {
     # The parameter name.
     name: str
     # The parameter's declared type.
@@ -289,7 +290,7 @@ struct Param(Eq) {
 # A derive may return new members too: `body` holds the `@quote` block
 # for a generated member, or None for a signature only. `type_params` are names;
 # `where_bounds` are source texts such as `"T: Schema"`.
-struct Member(Eq) {
+struct Member(Eq, Stringable) {
     # The member's name.
     name: str
     # The member's parameters in order.
@@ -377,7 +378,7 @@ struct Member(Eq) {
 }
 
 # A declaration that a macro above a `fn` returns next to that `fn`, in a `List[Decl]`.
-enum Decl(Eq) {
+enum Decl(Eq, Stringable) {
     # A binding `name: type = value` of the module. The name is an identifier: `gensym` gives one that
     # no other code has.
     Let(Expr, TypeExpr, Expr)
@@ -409,7 +410,7 @@ enum Decl(Eq) {
 # `["T"]`), its fields, the span of its name and the declaration's own attributes in source order.
 # A derive compares a field's `ty.text` against `type_params` to know whether the field is an erased
 # parameter.
-struct Struct(Eq) {
+struct Struct(Eq, Stringable) {
     # The struct's name.
     name: str
     # The struct's type parameter names.
@@ -434,7 +435,7 @@ struct Struct(Eq) {
 # One enum variant: its name, its positional payload types, its attributes, the span of the name
 # and its doc comment (empty when there is none). `attrs` holds the variant's attributes in source
 # order, as data a derive can read.
-struct Variant(Eq) {
+struct Variant(Eq, Stringable) {
     # The variant's name.
     name: str
     # The variant's positional payload types.
@@ -461,7 +462,7 @@ struct Variant(Eq) {
 
 # An enum declaration as a macro sees it: its name, its type-parameter NAMES, its variants, the
 # span of its name and the declaration's own attributes in source order.
-struct Enum(Eq) {
+struct Enum(Eq, Stringable) {
     # The enum's name.
     name: str
     # The enum's type parameter names.
@@ -484,7 +485,7 @@ struct Enum(Eq) {
 }
 
 # The declaration a `@generated_by` macro is deriving for: `Struct(s)` or `Enum(e)`.
-enum Item(Eq) {
+enum Item(Eq, Stringable) {
     # A struct declaration.
     Struct(Struct)
     # An enum declaration.

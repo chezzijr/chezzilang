@@ -32,6 +32,7 @@ import std.net
 import std.binary as bin
 import std.cmp
 import Eq from std.cmp
+import Stringable from std.string
 import std.time as time
 import std.json as std_json
 import Headers from std.http._headers
@@ -48,7 +49,7 @@ HARD_HEAD: const int = 1048576
 MAX_BODY: const int = 67108864
 
 # One HTTP request parsed by the server.
-struct Request(Eq) {
+struct Request(Eq, Stringable) {
     # request method, e.g. `"GET"` or `"POST"`
     method: str
     # request target path (before the query)
@@ -64,7 +65,7 @@ struct Request(Eq) {
 }
 
 # An HTTP response produced by a handler.
-struct Response(Eq) {
+struct Response(Eq, Stringable) {
     # HTTP status code
     status: int
     # extra response headers: `Headers.of({"location": "/"})`; `Content-Length` and `Connection` are

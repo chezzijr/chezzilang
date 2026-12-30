@@ -28,6 +28,7 @@
 import std.meta
 import std.json
 import Eq from std.cmp
+import Stringable from std.string
 
 # ----- what a format implements ----------------------------------------------------------------
 
@@ -542,7 +543,7 @@ fn json_decoder(j: json.Json) -> Decoder {
 # ----- shapes: a type's description as data ------------------------------------------------------
 
 # One field of a derived `Shape`: its name and its declared type as source text.
-struct ShapeField(Eq) {
+struct ShapeField(Eq, Stringable) {
     # The field's wire name in the document.
     name: str
     # The field's declared Chezzi type as source text.
@@ -555,7 +556,7 @@ struct ShapeField(Eq) {
 }
 
 # One variant of a derived enum `Shape`: its name and its positional payload types as text.
-struct ShapeVariant(Eq) {
+struct ShapeVariant(Eq, Stringable) {
     # The variant's wire tag in the document.
     name: str
     # The variant's positional payload types as source text.
@@ -572,7 +573,7 @@ struct ShapeVariant(Eq) {
 
 # What a derived `shape()` returns: the type's name, its struct fields (empty for an enum) and its
 # enum variants (empty for a struct), in declaration order.
-struct Shape(Eq) {
+struct Shape(Eq, Stringable) {
     # The type's Chezzi name.
     name: str
     # The struct fields in declaration order; empty for an enum.

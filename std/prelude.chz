@@ -824,7 +824,7 @@ native fn _origin_of(e: Error) -> Location?
 
 # `Location` — where an error was first made one (`Error.origin`): the 1-based line and column and
 # the display path of the file. The runtime builds it.
-struct Location(Eq) {
+struct Location(Eq, Stringable) {
     # 1-based source line
     line: int
     # 1-based source column
@@ -835,7 +835,7 @@ struct Location(Eq) {
 
 # `RecvError` — what `Channel.recv` returns once the channel is closed and drained (Rust std
 # `mpsc::RecvError`, same message). Like `Range`, every module sees it with no import.
-struct RecvError(Error, Eq) {
+struct RecvError(Error, Eq, Stringable) {
     # the message `"receiving on a closed channel"`
     fn error(self) -> str {
         return "receiving on a closed channel"
@@ -844,7 +844,7 @@ struct RecvError(Error, Eq) {
 
 # `TrySendError` — why `Channel.try_send` did not send (Rust std `mpsc::TrySendError`, same
 # messages). Like `Range`, every module sees it with no import.
-enum TrySendError(Error, Eq) {
+enum TrySendError(Error, Eq, Stringable) {
     # The channel is at its bound, or a rendezvous channel has no receiver waiting.
     Full
     # The channel is closed, so no later send can succeed.

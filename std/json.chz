@@ -12,9 +12,10 @@
 # `expected int, found string at $.users[1].id`.
 
 import Eq from std.cmp
+import Stringable from std.string
 
 # A JSON value: one of null, bool, int, float, str, array or object.
-enum Json(Index[str, Json], Eq) {
+enum Json(Index[str, Json], Eq, Stringable) {
     # JSON null.
     Null
     # JSON boolean.
