@@ -2,6 +2,61 @@
 //! Split out of `src/compiler/mod.rs`. `super::*` is the parent module.
 
 use super::*;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/// The program's one numbering of `str` literals, shared by the compiler and each body it compiles.
+#[derive(Clone, Default)]
+pub(super) struct Literals(Rc<RefCell<LiteralNumbers>>);
+
+#[derive(Default)]
+struct LiteralNumbers {
+    by_text: HashMap<Box<str>, u32>,
+    all: Vec<Literal>,
+}
+
+impl Literals {
+    /// The number of `text`: the operand of [`Op::ConstStr`].
+    pub(super) fn number(&self, text: &str) -> u32 {
+        if let Some(&n) = self.0.borrow().by_text.get(text) {
+            return n;
+        }
+        let n = self.push(text, None);
+        self.0.borrow_mut().by_text.insert(text.into(), n);
+        n
+    }
+
+    /// A number of its own for the text of `n`, raised by the `!` at `span`.
+    pub(super) fn raised(&self, n: u32, span: Span) -> u32 {
+        let text = self.0.borrow().all[n as usize].text.clone();
+        self.push(&text, Some(span))
+    }
+
+    fn push(&self, text: &str, raised_at: Option<Span>) -> u32 {
+        let all = &mut self.0.borrow_mut().all;
+        all.push(Literal {
+            text: text.into(),
+            raised_at,
+        });
+        all.len() as u32 - 1
+    }
+
+    /// The number of the texts that `ops` push, joined in order.
+    pub(super) fn join(&self, ops: &[Op]) -> u32 {
+        let mut text = String::new();
+        for op in ops {
+            if let Op::ConstStr(n) = op {
+                text.push_str(&self.0.borrow().all[*n as usize].text);
+            }
+        }
+        self.number(&text)
+    }
+
+    /// Every literal by its number, for [`Program::literals`].
+    pub(super) fn take(&self) -> Vec<Literal> {
+        std::mem::take(&mut self.0.borrow_mut().all)
+    }
+}
 
 pub(super) struct FnComp {
     pub(super) name: String,
@@ -15,6 +70,7 @@ pub(super) struct FnComp {
     pub(super) decl_span: Span,
     pub(super) code: Vec<Op>,
     pub(super) lines: Vec<Span>,
+    literals: Literals,
     pub(super) locals: Vec<LocalVar>,
     scope_depth: usize,
     /// Locals below this index are hidden from every NAME lookup; read only by
@@ -67,7 +123,7 @@ pub(super) struct Kept {
 impl FnComp {
     /// A NEW `is_toplevel = false` proto needs no W8-2 checker flag: the discarded-carrier warning
     /// (`src/checker/sig.rs`, the `StmtKind::Expr` arm) fires on every proto now, top level included.
-    pub(super) fn new(name: String, arity: usize, is_toplevel: bool) -> Self {
+    pub(super) fn new(name: String, arity: usize, is_toplevel: bool, literals: &Literals) -> Self {
         FnComp {
             name,
             arity,
@@ -78,6 +134,7 @@ impl FnComp {
             decl_span: Span::RUNTIME,
             code: Vec::new(),
             lines: Vec::new(),
+            literals: literals.clone(),
             locals: Vec::new(),
             scope_depth: 0,
             name_floor: 0,
@@ -94,6 +151,26 @@ impl FnComp {
             nested_tests: Vec::new(),
             kept: HashMap::new(),
         }
+    }
+
+    /// Turn the code since `at`, which gives the operand of the `!` at `span`, into a raised value: a lone
+    /// literal becomes a raised literal. `text` says that the operand is written as a string.
+    pub(super) fn raise(&mut self, at: usize, text: bool, span: Span) -> Origin {
+        // The ops decide, not the operand's form: a conversion to the error type adds ops after the string.
+        match &mut self.code[at..] {
+            [Op::ConstStr(n)] if text => {
+                *n = self.literals.raised(*n, span);
+                Origin::None
+            }
+            [.., Op::BuildStr(_)] if text => Origin::Own,
+            _ => Origin::Shared,
+        }
+    }
+
+    /// Push the `str` literal `text`.
+    pub(super) fn emit_str(&mut self, text: &str, span: Span) {
+        let n = self.literals.number(text);
+        self.emit(Op::ConstStr(n), span);
     }
 
     /// The innermost loop being compiled, or `None` outside any loop.

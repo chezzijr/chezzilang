@@ -69,12 +69,12 @@ impl Compiler {
                 }
             }
             // Final text: the lexer resolved the escapes and folded `{{` / `}}`.
-            ExprKind::Str(s) => fc.emit(Op::ConstStr(s.clone()), expr.span),
+            ExprKind::Str(s) => fc.emit_str(s, expr.span),
             // Fragments are parsed, already-normalized children.
             ExprKind::Interp(chunks) => self.compile_interp(fc, chunks, expr.span)?,
             // Raw string: emit the literal directly, so braces stay literal and backslashes are
             // verbatim.
-            ExprKind::RawStr(s) => fc.emit(Op::ConstStr(s.clone()), expr.span),
+            ExprKind::RawStr(s) => fc.emit_str(s, expr.span),
             ExprKind::Bytes(b) => fc.emit(Op::ConstBytes(b.clone().into_boxed_slice()), expr.span),
             ExprKind::Ident(_) => self.compile_ident(fc, expr)?,
             ExprKind::List(items, _) => {
@@ -111,6 +111,7 @@ impl Compiler {
                 clauses,
             } => self.compile_comprehension(fc, *kind, key.as_deref(), elem, clauses, expr.span)?,
             ExprKind::Unary { op, expr: inner } => {
+                let at = fc.code.len();
                 self.compile_expr(fc, inner)?;
                 match op {
                     UnaryOp::Neg => fc.emit(Op::Neg, expr.span),
@@ -121,7 +122,14 @@ impl Compiler {
                     // `!e` is `Err(e)` that records this span as `e`'s origin; `?x` compiles its
                     // operand, and the checker's wrap record on this node (applied by
                     // `compile_expr`) builds the carrier.
-                    UnaryOp::ErrVal => self.emit_err_val(fc, expr.span)?,
+                    UnaryOp::ErrVal => {
+                        let text = matches!(
+                            inner.kind,
+                            ExprKind::Str(_) | ExprKind::RawStr(_) | ExprKind::Interp(..)
+                        );
+                        let origin = fc.raise(at, text, expr.span);
+                        self.emit_err_val(fc, origin, expr.span)?
+                    }
                     UnaryOp::Wrap => {}
                 }
             }
@@ -582,7 +590,7 @@ impl Compiler {
                 variant: "Ok".to_string(),
                 variant_id: crate::base::op::VID_OK,
                 argc: 1,
-                origin: false,
+                origin: Origin::None,
             },
             span,
         );
@@ -698,7 +706,8 @@ impl Compiler {
                 let (kept, free) = filter_entries_free_block(&snap, body, &[]);
                 let entries = self.with_witness_captures(&snap, kept, Some(&free));
                 let captured_names: Vec<String> = entries.iter().map(|e| e.name.clone()).collect();
-                let mut child = FnComp::new("<deferred block>".to_string(), 0, false);
+                let mut child =
+                    FnComp::new("<deferred block>".to_string(), 0, false, &self.literals);
                 // Uniform by-reference capture (Task A): the block's own boxed-name set (unwired).
                 child.boxed_names = captured_names_of_body(body, &[]);
                 child.captured_names = captured_names;

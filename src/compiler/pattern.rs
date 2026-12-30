@@ -97,17 +97,17 @@ impl Compiler {
         argc: usize,
         span: Span,
     ) {
-        self.emit_enum_op(fc, enum_key, variant, argc, false, span);
+        self.emit_enum_op(fc, enum_key, variant, argc, Origin::None, span);
     }
 
-    /// [`Self::emit_new_enum`] with the op's `origin` flag (set only by `!x`).
+    /// [`Self::emit_new_enum`] with the op's `origin`, which is not `None` only for an `!x`.
     pub(super) fn emit_enum_op(
         &self,
         fc: &mut FnComp,
         enum_key: &str,
         variant: &str,
         argc: usize,
-        origin: bool,
+        origin: Origin,
         span: Span,
     ) {
         let variant_id = self.variant_id_of_key(enum_key, variant);

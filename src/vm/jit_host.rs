@@ -15,6 +15,7 @@ use super::jit::{
 };
 use super::*;
 use crate::base::method_table::{MethodEntry, MethodId};
+use crate::base::op::Origin;
 
 /// `&mut vm.stack[base]`: the frame's slot 0. A cached pointer is valid only until the next push
 /// that can grow the buffer; compiled code re-derives it after every such helper call.
@@ -300,7 +301,11 @@ pub(super) extern "C" fn host_new_enum(
         embedded_str(name_ptr, name_len),
         variant_id as u32,
         Fields::from_slice(args),
-        origin != 0,
+        match origin {
+            0 => Origin::None,
+            1 => Origin::Own,
+            _ => Origin::Shared,
+        },
         span_of(line, col, file),
     ) {
         Ok(v) => {
@@ -999,15 +1004,11 @@ pub(super) extern "C" fn host_set_index(vm: *mut Vm, line: u64, col: u64, file: 
     }
 }
 
-/// `ConstStr`: the lowering embeds the address of the op's own `String` in the `Arc<Program>` the
-/// compiled code runs against, so the helper interns on the exact key the interpreter uses and
-/// gives the shareable handle. It cannot fail, and it collects nothing.
-pub(super) extern "C" fn host_const_str(vm: *mut Vm, key: u64) -> u64 {
+/// `ConstStr` at the first push of literal `n`. It cannot fail, and it collects nothing.
+pub(super) extern "C" fn host_const_str(vm: *mut Vm, n: u64) -> u64 {
     let vm = unsafe { &mut *vm };
-    // SAFETY: the key is a live `&String` inside `Arc<Program>`, which outlives every compiled
-    // call; the pointer does not move and the literal is never mutated.
-    let s = unsafe { &*(key as *const String) };
-    vm.const_str(s).to_bits()
+    count_access(vm);
+    vm.const_str(n as u32).to_bits()
 }
 
 /// `ToStr`: renders the stack top in place. Only a hook-free scalar (`render_scalar`) is admitted;

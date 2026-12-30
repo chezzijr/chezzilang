@@ -1277,8 +1277,6 @@ fn fiber_roots_equal_vm_roots_after_swap() {
         argc: 0,
         ret: RetAction::Push,
     });
-    let interned = obj(&mut vm, "interned");
-    vm.str_intern.insert(1, interned);
 
     let before = sorted_roots(vm.gc_roots());
     let live = roots_per_field(&vm.root_view());
@@ -1314,20 +1312,18 @@ fn fiber_roots_equal_vm_roots_after_swap() {
 }
 
 /// The roots of each [`RootView`] field on its own, by field name. The destructures name every field
-/// with no `..`, so a field added to `RootView` or `HeapCaches` fails to compile here until
+/// with no `..`, so a field added to `RootView` fails to compile here until
 /// `fiber_roots_equal_vm_roots_after_swap` fills it.
 fn roots_per_field(v: &super::root_registry::RootView) -> Vec<(&'static str, Vec<u32>)> {
-    use super::root_registry::{HeapCaches, RootView};
+    use super::root_registry::RootView;
     let RootView {
         stack,
         frames,
         start,
         module_objs,
-        caches,
         #[cfg(feature = "jit")]
         jit_saved_args,
     } = v;
-    let HeapCaches { str_intern } = caches.as_ref().expect("a Vm or fiber view has caches");
     let walk = |one: RootView| {
         let mut out = Vec::new();
         one.walk(&mut out);
@@ -1358,10 +1354,6 @@ fn roots_per_field(v: &super::root_registry::RootView) -> Vec<(&'static str, Vec
         (
             "module_objs",
             sorted_roots(module_objs.map(|t| t.iter().collect()).unwrap_or_default()),
-        ),
-        (
-            "str_intern",
-            sorted_roots(str_intern.values().copied().collect()),
         ),
     ];
     #[cfg(feature = "jit")]

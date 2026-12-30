@@ -18,6 +18,7 @@
 use crate::ast::consteval;
 use crate::ast::{BinaryOp, Span};
 use crate::base::op::{BinKind, Op};
+use crate::compiler::fncomp::Literals;
 
 /// Map a binary-operator op to its `BinKind`, or `None` if it isn't a fusable binop. `Eq`/`NotEq`
 /// are deliberately excluded (they run a different VM path).
@@ -487,13 +488,32 @@ fn try_fuse_tail(out: &[Op]) -> Option<Fold> {
     None
 }
 
+/// The end of the literal chain `"a" + "b" + ...` that starts at `code[at]`, when no jump lands inside it.
+/// The whole chain folds in one step: a fold per `+` would number each partial text.
+fn str_chain_end(code: &[Op], is_target: &[bool], at: usize) -> Option<usize> {
+    let mut end = at;
+    let mut next = at + 1;
+    while let Some([Op::ConstStr(_), Op::Add]) = code.get(next..next + 2)
+        && !is_target[next]
+        && !is_target[next + 1]
+    {
+        end = next + 1;
+        next += 2;
+    }
+    (end > at).then_some(end)
+}
+
 /// Run the peephole pass over one proto body. Returns the optimized `(code, lines)`.
 ///
 /// One forward walk copies each op into `out`, then collapses the output tail while it forms a
 /// foldable window (so `1 + 2 + 3` folds fully). Old→new indices are tracked in `map`; jump
 /// operands are relocated through it at the end. A fold is refused if any *interior* boundary of
 /// its window was a jump target (a jump to the window's first op is fine — it lands on the result).
-pub fn optimize(code: Vec<Op>, lines: Vec<Span>) -> (Vec<Op>, Vec<Span>) {
+pub(super) fn optimize(
+    code: Vec<Op>,
+    lines: Vec<Span>,
+    literals: &Literals,
+) -> (Vec<Op>, Vec<Span>) {
     let n = code.len();
     if n == 0 {
         return (code, lines);
@@ -515,8 +535,22 @@ pub fn optimize(code: Vec<Op>, lines: Vec<Span>) -> (Vec<Op>, Vec<Span>) {
     let mut src_start: Vec<usize> = Vec::with_capacity(n); // old start index per out entry
     let mut map = vec![0usize; n + 1]; // old index → new index
 
+    let mut chain_end = None;
     for i in 0..n {
+        if chain_end.is_some_and(|end| i <= end) {
+            continue;
+        }
         map[i] = out.len();
+        if let Op::ConstStr(_) = code[i]
+            && let Some(end) = str_chain_end(&code, &is_target, i)
+        {
+            map[i..=end].fill(out.len());
+            out.push(Op::ConstStr(literals.join(&code[i..=end])));
+            out_lines.push(lines[end]);
+            src_start.push(i);
+            chain_end = Some(end);
+            continue;
+        }
         out.push(code[i].clone());
         out_lines.push(lines[i]);
         src_start.push(i);
@@ -571,7 +605,7 @@ mod tests {
 
     fn opt(code: Vec<Op>) -> Vec<Op> {
         let lines = vec![span(); code.len()];
-        let (out, out_lines) = optimize(code, lines);
+        let (out, out_lines) = optimize(code, lines, &Literals::default());
         assert_eq!(out_lines.len(), out.len(), "code/lines must stay parallel");
         out
     }
@@ -594,6 +628,46 @@ mod tests {
         let out = opt(vec![Op::ConstInt(2), Op::ConstInt(3), Op::Add]);
         assert_eq!(out.len(), 1, "expected fold to one op, got {out:?}");
         assert!(matches!(out[0], Op::ConstInt(5)), "got {:?}", out[0]);
+    }
+
+    /// `"ab" + "cd" + "e"` is one literal.
+    #[test]
+    fn folds_str_add() {
+        let literals = Literals::default();
+        let [ab, cd, e] = ["ab", "cd", "e"].map(|s| Op::ConstStr(literals.number(s)));
+        let code = vec![ab, cd, Op::Add, e, Op::Add];
+        let (out, _) = optimize(code, vec![span(); 5], &literals);
+        let all = literals.take();
+        assert!(
+            matches!(out[..], [Op::ConstStr(n)] if &*all[n as usize].text == "abcde"),
+            "got {out:?} over {all:?}"
+        );
+    }
+
+    /// A long chain keeps its parts and its whole text, and no text in between: those grow with the square
+    /// of its length.
+    #[test]
+    fn a_chain_of_literals_keeps_no_partial_text() {
+        let literals = Literals::default();
+        let part = |i: usize| Op::ConstStr(literals.number(&format!("part {i},")));
+        let mut code = vec![part(0)];
+        for i in 1..50 {
+            code.extend([part(i), Op::Add]);
+        }
+        let lines = vec![span(); code.len()];
+        let (out, _) = optimize(code, lines, &literals);
+        assert_eq!(out.len(), 1, "got {out:?}");
+        assert_eq!(literals.take().len(), 51);
+    }
+
+    /// A jump to the second literal finds another left operand on the stack.
+    #[test]
+    fn does_not_fold_str_add_across_a_jump_target() {
+        let literals = Literals::default();
+        let [ab, cd] = ["ab", "cd"].map(|s| Op::ConstStr(literals.number(s)));
+        let code = vec![ab, cd, Op::Add, Op::Jump(1)];
+        let (out, _) = optimize(code, vec![span(); 4], &literals);
+        assert_eq!(out.len(), 4, "got {out:?}");
     }
 
     #[test]

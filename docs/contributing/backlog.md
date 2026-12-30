@@ -151,8 +151,9 @@ Numbers: [`benchmarks.md`](benchmarks.md). The JIT contract: [`jit-abi.md`](../d
 |---|---|
 | A loop over a `Range` value | 5M steps take 0.09 s, against 0.04 s for the literal `a..b` (2026-12-30; 1.6 s before it had a cursor): the literal is a counter loop, the value steps a cursor |
 | Memory of an empty program | 15.6 MB (2026-12-30; 24 MB before the checker stopped decoding every std file): 3 MB is its own, the rest is pages of the 30 MB binary and libc |
-| Arena for short-lived objects (Go, V8) | good fit: `str` builds many short strings; an arena per safepoint window removes the free of each object |
+| Arena for short-lived objects (Go, V8) | for a program that makes many strings and drops them; no bench does (`str` keeps every string), so add one first. An arena per safepoint window removes the free of each object |
 | Inline get and set for a `List[()]` and for a packed list's side table | open: each item calls the helper, 2 to 6 times slower than a word list. Numbers: [value structs](../design/value-structs.md) |
+| Keep the line of an `!x` in its `Err`, and copy a shared `str` when a pattern takes it out | not measured: `!MSG` then costs nothing when the caller passes the error on or ignores it (about 90 ns per raise now). Each way to take an error out must move the line, or `origin()` is wrong. Only if a program raises shared strings in a hot loop |
 | Find a `str` map key inline | open: the string object has no fixed layout, so it calls the helper; its hash is cached |
 | Loop optimizations: hoisting, unrolling | later. Writing a slot only on the way out of a loop would save about 8 points more on `loop` and 11 on `float`, with the risk of a stale slot |
 | Tiered recompilation (HotSpot, V8) | maybe; no measurement |

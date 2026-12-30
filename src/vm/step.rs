@@ -15,8 +15,8 @@ impl Vm {
                 let v = self.make_float(*x);
                 self.push(v);
             }
-            Op::ConstStr(s) => {
-                let v = self.const_str(s);
+            Op::ConstStr(n) => {
+                let v = self.const_str(*n);
                 self.push(v);
             }
             Op::ConstBytes(b) => {

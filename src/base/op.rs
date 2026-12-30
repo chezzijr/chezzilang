@@ -174,13 +174,16 @@ pub enum SpawnWhere {
 }
 
 /// A single VM instruction. Operands are inline (typed), so there is no separate constant pool —
-/// strings and numbers live in the op. Jump targets are absolute indices into the proto's `code`.
+/// numbers live in the op, and only `str` literals have a table ([`Program::literals`]). Jump targets
+/// are absolute indices into the proto's `code`.
 #[derive(Debug, Clone)]
 pub enum Op {
     // ----- literals / stack -----
     ConstInt(i64),
     ConstFloat(f64),
-    ConstStr(String),
+    /// Push the text `Program::literals[n]`. Equal texts of a program have one number, but for
+    /// raised ones ([`Literal::raised_at`]), and a run has one object per number (`Vm::const_str`).
+    ConstStr(u32),
     /// Push a fresh `bytes` heap object from a `b"..."` literal's raw bytes. Parallel to
     /// `ConstStr`; not interned in v1 (allocates per execution, like a list literal).
     ConstBytes(Box<[u8]>),
@@ -433,14 +436,14 @@ pub enum Op {
     /// Construct an enum variant from the top `argc` stack values. `variant_id` (M19 lever #2) is the
     /// dense, compile-time id stamped onto the instance — the enum analogue of `NewStruct`'s `tid`;
     /// `variant` is kept only for the cold arity-mismatch error message. `VID_NONE` for an
-    /// unregistered variant (never constructible from source). `origin` is set on the `Err` an
-    /// `!x` builds: the payload records the op's span as where it was first made an error
-    /// (`Vm::stamp_err_span`, first stamp wins).
+    /// unregistered variant (never constructible from source). `origin` is for the `Err` an
+    /// `!x` builds: how the payload records the op's span as where it was first made an error
+    /// (`Vm::raised_payload`, first stamp wins).
     NewEnum {
         variant: String,
         variant_id: u32,
         argc: usize,
-        origin: bool,
+        origin: Origin,
     },
     /// Push the heap's one `Func` for `ProtoId` (`vm::Vm::fn_value`, TICKET-215), homed in
     /// the current frame's module on first build.
@@ -913,10 +916,33 @@ pub struct CompileError {
     pub span: Span,
 }
 
+/// What a `NewEnum` does with the origin of its payload: only the `Err` of an `!x` gives one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Origin {
+    /// Nothing: no raise, or a raised literal, whose string has its place already ([`Literal::raised_at`]).
+    None,
+    /// Record the op's span on the payload: a string that this expression made and nothing else holds.
+    Own,
+    /// Record the op's span on the payload, or on a copy when it is a `str` that other code can hold.
+    Shared,
+}
+
+/// A `str` literal of a program.
+#[derive(Debug, Clone)]
+pub struct Literal {
+    pub text: Box<str>,
+    /// The `!` of a raised literal, `!"text"`. Its string is made with this origin, so no raise makes one.
+    pub raised_at: Option<Span>,
+}
+
 /// The whole compiled program.
 #[derive(Debug, Clone)]
 pub struct Program {
     pub protos: Vec<Proto>,
+    /// Each `str` literal, by the operand of [`Op::ConstStr`]. No text is in it twice, but for the raised
+    /// ones: each `!"text"` has its own.
+    pub literals: Vec<Literal>,
     /// Every proto's HOME module, dense by proto id: the module whose globals its body resolves
     /// against. A method table row reads this before the type's own module, because a shared
     /// protocol DEFAULT is compiled once in the protocol's module but points from every listing

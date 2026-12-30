@@ -20,7 +20,7 @@ change. What each part does is in its own document:
 | language | complete through M24: `{ }` blocks, `T?` / `T!E`, nominal protocols with default methods, `==` only for a type that lists `Eq` and `str()` only for one that lists `Stringable` (`print` works for every type; a listing needs no method, on structs and enums, 2026-12-30), a protocol that a built-in lists is a method of it (`xs.index(0)`), an override of a default runs through the protocol too, a protocol's type arguments inferred from the type's list in every position (2026-12-27), loops and list callbacks that read a collection live (2026-12-26), generics with local inference, `match`, closures, generators, macros and derives, a macro that rewrites the `fn` below it and can add bindings and functions next to it (`@timed`, `@cached`, 2026-12-29), packages | [`docs/reference/`](docs/reference/) |
 | std | files, processes, signals, TCP/UDP/Unix sockets, HTTP client and server, JSON and `Schema`, crypto, compression, time zones, logging; every byte stream is an `io.Reader` or an `io.Writer` (2026-12-26) | `chezzi docs std`, `chezzi docs std.<module>` |
 | concurrency | Go's model: one shared heap, an M:N scheduler, every wait parks its task, a deadlock ends the run, a cancel is a wake; `spawn` outside `parallel` is a daemon; `Executor` is plain Chezzi | [`docs/reference/concurrency/`](docs/reference/concurrency/) |
-| engine | one bytecode VM, the engine of record. The JIT (Cranelift) is on by default since 2026-12-08; ABI revision 6 | [`docs/design/jit-abi.md`](docs/design/jit-abi.md) |
+| engine | one bytecode VM, the engine of record. The JIT (Cranelift) is on by default since 2026-12-08; ABI revision 7 | [`docs/design/jit-abi.md`](docs/design/jit-abi.md) |
 | tools | `chezzi check`, `test` and `docs`; an LSP with completion, rename and auto-import; Neovim files | [`docs/README.md`](docs/README.md) |
 
 Test totals change with each ticket. Read the live counts from `cargo test` and
@@ -157,10 +157,10 @@ Each perf change must preserve behaviour: a VM speedup that changes output, or t
 only, is a bug. Figures against CPython are in [`docs/contributing/benchmarks.md`](docs/contributing/benchmarks.md).
 
 - **Landed in the interpreter (M19):** peephole and constant folding, superinstructions, the `invoke_value` clone kill,
-  in-place call args, stringify into a buffer, global slots, `ConstStr` interning, the struct-field
-  inline cache, FxHash, call-loop flattening, small-string optimization, the 8-byte pointer-tagged
-  `Value`, the method-call inline cache, hot opcodes inlined in `run_until`, binop quickening and the
-  4-way adaptive `CallMethod` cache.
+  in-place call args, stringify into a buffer, global slots, one object per `str` literal text for the run, the
+  struct-field inline cache, FxHash, call-loop flattening, small-string optimization, the 8-byte pointer-tagged `Value`,
+  the method-call inline cache, hot opcodes inlined in `run_until`, binop quickening and the 4-way adaptive `CallMethod`
+  cache.
 - **Open:** the longest stop-the-world pause is bounded at 100 ms until concurrent mark (`heap_stats_report_stw_pause`,
   design: [`backlog.md`](docs/contributing/backlog.md#shared-heap)).
 - Open levers are in [`backlog.md`](docs/contributing/backlog.md#performance).

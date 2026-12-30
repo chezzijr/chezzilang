@@ -5,8 +5,8 @@
 //!
 //! `Deref<Target = str>` makes every existing `Obj::Str(s)` match arm (`s.chars()`, `s.len()`,
 //! `s.as_bytes()`, `&**s`) compile unchanged; `From<&str>` / `From<String>` keep the
-//! construction sites (incl. `"x".into()` in tests) untouched. `Clone`/`Eq`/`Hash` delegate to
-//! `as_str()` so map keys, interning, and `==` stay byte-identical to the old `Box<str>`.
+//! construction sites (incl. `"x".into()` in tests) untouched. `Clone` and `Hash` delegate to
+//! `as_str()`, and `Eq` gives the answer that comparing the two `as_str()` would.
 //!
 //! Each variant also carries a one-word cache of [`ChzStr::scalar_hash`]. `scalar_hash` is the
 //! map/set key hash, so a `str` key no longer re-hashes its bytes on every probe/store.
@@ -20,6 +20,8 @@ use super::rvec::RCell;
 thread_local! {
     /// Test-only count of real (uncached) `scalar_hash` computations in this thread.
     static HASH_COMPUTATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Test-only count of compares that read two texts in this thread.
+    static TEXT_COMPARES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Max UTF-8 byte length stored inline. Chosen so `size_of::<Obj>()` is unchanged (the `Str`
@@ -324,7 +326,26 @@ impl std::fmt::Display for ChzStr {
 }
 
 impl PartialEq for ChzStr {
+    #[inline]
     fn eq(&self, other: &Self) -> bool {
+        if std::ptr::eq(self, other) {
+            return true;
+        }
+        #[cfg(test)]
+        TEXT_COMPARES.with(|c| c.set(c.get() + 1));
+        // `From<&str>` zeroes the bytes after the text, so two short texts compare as whole arrays: a
+        // compare of `len` bytes is a call into libc.
+        if let (
+            ChzStr::Inline { len, bytes, .. },
+            ChzStr::Inline {
+                len: other_len,
+                bytes: other_bytes,
+                ..
+            },
+        ) = (self, other)
+        {
+            return len == other_len && bytes == other_bytes;
+        }
         self.as_str() == other.as_str()
     }
 }
@@ -443,6 +464,31 @@ mod tests {
         assert!(s.starts_with("Hello"));
         assert_eq!(&s[..5], "Hello");
         assert_eq!(s.to_uppercase(), "HELLO, WORLD");
+    }
+
+    #[test]
+    fn a_string_equals_itself_without_reading_its_text() {
+        let s = ChzStr::from("hello");
+        let before = TEXT_COMPARES.with(|c| c.get());
+        let same = &s;
+        assert!(s == *same);
+        assert_eq!(TEXT_COMPARES.with(|c| c.get()), before);
+        assert!(s == ChzStr::from("hello"));
+        assert!(s != ChzStr::from("hallo"));
+        assert_eq!(TEXT_COMPARES.with(|c| c.get()), before + 2);
+    }
+
+    /// Texts around the inline limit, one a prefix of another and one with NUL bytes at its end.
+    #[test]
+    fn two_strings_are_equal_exactly_when_their_texts_are() {
+        let long = "a".repeat(INLINE_CAP);
+        let longer = "a".repeat(INLINE_CAP + 1);
+        let texts = ["", "\0", "a", "a\0", "ab", "é", &long[1..], &long, &longer];
+        for a in texts {
+            for b in texts {
+                assert_eq!(ChzStr::from(a) == ChzStr::from(b), a == b, "{a:?} {b:?}");
+            }
+        }
     }
 
     #[test]

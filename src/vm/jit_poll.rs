@@ -14,6 +14,7 @@ use cranelift_codegen::ir::{Block, InstBuilder, MemFlagsData, Value as Word, typ
 use cranelift_frontend::FunctionBuilder;
 use cranelift_jit::JITModule;
 use std::mem::offset_of;
+use std::sync::atomic::AtomicU32;
 
 /// One back-edge in this many reads the clock, the owned nurseries and the run-wide exit.
 const SAMPLE: u16 = 1024;
@@ -37,6 +38,8 @@ pub(super) struct JitRun {
     call_cost: u32,
     /// The heap's segment table (`vm/jit_access.rs`).
     pub(super) segs: *const Segment,
+    /// The first slot of the run's literal table (`Vm::literals`).
+    pub(super) literals: *const AtomicU32,
 }
 
 /// SAFETY: a `Vm` that moves to another thread is not in compiled code, and the next entry sets the
@@ -51,6 +54,7 @@ impl Default for JitRun {
             halt: &ALWAYS,
             call_cost: 0,
             segs: std::ptr::null(),
+            literals: std::ptr::null(),
         }
     }
 }
@@ -182,6 +186,7 @@ impl Vm {
             },
             call_cost: self.jit_call_cost(),
             segs: self.heap.segs(),
+            literals: self.literals.first(),
         }
     }
 

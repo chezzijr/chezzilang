@@ -950,9 +950,6 @@ fn swap_task_round_trips_output_and_owns_side_state() {
     let mut vm = Vm::new(Arc::new(empty_program()));
     vm.out.extend_from_slice(b"host-out");
     vm.stderr.extend_from_slice(b"host-err");
-    // M19 Phase 3 — the intern cache holds the context's own strings; it must round-trip.
-    let host_str = vm.heap.alloc(Obj::Str("host-str".into()));
-    vm.str_intern.insert(0x10, host_str);
     // M3.1 — the fn-value table is the run's, so it does NOT travel with a context.
     let host_fn = vm.heap.alloc(Obj::Str("host-fn".into()));
     vm.fn_values
@@ -960,12 +957,10 @@ fn swap_task_round_trips_output_and_owns_side_state() {
         .unwrap()
         .insert(FnKey::Proto(0), host_fn);
 
-    let fib_str = vm.heap.alloc(Obj::Str("fiber-str".into()));
     let mut ctx = FiberCtx {
         owns_side: true,
         out: b"fiber-out".to_vec(),
         stderr: b"fiber-err".to_vec(),
-        str_intern: fxhash::FxHashMap::from_iter([(0x20usize, fib_str)]),
         ..FiberCtx::default()
     };
 
@@ -973,10 +968,7 @@ fn swap_task_round_trips_output_and_owns_side_state() {
     vm.swap_task(&mut ctx);
     assert_eq!(vm.out, b"fiber-out");
     assert_eq!(vm.stderr, b"fiber-err");
-    assert_eq!(vm.str_intern.get(&0x20), Some(&fib_str));
-    assert_eq!(vm.str_intern.get(&0x10), None);
     assert_eq!(ctx.out, b"host-out");
-    assert_eq!(ctx.str_intern.get(&0x10), Some(&host_str));
     assert_eq!(
         vm.fn_values.lock().unwrap().get(&FnKey::Proto(0)),
         Some(&host_fn)
@@ -986,9 +978,7 @@ fn swap_task_round_trips_output_and_owns_side_state() {
     vm.swap_task(&mut ctx);
     assert_eq!(vm.out, b"host-out");
     assert_eq!(vm.stderr, b"host-err");
-    assert_eq!(vm.str_intern.get(&0x10), Some(&host_str));
     assert_eq!(ctx.out, b"fiber-out");
-    assert_eq!(ctx.str_intern.get(&0x20), Some(&fib_str));
     assert_eq!(
         vm.fn_values.lock().unwrap().get(&FnKey::Proto(0)),
         Some(&host_fn)
@@ -1074,13 +1064,10 @@ fn swap_ctx_moves_neither_the_module_table_nor_out_without_owns_side() {
 }
 
 /// M1.6 — a context with `owns_side: false` owns no side state, so `swap_ctx`
-/// leaves the shell's `str_intern` and `poll_*`
-/// fields on the shell, and the context's own fields stay empty.
+/// leaves the shell's `poll_*` fields on the shell, and the context's own fields stay empty.
 #[test]
 fn swap_ctx_leaves_side_state_on_the_shell_without_owns_side() {
     let mut vm = Vm::new(Arc::new(empty_program()));
-    let host_str = vm.heap.alloc(Obj::Str("host-str".into()));
-    vm.str_intern.insert(0x10, host_str);
     vm.poll_timed_out = true;
     let limit = Some(Some(SockTimeout::after(5)));
     vm.poll_limit = limit;
@@ -1088,10 +1075,8 @@ fn swap_ctx_leaves_side_state_on_the_shell_without_owns_side() {
     assert!(!ctx.owns_side);
     for _ in 0..2 {
         vm.swap_ctx(&mut ctx);
-        assert_eq!(vm.str_intern.get(&0x10), Some(&host_str));
         assert!(vm.poll_timed_out);
         assert_eq!(vm.poll_limit, limit);
-        assert!(ctx.str_intern.is_empty());
         assert!(!ctx.poll_timed_out.load(Ordering::Relaxed));
         assert!(ctx.poll_limit.is_none());
     }

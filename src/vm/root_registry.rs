@@ -29,16 +29,9 @@ pub(super) struct RootView<'a> {
     pub(super) start: Option<&'a PendingCall>,
     /// The module namespace objects (the run's, M3.1): every context roots them.
     pub(super) module_objs: Option<&'a super::module_table::ModuleTable>,
-    /// The heap-keyed caches, `None` for a context that has none (a generator's).
-    pub(super) caches: Option<HeapCaches<'a>>,
     /// `Vm::jit_saved_args`: the operands a `NewStruct` helper holds.
     #[cfg(feature = "jit")]
     pub(super) jit_saved_args: &'a [Value],
-}
-
-/// The heap-keyed caches of a context whose `GcRef`s are roots.
-pub(super) struct HeapCaches<'a> {
-    pub(super) str_intern: &'a FxHashMap<usize, GcRef>,
 }
 
 impl RootView<'_> {
@@ -63,13 +56,6 @@ impl RootView<'_> {
         }
         #[cfg(feature = "jit")]
         out.extend(self.jit_saved_args.iter().filter_map(|v| v.child_gcref()));
-        let Some(c) = &self.caches else {
-            return;
-        };
-        // M19 Phase 3 — interned `ConstStr` handles are roots: they're cached for reuse across pushes
-        // of the same op, so they must never be swept out from under a later push. Heap-keyed, so this
-        // roots the cache for the heap this context indexes.
-        out.extend(c.str_intern.values().copied());
     }
 }
 
@@ -81,9 +67,6 @@ impl Vm {
             frames: &self.frames,
             start: None,
             module_objs: Some(&self.module_objs),
-            caches: Some(HeapCaches {
-                str_intern: &self.str_intern,
-            }),
             #[cfg(feature = "jit")]
             jit_saved_args: &self.jit_saved_args,
         }
@@ -109,9 +92,6 @@ impl FiberCtx {
             frames: &self.frames,
             start: self.start.as_ref(),
             module_objs: Some(&self.module_objs),
-            caches: Some(HeapCaches {
-                str_intern: &self.str_intern,
-            }),
             // A compiled frame never parks, so a parked fiber holds no saved call arguments.
             #[cfg(feature = "jit")]
             jit_saved_args: &[],

@@ -2,12 +2,13 @@
 //! Split out of `src/vm/tests.rs`. `super::*` is the parent module.
 
 use super::*;
+use crate::base::op::Literal;
 
 // ----- B3.2: isolated worker-VM construction (no threads) -----
 
 /// Build a one-proto program + a parent `Vm`, plus a zero-arg closure over proto 0 with a dummy
 /// home module (the test protos never read globals). Mirrors how `do_spawn_block` shapes a task.
-fn worker_fixture(code: Vec<Op>) -> (Vm, PendingCall) {
+fn worker_fixture(literals: &[&str], code: Vec<Op>) -> (Vm, PendingCall) {
     let sp = Span::RUNTIME;
     let proto = op::Proto {
         name: "task".into(),
@@ -23,6 +24,12 @@ fn worker_fixture(code: Vec<Op>) -> (Vm, PendingCall) {
     };
     let program = Program {
         protos: vec![proto],
+        literals: (literals.iter())
+            .map(|&s| Literal {
+                text: s.into(),
+                raised_at: None,
+            })
+            .collect(),
         ..empty_program()
     };
     let mut vm = Vm::new(Arc::new(program));
@@ -52,12 +59,10 @@ fn worker_fixture(code: Vec<Op>) -> (Vm, PendingCall) {
 #[test]
 fn worker_runs_on_the_runs_one_heap() {
     // () -> [1, 2]
-    let (mut vm, task) = worker_fixture(vec![
-        Op::ConstInt(1),
-        Op::ConstInt(2),
-        Op::NewList(2),
-        Op::Return,
-    ]);
+    let (mut vm, task) = worker_fixture(
+        &[],
+        vec![Op::ConstInt(1), Op::ConstInt(2), Op::NewList(2), Op::Return],
+    );
     let before = vm.heap.live();
     let res = vm.run_task_isolated(task).expect("isolated task runs");
     assert!(
@@ -124,13 +129,16 @@ fn worker_shares_the_one_stdin_source() {
 #[test]
 fn worker_returns_value_and_out() {
     // () -> { print("hi from worker"); 7 }
-    let (mut vm, task) = worker_fixture(vec![
-        Op::ConstStr("hi from worker".into()),
-        Op::CallPrint(1),
-        Op::Pop,
-        Op::ConstInt(7),
-        Op::Return,
-    ]);
+    let (mut vm, task) = worker_fixture(
+        &["hi from worker"],
+        vec![
+            Op::ConstStr(0),
+            Op::CallPrint(1),
+            Op::Pop,
+            Op::ConstInt(7),
+            Op::Return,
+        ],
+    );
     let res = vm.run_task_isolated(task).expect("isolated task runs");
     assert_eq!(
         res.out, b"hi from worker\n",
@@ -179,7 +187,7 @@ fn worker_shares_program_arc() {
 #[test]
 fn worker_returns_a_str_by_handle() {
     // () -> "oops"
-    let (mut vm, task) = worker_fixture(vec![Op::ConstStr("oops".into()), Op::Return]);
+    let (mut vm, task) = worker_fixture(&["oops"], vec![Op::ConstStr(0), Op::Return]);
     let res = vm
         .run_task_isolated(task)
         .expect("a str result reaches the parent");
@@ -201,7 +209,7 @@ fn ran_graph(entry: &std::path::Path) -> Vm {
 }
 
 /// Look up a top-level global in the entry module (modules run deps-first, entry last).
-fn entry_global(vm: &Vm, name: &str) -> Value {
+pub(super) fn entry_global(vm: &Vm, name: &str) -> Value {
     let m = vm.entry_home();
     let i = vm
         .slot_index(m, name)

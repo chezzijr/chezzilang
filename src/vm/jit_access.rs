@@ -17,9 +17,11 @@ use crate::vm::heap::{Fields, ITER_DONE};
 use crate::vm::heap_slab::{SEG_MIN, SEG_OF_CLZ, Segment, Slot};
 use crate::vm::items::Items;
 use crate::vm::module_data::ModuleData;
+use crate::vm::ref_table::RefTable;
 use crate::vm::rvec::RVec;
 use cranelift_codegen::ir::Value as Word;
 use std::mem::offset_of;
+use std::sync::atomic::AtomicU32;
 
 pub(in crate::vm) const DIRECT: bool = cfg!(target_arch = "x86_64");
 
@@ -574,6 +576,34 @@ impl Lower<'_, '_> {
         }
         let slot = self.bcx.ins().iconst(types::I64, slot as i64);
         let word = self.call_out(self.helpers.get_global, &[self.home, slot], ip);
+        self.bcx.ins().jump(done, &[barg(word)]);
+        self.bcx.switch_to_block(done);
+        self.vst.push(self.bcx.block_params(done)[0]);
+    }
+
+    /// `ConstStr`: the string in slot `n` of the run's literal table; an empty slot calls the helper, which
+    /// fills it. The load is atomic, as another thread can fill the slot: no pass may keep an earlier word.
+    pub(super) fn lower_const_str(&mut self, n: u32) {
+        let done = self.bcx.create_block();
+        self.bcx.append_block_param(done, types::I64);
+        let empty = self.cold_block();
+        let table = offset_of!(Vm, jit_run.literals) as i32;
+        let table = self.load(types::I64, (self.vm, table));
+        let at = i64::from(n) * size_of::<AtomicU32>() as i64;
+        let slot = self.bcx.ins().iadd_imm_s(table, at);
+        let flags = MemFlagsData::trusted();
+        let slot = self.bcx.ins().atomic_load(types::I32, flags, slot);
+        let none = i64::from(RefTable::EMPTY);
+        let none = self.bcx.ins().icmp_imm_u(IntCC::Equal, slot, none);
+        self.slow_if(none, empty);
+        let slot = self.bcx.ins().uextend(types::I64, slot);
+        let word = (self.bcx.ins()).ishl_imm_u(slot, i64::from(Value::OBJ_SHIFT));
+        self.bcx.ins().jump(done, &[barg(word)]);
+        self.bcx.switch_to_block(empty);
+        let f = declare(self.module, self.bcx, self.helpers.const_str);
+        let n = self.bcx.ins().iconst(types::I64, i64::from(n));
+        let call = self.bcx.ins().call(f, &[self.vm, n]);
+        let word = self.bcx.inst_results(call)[0];
         self.bcx.ins().jump(done, &[barg(word)]);
         self.bcx.switch_to_block(done);
         self.vst.push(self.bcx.block_params(done)[0]);

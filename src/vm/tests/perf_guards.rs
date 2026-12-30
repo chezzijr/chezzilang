@@ -1,4 +1,4 @@
-//! VM tests: list methods, assert, M19 interning, FxHash, index specialization, inline caches,
+//! VM tests: list methods, assert, shared literals, FxHash, index specialization, inline caches,
 //! quickening, polymorphic IC, native fn values.
 //! Split out of `src/vm/tests.rs`. `super::*` is the parent module.
 
@@ -196,11 +196,11 @@ fn assert_non_comparison_message() {
     );
 }
 
-// ---- M19 Phase 3: ConstStr interning + per-char alloc (correctness guards) ----
+// ---- the run's literal table + per-char alloc (correctness guards) ----
 
 #[test]
 fn interned_literal_repeated_pushes_render_identically() {
-    // The same literal op pushed many times must render identically — interning must not change
+    // The same literal op pushed many times must render identically — sharing its object must not change
     // the observed value (no identity operator exists, so aliasing is invisible).
     assert_eq!(
         run("i := 0\nwhile i < 3 {\n    print(\"hi\")\n    i = i + 1\n}\n"),
@@ -230,11 +230,25 @@ fn interned_literal_as_map_key_repeated() {
 
 #[test]
 fn interned_strings_survive_gc_stress() {
-    // Proves interned ConstStr objects are GC-rooted: collect-before-every-instruction must not
-    // sweep a cached literal out from under a later push of the same op.
+    // Proves the objects of the run's literal table are GC-rooted: collect-before-every-instruction
+    // must not sweep a literal out from under a later push of it.
     let src = "i := 0\nout := \"\"\nwhile i < 50 {\n    out = out + \"x\"\n    i = i + 1\n}\nprint(out.len())\n";
     assert_eq!(run_capture_stress(src), run(src));
     assert_eq!(run(src), "50\n");
+}
+
+/// Equal literals are one object wherever they stand, and a literal of one ASCII character is the
+/// object that iteration gives for it.
+#[test]
+fn equal_literals_are_one_object() {
+    let src = "fn a() -> str {\n    return \"hello\"\n}\nfn b() -> str {\n    return \"hello\"\n}\n\
+               x := a()\ny := b()\nlit := \"o\"\nseen := [\"\"]\nfor c in \"go\" {\n    seen[0] = c\n}\nlast := seen[0]\n";
+    let program = crate::compiler::compile_source(src).expect("compiles");
+    let mut vm = Vm::new(Arc::new(program));
+    vm.run().expect("run");
+    let object = |name| super::worker_vm::entry_global(&vm, name).as_gcref();
+    assert_eq!(object("x"), object("y"), "one object for \"hello\"");
+    assert_eq!(object("lit"), object("last"), "one object for \"o\"");
 }
 
 #[test]
@@ -262,8 +276,23 @@ fn per_char_sites_render_unchanged() {
     assert_eq!(run("print(chr(233))\n"), "é\n");
 }
 
+/// `!"bad"` raises one string, however often it runs: the string has its line from the start.
+#[test]
+fn a_raised_literal_is_one_object() {
+    let src = "fn f() -> int! {\n    return !\"bad\"\n}\nfn text(r: int!) -> str {\n    match r {\n        ?_ { return \"\" }\n        \
+               !e { return e }\n    }\n}\nx := text(f())\ny := text(f())\nplain := \"bad\"\n";
+    let program = crate::compiler::compile_source(src).expect("compiles");
+    let mut vm = Vm::new(Arc::new(program));
+    vm.run().expect("run");
+    let object = |name| super::worker_vm::entry_global(&vm, name).as_gcref();
+    assert_eq!(object("x"), object("y"), "one string for the site");
+    assert_ne!(object("x"), object("plain"), "a literal that is no error");
+    assert_eq!(vm.heap.err_span(object("x")).map(|sp| sp.line), Some(2));
+    assert_eq!(vm.heap.err_span(object("plain")), None);
+}
+
 // ---- M19: FxHash map/set index hasher (correctness guards) ----
-// The map/set `index` (cached-hash → positions) and `str_intern` swap SipHash for a cheap FxHash.
+// The map/set `index` (cached-hash → positions) swaps SipHash for a cheap FxHash.
 // The hasher only picks buckets; `values_equal` confirms every probe, so behavior must not change.
 
 #[test]

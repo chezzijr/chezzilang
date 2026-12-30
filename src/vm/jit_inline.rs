@@ -8,6 +8,7 @@
 use super::virtuals::Carrier;
 use super::*;
 use crate::base::method_table::MethodId;
+use crate::base::op::Origin;
 use cranelift_codegen::ir::Value as Word;
 use cranelift_frontend::Variable;
 use std::collections::BTreeMap;
@@ -297,9 +298,9 @@ pub(super) fn inlined_carrier(program: &Program, op: &Op) -> Option<Carrier> {
     all
 }
 
-/// The variant that the op at `ip` makes when the body returns it at once, and whether the op records where
-/// an error comes from.
-fn result_variant(code: &[Op], ip: usize) -> Option<(u32, bool)> {
+/// The variant that the op at `ip` makes when the body returns it at once, and what the op does with its
+/// origin.
+fn result_variant(code: &[Op], ip: usize) -> Option<(u32, Origin)> {
     let Op::NewEnum {
         variant_id, origin, ..
     } = &code[ip]
@@ -561,7 +562,7 @@ impl Lower<'_, '_> {
                 self.bcx.ins().jump(exits.real, &[barg(word), base]);
                 self.terminated = true;
             } else if let Some((site, made)) = exits.made
-                && let Some((id, false)) = result_variant(&proto.code, ip)
+                && let Some((id, Origin::None)) = result_variant(&proto.code, ip)
             {
                 let arity = self.program.variants_by_id[id as usize].arity;
                 let word = (arity == 1).then(|| self.pop());

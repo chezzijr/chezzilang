@@ -175,9 +175,9 @@ impl Vm {
             Arc::clone(&program),
             jit_heat::hot_from_env(),
         )));
-        let vm = Vm::with_heap(program, Heap::new());
-        #[cfg(feature = "jit")]
-        let mut vm = vm;
+        let literals = super::ref_table::RefTable::new(program.literals.len());
+        let mut vm = Vm::with_heap(program, Heap::new());
+        vm.literals = Arc::new(literals);
         #[cfg(feature = "jit")]
         {
             vm.jit_shared = jit_shared;
@@ -196,7 +196,7 @@ impl Vm {
         super::worker_count() == 1
     }
 
-    /// A `Vm` over the heap handle `heap`.
+    /// A `Vm` over the heap handle `heap`. The caller gives it the run's literal table.
     pub(super) fn with_heap(program: Arc<Program>, heap: Heap) -> Self {
         let field_ic = vec![IcCell::EMPTY; program.field_ic_sites as usize];
         let method_ic = vec![MethodIcSite::EMPTY; program.method_ic_sites as usize];
@@ -231,8 +231,8 @@ impl Vm {
             host: crate::native::HostConfig::default(),
             call_depth: 0,
             module_objs,
-            str_intern: fxhash::FxHashMap::default(),
             char_strs: Arc::default(),
+            literals: Arc::default(),
             fn_values: Arc::default(),
             callback_roots: Arc::default(),
             callback_pins: Arc::default(),
@@ -405,8 +405,6 @@ impl Vm {
         // for the next. A context that does not own side state aliases the shell's.
         if ctx.owns_side {
             std::mem::swap(&mut self.daemons, &mut ctx.daemons);
-            // M19 Phase 3 — the fiber's intern cache travels with its fiber.
-            std::mem::swap(&mut self.str_intern, &mut ctx.str_intern);
             // D6c — a socket timeout marker set by the poll thread (on the detached fiber's ctx) swaps
             // in here so the resumed socket op sees it at entry. M:N-only.
             std::mem::swap(&mut self.poll_timed_out, ctx.poll_timed_out.get_mut());

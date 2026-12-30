@@ -782,3 +782,26 @@ fn the_virtual_table() {
         println!("TABLE\t{dir}\t{kind}\t{verdict}\t{n}");
     }
 }
+
+/// A loop pushes a `str` literal by a plain load: only its first push calls the helper.
+#[test]
+fn a_literal_in_a_loop_calls_no_helper() {
+    let src = |n: usize| {
+        format!(
+            "\
+fn f(n: int) -> int {{
+    last := \"\"
+    i := 0
+    while i < n {{
+        last = \"ab\"
+        i += 1
+    }}
+    return last.len()
+}}
+
+print(f({n}))
+"
+        )
+    };
+    assert_eq!(access_calls(&src(1000)), access_calls(&src(100_000)));
+}

@@ -624,7 +624,7 @@ impl Compiler {
     /// first, so it dispatches on the receiver's runtime type and needs no witness. Memoised by
     /// [`Compiler::synth_fn_proto`].
     pub(super) fn build_param_method_fn(&mut self, method: &str, arity: usize) -> ProtoId {
-        let mut vf = FnComp::new(method.to_string(), arity, false);
+        let mut vf = FnComp::new(method.to_string(), arity, false, &self.literals);
         for i in 0..arity {
             let slot = vf.add_local(format!("$v{i}"));
             vf.emit_get_local_raw(slot, Span::RUNTIME);
@@ -651,7 +651,7 @@ impl Compiler {
         let (_, method) = which.key();
         let arity = which.arity();
         let defaults = which.defaults();
-        let mut vf = FnComp::new(method.to_string(), arity, false);
+        let mut vf = FnComp::new(method.to_string(), arity, false, &self.literals);
         vf.min_arity = defaults.min;
         let slots: Vec<usize> = (0..arity).map(|i| vf.add_local(format!("$v{i}"))).collect();
         for (k, d) in defaults.values.iter().enumerate() {
@@ -681,7 +681,7 @@ impl Compiler {
             DeclDefault::Int(n) => fc.emit(Op::ConstInt(n), span),
             DeclDefault::Float(x) => fc.emit(Op::ConstFloat(x), span),
             DeclDefault::Bool(b) => fc.emit(if b { Op::True } else { Op::False }, span),
-            DeclDefault::Str(s) => fc.emit(Op::ConstStr(s.to_string()), span),
+            DeclDefault::Str(s) => fc.emit_str(s, span),
             DeclDefault::None => self.emit_new_enum(fc, "Option", "None", 0, span),
         }
     }
@@ -867,7 +867,7 @@ impl Compiler {
         fill: &crate::checker::ArgFill,
         span: Span,
     ) -> Result<DecodeThunk, CompileError> {
-        let mut fc = FnComp::new("json.decode".to_string(), 0, false);
+        let mut fc = FnComp::new("json.decode".to_string(), 0, false, &self.literals);
         self.compile_default_fill(&mut fc, fill, span)?;
         fc.emit(Op::Return, span);
         let proto = self.finish(fc);
@@ -897,7 +897,7 @@ impl Compiler {
             .position(|n| n == crate::resolver::CODEC_JSON_DECODER)
             .ok_or_else(internal)?;
         let proto = self.synth_fn_proto(SynthFn::SchemaRead(key.to_string()), |c| {
-            let mut fc = FnComp::new("json.decode".to_string(), 2, false);
+            let mut fc = FnComp::new("json.decode".to_string(), 2, false, &c.literals);
             let j = fc.add_local("$j".to_string());
             let prefix = fc.add_local("$prefix".to_string());
             fc.emit(Op::GetGlobalSlot(decoder as u32), Span::RUNTIME);
@@ -974,7 +974,7 @@ impl Compiler {
         json_idx: usize,
         desc: &crate::base::json_desc::TypeDescriptor<crate::checker::ArgFill>,
     ) -> Result<ProtoId, CompileError> {
-        let mut vf = FnComp::new("json.decode".to_string(), 1, false);
+        let mut vf = FnComp::new("json.decode".to_string(), 1, false, &self.literals);
         let s = vf.add_local("$s".to_string());
         let Some(parse) = self.program.modules[json_idx]
             .global_slots
@@ -1158,7 +1158,7 @@ impl Compiler {
         );
         let captured_names: Vec<String> = entries.iter().map(|e| e.name.clone()).collect();
 
-        let mut child = FnComp::new("<closure>".to_string(), params.len(), false);
+        let mut child = FnComp::new("<closure>".to_string(), params.len(), false, &self.literals);
         // Uniform by-reference capture (Task A): this closure's own boxed-name set (unwired).
         child.boxed_names = captured_names_of_closure(body, params);
         child.captured_names = captured_names;
@@ -1195,11 +1195,11 @@ impl Compiler {
         span: Span,
     ) -> Result<(), CompileError> {
         if let [Chunk::Lit(s)] = chunks {
-            fc.emit(Op::ConstStr(s.clone()), span);
+            fc.emit_str(s, span);
             return Ok(());
         }
         if chunks.is_empty() {
-            fc.emit(Op::ConstStr(String::new()), span);
+            fc.emit_str("", span);
             return Ok(());
         }
         let n = chunks.len();
@@ -1211,7 +1211,7 @@ impl Compiler {
         let mut ord = 0usize;
         for chunk in chunks {
             match chunk {
-                Chunk::Lit(s) => fc.emit(Op::ConstStr(s.clone()), span),
+                Chunk::Lit(s) => fc.emit_str(s, span),
                 Chunk::Expr(e, spec, fields) => {
                     self.kw_frag_ctx = span;
                     self.kw_frag_ord = ord;

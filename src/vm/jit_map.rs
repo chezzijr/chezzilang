@@ -10,7 +10,7 @@
 use super::*;
 use crate::base::builtin_method::{ListMethod, MapMethod, SetMethod};
 use crate::base::method_table::{MethodEntry, MethodId, MethodRow, NativeArm};
-use crate::base::op::VID_SOME;
+use crate::base::op::{Origin, VID_SOME};
 use crate::vm::items::Items;
 use crate::vm::jit_layout::TableLayout;
 use crate::vm::map_data::{IndexSlot, POS_BITS, POS_MASK, SPREAD, TAG_BITS};
@@ -231,7 +231,7 @@ impl Lower<'_, '_> {
                 let addr = self.object(recv, layout.map.tag, slow);
                 let (_, value) = self.find_int(addr, &layout.map, operands[1], slow, slow);
                 self.vst.push(value);
-                self.lower_new_enum(("Some", VID_SOME), 1, false, ip, span);
+                self.lower_new_enum(("Some", VID_SOME), 1, Origin::None, ip, span);
                 let some = self.pop();
                 let base = barg(self.slot_base);
                 self.bcx.ins().jump(done, &[barg(some), base]);

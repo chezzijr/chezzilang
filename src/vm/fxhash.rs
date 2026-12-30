@@ -1,8 +1,8 @@
 //! M19 — a tiny FxHash `BuildHasher` (the rustc-hash algorithm) for our integer-keyed maps.
 //!
 //! The map/set `index` (`heap::MapData`/`SetData`) is keyed by an *already-computed* content hash
-//! (`u64`), and `str_intern` is keyed by a raw pointer (`usize`). The stdlib default (SipHash) is a
-//! keyed, DoS-resistant hash — overkill when the key is itself a good hash or a pointer. FxHash mixes
+//! (`u64`). The stdlib default (SipHash) is a keyed, DoS-resistant hash — overkill when the key is
+//! itself a good hash. FxHash mixes
 //! with a single rotate + multiply, far cheaper, and a user `hash() -> int` that returns clustered
 //! ints still gets spread by the multiply (pure identity would bucket-collide them). The hasher only
 //! routes the probe; `values_equal` confirms every hit, so swapping it can never change a result.

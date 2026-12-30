@@ -412,3 +412,34 @@ test "a second raise of a caught str keeps the first line" {
     assert raised_at(reraise(global_a())) == ?347
     assert raised_at(reraise(reraise(char_b("xyz")))) == ?359
 }
+
+fn built_a(i: int) -> int! {
+    return !"bad {i}"
+}
+
+fn built_b(i: int) -> int! {
+    return !"bad {i}"
+}
+
+fn wrapped() -> int! {
+    return !"{shared_msg}"
+}
+
+test "each raise of a built str names its own line" {
+    assert [raised_at(built_a(1)), raised_at(built_b(1)), raised_at(built_a(2))] == [?417, ?421, ?417]
+    assert raised_at(wrapped()) == ?425
+    e: Error = shared_msg
+    assert e.origin() == None, "the part keeps no origin: {e.origin()}"
+}
+
+test "a literal that is not raised has no origin" {
+    assert raised_at(literal_a()) == ?375
+    e: Error = "boom"
+    assert e.origin() == None, "never raised: {e.origin()}"
+}
+
+test "a literal raised in a loop keeps its line" {
+    for _ in 0..3 {
+        assert raised_at(literal_b()) == ?379
+    }
+}

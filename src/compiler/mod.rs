@@ -19,8 +19,8 @@ use crate::ast::{
 use crate::base::builtin::Builtin;
 use crate::base::module_id::ResolvedImport;
 use crate::base::op::{
-    CapEntry, CapSrc, CffiDef, CompileError, ModuleProto, NO_IC, Op, Program, ProtoId, StructDef,
-    VariantDef,
+    CapEntry, CapSrc, CffiDef, CompileError, Literal, ModuleProto, NO_IC, Op, Origin, Program,
+    ProtoId, StructDef, VariantDef,
 };
 use crate::native::cffi::CType;
 use crate::resolver::ModuleGraph;
@@ -260,6 +260,7 @@ pub fn compile_graph(graph: &ModuleGraph) -> Result<Program, CompileError> {
         .map(|(key, _)| key.clone())
         .collect();
     c.build_provider_table()?;
+    c.program.literals = c.literals.take();
     // The checker's bound lookup serves a protocol's defaults, so the runtime table must too. This
     // is the same map the compiler used to point a listing type's row at the shared proto; the
     // method table installs each one on the intrinsic rows its protocol grants.
@@ -343,6 +344,8 @@ struct PendingInherit {
 
 struct Compiler {
     program: Program,
+    /// The program's `str` literals; they become [`Program::literals`] at the end.
+    literals: Literals,
     /// TICKET-255 — the prelude types the graph records no use of ([`ModuleGraph::prelude_used`]):
     /// their prelude methods are not compiled, and [`Compiler::emit_new_struct`] stops a build that
     /// emits one.
@@ -608,6 +611,7 @@ impl Compiler {
     fn new() -> Self {
         let mut program = Program {
             protos: Vec::new(),
+            literals: Vec::new(),
             proto_home: Vec::new(),
             structs: HashMap::new(),
             range_key: crate::resolver::RANGE_STRUCT.to_string(),
@@ -680,6 +684,7 @@ impl Compiler {
         }
         Compiler {
             program,
+            literals: Literals::default(),
             unused_prelude_types: Vec::new(),
             native_body_skips: Default::default(),
             skip_fns: crate::resolver::SkippedFns::default(),
@@ -1168,7 +1173,7 @@ impl Compiler {
             }
         }
         // The synthetic toplevel function: top-level `fn`s are hoisted as globals before the body.
-        let mut fc = FnComp::new("<toplevel>".to_string(), 0, true);
+        let mut fc = FnComp::new("<toplevel>".to_string(), 0, true, &self.literals);
         // Uniform by-reference capture: the module top level is a real frame too. A top-level
         // `for`-loop variable (or a block-local inside a top-level `if`/`for`/`while`) captured by a
         // nested fn / closure must box into a cell — otherwise the captured raw value hits
@@ -1403,7 +1408,7 @@ fn emit_lit_const(fc: &mut FnComp, lit: &LitPattern, span: Span) {
     match lit {
         LitPattern::Int(n) => fc.emit(Op::ConstInt(*n), span),
         LitPattern::Float(f) => fc.emit(Op::ConstFloat(*f), span),
-        LitPattern::Str(s) => fc.emit(Op::ConstStr(s.clone()), span),
+        LitPattern::Str(s) => fc.emit_str(s, span),
         LitPattern::Bool(b) => fc.emit(if *b { Op::True } else { Op::False }, span),
     }
 }

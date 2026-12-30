@@ -96,9 +96,11 @@ fn all_ops(prog: &crate::base::op::Program) -> Vec<Op> {
 #[test]
 fn fall_off_trap_only_after_a_proved_unreachable_end() {
     let traps = |src: &str| {
-        all_ops(&compile(src))
+        let prog = compile(src);
+        let is_trap = |n: u32| prog.literals[n as usize].text.contains("fell off the end");
+        all_ops(&prog)
             .iter()
-            .filter(|op| matches!(op, Op::ConstStr(s) if s.contains("fell off the end")))
+            .filter(|op| matches!(op, Op::ConstStr(n) if is_trap(*n)))
             .count()
     };
     // A standalone module also carries the prelude's `Range` methods (TICKET-253): count against

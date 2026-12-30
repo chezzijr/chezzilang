@@ -53,7 +53,7 @@ fn prepass_boxes_captured_param() {
 
 #[test]
 fn is_boxed_slot_reads_boxed_names() {
-    let mut fc = FnComp::new("f".to_string(), 0, false);
+    let mut fc = FnComp::new("f".to_string(), 0, false, &Default::default());
     fc.locals.push(LocalVar {
         name: "x".to_string(),
         depth: 0,
@@ -69,7 +69,7 @@ fn is_boxed_slot_reads_boxed_names() {
 
 #[test]
 fn name_floor_hides_the_frame_from_both_name_readers() {
-    let mut fc = FnComp::new("f".to_string(), 0, false);
+    let mut fc = FnComp::new("f".to_string(), 0, false, &Default::default());
     fc.add_local("n".to_string());
     fc.name_floor = fc.locals.len();
     assert_eq!(

@@ -3303,3 +3303,19 @@ fn a_shared_character_survives_a_collection() {
     assert_eq!(vm.display(other), "other");
     assert_eq!(vm.alloc_char('a').to_bits(), a.to_bits());
 }
+
+/// The string of a literal lives while only the run's table holds it.
+#[test]
+fn a_literal_survives_a_collection() {
+    let program = crate::compiler::compile_source("print(\"hello\")\n").expect("compiles");
+    let n = program.literals.iter().position(|l| &*l.text == "hello");
+    let n = n.expect("the literal") as u32;
+    let mut vm = Vm::new(Arc::new(program));
+    let hello = vm.const_str(n);
+    vm.collect();
+    // A swept slot is the first one the next allocation takes.
+    let other = vm.alloc_str("other".to_string());
+    assert_eq!(vm.display(hello), "hello");
+    assert_eq!(vm.display(other), "other");
+    assert_eq!(vm.const_str(n).to_bits(), hello.to_bits());
+}

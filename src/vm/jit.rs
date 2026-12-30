@@ -1394,15 +1394,7 @@ impl Lower<'_, '_> {
             Op::SetIndex => {
                 self.lower_set_index(ip, span);
             }
-            Op::ConstStr(s) => {
-                // The literal's address keys the interpreter's interning table, so a compiled push
-                // reuses the same handle the interpreter would.
-                let f = declare(self.module, self.bcx, self.helpers.const_str);
-                let key = std::ptr::from_ref(s) as usize as i64;
-                let key = self.bcx.ins().iconst(types::I64, key);
-                let call = self.bcx.ins().call(f, &[self.vm, key]);
-                self.vst.push(self.bcx.inst_results(call)[0]);
-            }
+            Op::ConstStr(n) => self.lower_const_str(*n),
             Op::ToStr => {
                 // Renders the stack top in place. `sync` roots it and any operand below it; a value
                 // needing a `str` hook deopts before anything runs.

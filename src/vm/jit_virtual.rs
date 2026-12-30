@@ -12,7 +12,7 @@
 use super::inline::effect;
 use super::*;
 use crate::base::method_table::MethodId;
-use crate::base::op::{CapSrc, VID_ERR, VID_NONE_VARIANT, VID_OK, VID_SOME};
+use crate::base::op::{CapSrc, Origin, VID_ERR, VID_NONE_VARIANT, VID_OK, VID_SOME};
 use crate::vm::heap::Fields;
 use crate::vm::jit_facts::successors;
 use cranelift_codegen::ir::{StackSlot, Value as Word};
@@ -152,7 +152,7 @@ enum Role<'a> {
     Enum {
         id: u32,
         argc: usize,
-        origin: bool,
+        origin: Origin,
     },
     Struct(&'a String, usize),
     Tuple(usize),
@@ -307,7 +307,10 @@ pub(super) fn read_at_once(program: &Program, op: &Op, next: Option<&Op>) -> Opt
 fn shape_of(program: &Program, proto: &crate::base::op::Proto, ip: usize) -> Option<Shape> {
     let op = &proto.code[ip];
     let shape = match role(op) {
-        Role::Enum { origin: true, .. } => return None,
+        Role::Enum {
+            origin: Origin::Own | Origin::Shared,
+            ..
+        } => return None,
         Role::Enum { id, argc, .. } => {
             let def = program.variants_by_id.get(id as usize)?;
             (def.arity == argc).then_some(Shape::Variant { id, arity: argc })?
@@ -941,7 +944,7 @@ impl Lower<'_, '_> {
         &mut self,
         variant: (&str, u32),
         argc: usize,
-        origin: bool,
+        origin: Origin,
         ip: usize,
         span: crate::lexer::Span,
     ) {
@@ -958,7 +961,7 @@ impl Lower<'_, '_> {
         &mut self,
         (variant, variant_id): (&str, u32),
         payload: &[Word],
-        origin: bool,
+        origin: Origin,
         span: crate::lexer::Span,
     ) -> Vec<Word> {
         let buf = self.words_buffer(payload);
@@ -969,7 +972,7 @@ impl Lower<'_, '_> {
             constant(i64::from(variant_id)),
             buf,
             constant(payload.len() as i64),
-            constant(i64::from(origin)),
+            constant(origin as i64),
             constant(i64::from(span.line)),
             constant(i64::from(span.col)),
             constant(i64::from(span.file)),
@@ -1032,7 +1035,7 @@ impl Lower<'_, '_> {
     fn build_variant(&mut self, id: u32, payload: &[Word]) -> Word {
         let name = &self.program.variants_by_id[id as usize].name;
         let mut args = vec![self.vm];
-        args.extend(self.new_enum_args((name, id), payload, false, Span::RUNTIME));
+        args.extend(self.new_enum_args((name, id), payload, Origin::None, Span::RUNTIME));
         let out = (self.objects.result).unwrap_or_else(|| self.new_stack_slot());
         self.objects.result = Some(out);
         let out = self.bcx.ins().stack_addr(types::I64, out, 0);

@@ -70,6 +70,7 @@ impl Compiler {
             self.method_name(self.current_module_idx, decl),
             decl.params.len() + self.witness_locals.len(),
             false,
+            &self.literals,
         );
         fc.captured_names = captured_names;
         // Uniform by-reference capture (Task A): compute this frame's boxed-name set (unwired).
@@ -112,11 +113,11 @@ impl Compiler {
             .get(&(self.current_module_idx, decl.name_span))
             .copied();
         if fall_off == Some(crate::checker::FallOff::Trap) {
-            fc.emit(
-                Op::ConstStr(format!(
+            fc.emit_str(
+                &format!(
                     "internal: function '{}' fell off the end, but the type-checker proved every path returns",
                     decl.name
-                )),
+                ),
                 Span::RUNTIME,
             );
             fc.emit(Op::CallBuiltin(Builtin::Panic, 1), Span::RUNTIME);
@@ -239,7 +240,7 @@ impl Compiler {
     /// own id known while it compiles; otherwise the proto is appended.
     fn finish_at(&mut self, fc: FnComp, reserved: Option<ProtoId>) -> ProtoId {
         // M19: peephole pass — const-fold + superinstruction fusion, with jump relocation.
-        let (code, lines) = peephole::optimize(fc.code, fc.lines);
+        let (code, lines) = peephole::optimize(fc.code, fc.lines, &self.literals);
         let proto = Proto {
             name: fc.name,
             arity: fc.arity,

@@ -107,12 +107,17 @@ impl Compiler {
         variant: &str,
         span: Span,
     ) -> Result<(), CompileError> {
-        self.emit_carrier_variant(fc, enum_key, variant, false, span)
+        self.emit_carrier_variant(fc, enum_key, variant, Origin::None, span)
     }
 
     /// `!x`: the `Err` around the stack top, whose payload records `span` as its origin.
-    pub(super) fn emit_err_val(&mut self, fc: &mut FnComp, span: Span) -> Result<(), CompileError> {
-        self.emit_carrier_variant(fc, "Result", "Err", true, span)
+    pub(super) fn emit_err_val(
+        &mut self,
+        fc: &mut FnComp,
+        origin: Origin,
+        span: Span,
+    ) -> Result<(), CompileError> {
+        self.emit_carrier_variant(fc, "Result", "Err", origin, span)
     }
 
     fn emit_carrier_variant(
@@ -120,7 +125,7 @@ impl Compiler {
         fc: &mut FnComp,
         enum_key: &str,
         variant: &str,
-        origin: bool,
+        origin: Origin,
         span: Span,
     ) -> Result<(), CompileError> {
         if self.variant_id_of_key(enum_key, variant) == crate::base::op::VID_NONE {
@@ -322,7 +327,12 @@ impl Compiler {
         // is a call site of the ENCLOSING body — so every witness rides (`None`), and the replay's
         // own `compile_call` finds whatever it needs.
         let entries = self.with_witness_captures(&snap, Vec::new(), None);
-        let mut child = FnComp::new("<deferred static call>".to_string(), argc, false);
+        let mut child = FnComp::new(
+            "<deferred static call>".to_string(),
+            argc,
+            false,
+            &self.literals,
+        );
         child.captured_names = entries.iter().map(|e| e.name.clone()).collect();
         // One unspellable parameter per argument, in source order, so the replayed call reads them
         // back as ordinary locals. `$` is not an identifier character (same trick as `$w:`).
@@ -601,7 +611,7 @@ impl Compiler {
                 // The witness value is the static-method key: the type AND the method the caller
                 // picked (a `from` overload), which `CallStaticDyn` splits.
                 crate::checker::WitnessSrc::Concrete { type_key, method } => {
-                    fc.emit(Op::ConstStr(static_key(type_key, method)), span)
+                    fc.emit_str(&static_key(type_key, method), span)
                 }
                 // FORWARDING: the caller's own witness for `p` and this requirement IS the argument
                 // — its `$w:` local, or (Task 4, inside a nested body) the capture of it. The checker

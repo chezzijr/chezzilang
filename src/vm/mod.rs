@@ -33,6 +33,7 @@ mod module_data;
 mod module_table;
 mod poller;
 mod quiesce;
+mod ref_table;
 mod root_registry;
 mod rvec;
 use items::Items;
@@ -1113,14 +1114,9 @@ pub struct Vm {
     /// The run's shared one-character ASCII strings (`vm/char_table.rs`), one table for every `Vm` of
     /// the run like `fn_values`. GC roots (`Vm::gc_roots`); never swapped.
     char_strs: Arc<char_table::CharTable>,
-    /// M19 Phase 3 — per-heap intern cache for `ConstStr` literals. Keyed by the literal's data
-    /// pointer (`s.as_ptr()`), which is stable for the program's lifetime (the `String` lives in the
-    /// immutable `Arc<Program>`). A `ConstStr` push reuses the cached `Obj::Str` instead of
-    /// alloc+clone+box every time — strings are never mutated in place, and there is no identity
-    /// operator, so aliasing is unobservable. The cached `GcRef`s are GC roots (see [`Vm::collect`])
-    /// so they're never swept; the cache is per fiber, so a context that owns side state swaps it in
-    /// [`Vm::swap_ctx`] (like `executors`).
-    str_intern: fxhash::FxHashMap<usize, GcRef>,
+    /// The run's shared `str` literals, by the operand of `Op::ConstStr` ([`Vm::const_str`]): one table
+    /// for every `Vm` of the run. GC roots (`Vm::gc_roots`); never swapped.
+    literals: Arc<ref_table::RefTable>,
     /// TICKET-215 / M3.1 — the one fn object per [`FnKey`] for the whole run (see
     /// [`Vm::fn_value`]): every `Vm` of a run holds this one table (`Vm::spawn_worker`), as it
     /// holds the run's module objects, so a fn a task reads from a global and one it received by

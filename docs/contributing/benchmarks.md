@@ -61,7 +61,7 @@ spread is under 10% of the median, but for `poly_method` and `small_fn` with the
 | `for_range` | a sieve with `for i in a..b` | 265 | 1288 | 468 | 0.57 |
 | `bool_list` | a sieve that reads and writes a `List[bool]` | 209 | 2780 | 980 | 0.21 |
 | `float` | float add and multiply | 70 | 1317 | 577 | 0.12 |
-| `str_scan` | `for c in s`, 2.6M characters | 155 | 482 | 95 | 1.63 |
+| `str_scan` | `for c in s`, 2.6M characters (2026-12-30) | 113 | 398 | 85 | 1.33 |
 | `toplevel` | a loop over globals | 257 | 1936 | 1045 | 0.25 |
 | `mixed_ops` | many everyday operations | 230 | 867 | 249 | 0.92 |
 | `small_fn` | calls of small functions | 306 | 7504 | 4486 | 0.07 |
@@ -147,6 +147,7 @@ Hand-made Cranelift twins of three loops, cycles per step, 2026-12-27. They say 
 | a new key in a map is searched twice, inline and by the helper | `many_map` +2.6% instructions, `map_str` +1.6% |
 | a type with its own `index`, read as `r[i]` in a small body | the body leaves compiled code each time: +7% in a function, +22% in a method |
 | a position table on a non-ASCII string of 256 bytes or more | building one costs 17-19% more; `s[i]` is then constant time |
+| an `!x` whose `x` is a `str` that other code can hold (`!MSG`, `!s[0]`) copies it, so that each raise has its own `origin()` | 3M raises: +70% cycles, about 90 ns each. `!"text"` and `!"a {x}"` make no copy (2026-12-30) |
 | a loop with a `recover` in its body | +4% cycles: it goes back into compiled code at each step |
 
 ## What the measurements ruled out

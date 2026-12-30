@@ -85,7 +85,7 @@ pub(super) struct FiberCtx {
     pub(super) walk_base: usize,
     /// See [`Vm::repr_active`]: the containers the task's parked renders have open.
     pub(super) repr_active: Vec<super::GcRef>,
-    /// M1.6 — this context owns its own per-fiber side state (`str_intern` and the
+    /// M1.6 — this context owns its own per-fiber side state (the daemon group and the
     /// in-flight socket-op state below), so [`Vm::swap_ctx`] swaps it. `false`
     /// for a context that aliases the shell's (tests only: every fiber and box context owns its
     /// side state).
@@ -108,10 +108,6 @@ pub(super) struct FiberCtx {
     pub(super) module_objs: Arc<super::module_table::ModuleTable>,
     /// See [`Vm::daemons`]: the daemon group this task's `spawn`s join. Swapped under `owns_side`.
     pub(super) daemons: super::DaemonGroup,
-    /// M19 Phase 3 — the fiber's `ConstStr` intern cache (GC roots). Per fiber:
-    /// swapped by [`Vm::swap_ctx`] when `owns_side`. Empty for a context that does not own side
-    /// state (it aliases the shell's cache).
-    pub(super) str_intern: fxhash::FxHashMap<usize, GcRef>,
     /// D6c — per-socket read/accept/write timeout marker. A socket op given a `timeout_ms` parks on
     /// the netpoller with a deadline; if that deadline elapses before the fd fires, the poll thread
     /// (which owns the detached [`Fiber`]) sets this `true` and re-injects the fiber. It

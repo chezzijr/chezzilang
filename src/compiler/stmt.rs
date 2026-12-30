@@ -543,7 +543,7 @@ impl Compiler {
         k: usize,
         span: Span,
     ) -> ProtoId {
-        let mut child = FnComp::new(name.to_string(), k + 1, false);
+        let mut child = FnComp::new(name.to_string(), k + 1, false, &self.literals);
         for i in 0..=k {
             child.add_local(format!("$t{i}"));
         }
@@ -676,7 +676,7 @@ impl Compiler {
                 let (kept, free) = filter_entries_free_block(&snap, body, &[]);
                 let entries = self.with_witness_captures(&snap, kept, Some(&free));
                 let captured_names: Vec<String> = entries.iter().map(|e| e.name.clone()).collect();
-                let mut child = FnComp::new("<spawned task>".to_string(), 0, false);
+                let mut child = FnComp::new("<spawned task>".to_string(), 0, false, &self.literals);
                 // Uniform by-reference capture (Task A): the block's own boxed-name set (unwired).
                 child.boxed_names = captured_names_of_body(body, &[]);
                 child.captured_names = captured_names;
