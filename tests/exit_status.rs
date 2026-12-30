@@ -479,7 +479,7 @@ print("after nursery")
     );
 }
 
-// ===== gaps.md W7-57 — a run-wide `os.exit` must reach the parties that are not POLLING =====
+// ===== W7-57 — a run-wide `os.exit` must reach the parties that are not POLLING =====
 //
 // W7-47 published the exit where every *blocking wait* could see it. That leaves out every party
 // whose next checkpoint is not a poll: a fiber spinning in a CPU loop reaches no wait at all, and a
@@ -1102,7 +1102,7 @@ test "c_counts" {
     assert!(!out.contains("cleanup failed"), "{out:?}");
 }
 
-/// W7-57 review, prosecutor 2 charge 2 -- re-pinned by TICKET-067 (`docs/contributing/gaps.md` W10-12).
+/// W7-57 review, prosecutor 2 charge 2 -- re-pinned by TICKET-067 (W10-12).
 ///
 /// A test leaks an `Executor` job that `os.exit`s 400 ms later. Since TICKET-067 the A2 join is
 /// scoped PER TEST (`Vm::exec_registry_mark` / `Vm::reap_executors_since`), so the leaking test joins
@@ -1176,7 +1176,7 @@ test "c_after" {
     );
 }
 
-/// TICKET-067 (`docs/contributing/gaps.md` W10-12) -- the DOCUMENTED CEILING that survives the per-test A2 join.
+/// TICKET-067 (W10-12) -- the DOCUMENTED CEILING that survives the per-test A2 join.
 ///
 /// `shared_ex` is built at the `_test.chz` MODULE TOP LEVEL, so it sits below every test's registry
 /// mark and no test joins it. `a_leaks_a_job` returns at once, and the leaked job's `os.exit(3)`

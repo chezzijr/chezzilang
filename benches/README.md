@@ -1,8 +1,7 @@
 # benches/ — Chezzi vs CPython microbenchmarks
 
 A small sweep that measures the Chezzi VM against CPython on the same workload, to track
-where the runtime spends time and whether the optimization track (`docs/design/roadmap.md §4`,
-roadmap **M19**) is moving the numbers. The baseline lives in **[`docs/contributing/benchmarks.md`](../docs/contributing/benchmarks.md)**.
+where the runtime spends time and whether an optimization moves the numbers. The baseline lives in **[`docs/contributing/benchmarks.md`](../docs/contributing/benchmarks.md)**.
 
 ## Layout
 
@@ -42,7 +41,7 @@ before its timing means anything.
 | `empty` | startup — empty program           | (no output) |
 
 > `primes` here is the **sequential** single-task variant. The spawned/parallel version
-> lives at `examples/primes_parallel.chz` (it's a golden test) — don't conflate them.
+> lives at `examples/concurrency/primes_parallel.chz` (it's a demo) — don't conflate them.
 
 ## Running
 
@@ -74,16 +73,15 @@ RUNS=3 python3 maxrss.py ./target/release/chezzi run chz/map.chz   # Chezzi
 
 RSS is the honest number — the internal `CHEZZI_HEAP_STATS=1 peak_live_bytes` probe
 under-measures (ignores off-heap `Vec`/`HashMap` capacity). Baseline table + reading:
-`docs/contributing/benchmarks.md` → "Memory baseline — Go vs Chezzi".
+`docs/contributing/benchmarks.md` → "Peak memory against Go".
 
 ## Scheduler ancestor references (Go / Rust / Python vs `--threads`)
 
 `go/nursery_fanout.go`, `rust/nursery_fanout.rs`, `py/nursery_fanout.py` are twins of
-`examples/primes_parallel.chz` (4-task CPU fan-out), each taking a worker-count argument
+`examples/concurrency/primes_parallel.chz` (4-task CPU fan-out), each taking a worker-count argument
 (`GOMAXPROCS` env for Go, argv N for Rust, `max_workers` argv for Python) so a sweep lines up
 against `chezzi run --threads=N`. Used to check the M:N scheduler's idle-worker policy
-(`docs/contributing/gaps.md` W8-7/W8-8) against the owning ancestors instead of reasoning about it — see
-`docs/contributing/benchmarks.md` → "W8-7 / W8-8 idle-worker-policy fix".
+(W8-7/W8-8) against the owning ancestors instead of reasoning about it.
 
 ## Scheduler cost shapes (`sched/`, no CPython twin)
 
@@ -92,7 +90,7 @@ where a run-wide send-wake walk (`MnSched::wake_run_wide`) is most likely to cos
 once per send on a single channel, and a long registry (one live sched per nursery-nesting level).
 `tests/bench_coverage.rs` and `tests/difftest.rs` only scan `benches/chz/` + `benches/py/` by name,
 so `sched/` sits outside both gates and outside `run.chz`'s driver list — CPython has no nursery, so
-neither fixture has a twin to pair with. Time by hand (see `docs/contributing/benchmarks.md`'s TICKET-099 section):
+neither fixture has a twin to pair with. Time by hand:
 
 ```sh
 CHEZZI_THREADS=4 ./target/release/chezzi run benches/sched/send_one_channel.chz  # 19999900000

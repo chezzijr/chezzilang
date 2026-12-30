@@ -578,7 +578,7 @@ impl Checker {
         // fails, the method could not conform for ANY instantiation and its own message is the true
         // one. Measured, the structural test alone is too wide — a wrong ARITY or a wrong PARAM
         // type leaves the param un-inferred too, and there "add a result annotation" is advice that
-        // does not work (`docs/contributing/gaps.md` W8-43's neighbour table).
+        // does not work (W8-43's neighbour table).
         let probed = self.probe_uninferable_dependent_result_params(tps, params, ret, &mut sub);
         let before = self.errors.len();
         self.enforce_bounds(tps, tps, &sub, span);

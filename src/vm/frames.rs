@@ -1375,7 +1375,7 @@ impl Vm {
             if let Some(e) = self.take_halt_at(span, sampled) {
                 return Err(e);
             }
-            // gaps.md W7-57 — a run-wide `os.exit` from another party. This is the checkpoint for the
+            // W7-57 — a run-wide `os.exit` from another party. This is the checkpoint for the
             // shapes NO blocking wait can reach: a spinning top-level `main` (`cancel == None`,
             // `cancel_outer` empty — it hung forever) and a spinning eager `Executor` job (whose
             // `cancel` is its executor's `cancel` token, which an `os.exit` must NOT trip). So the
@@ -1416,8 +1416,7 @@ impl Vm {
 
     /// [`Vm::halt_requested`], with the owned half read only when `owned`. The two CPU checkpoints
     /// ([`Vm::jump_checked`], [`Vm::guarded_checkpoint`]) pass their 1-in-1024 sample: walking the
-    /// open nurseries on every element cost +11.6 % on `benches/chz/hof_nursery.chz` (TICKET-188,
-    /// `docs/contributing/benchmarks.md`). The cancel half still runs every time; it is the same `halt_of`.
+    /// open nurseries on every element cost +11.6 % on `benches/chz/hof_nursery.chz` (TICKET-188). The cancel half still runs every time; it is the same `halt_of`.
     fn halt_read(&self, owned: bool) -> Option<Halt> {
         if self.cancel_suppressed() {
             return None;
@@ -1578,7 +1577,7 @@ impl Vm {
         matches!(self.cut, Some(Cut::Cancelled))
     }
 
-    /// gaps.md W7-57 — how the three CPU-side checkpoints ([`Vm::jump_checked`]'s loop back-edge,
+    /// W7-57 — how the three CPU-side checkpoints ([`Vm::jump_checked`]'s loop back-edge,
     /// [`Vm::guarded`]'s native-HOF re-entry, [`Vm::frame_depth_guard`]'s function entry via
     /// [`Vm::call_halt`], TICKET-224) deliver a run-wide `os.exit`. These three are the only
     /// halts a spinning party ever reaches, and they need one thing the blocking rungs' bare
@@ -1684,7 +1683,7 @@ impl Vm {
         // §2c1 — EVERY nursery on the M:N engine activates an EAGER sched NOW, so a `spawn`
         // in the body injects a LIVE fiber that runs concurrently with the rest of the body.
         // That is Go's `go f()`: the task starts at the `spawn`, and the join keeps its own
-        // (orthogonal) job of guaranteeing COMPLETION by the barrier (`docs/design/roadmap.md` §2b/§2c1).
+        // (orthogonal) job of guaranteeing COMPLETION by the barrier (`docs/reference/concurrency/01-model.md` §4).
         //
         // A nursery never builds a private sched:
         // at EVERY worker count it registers a scope on the fiber's OWN sched
@@ -1700,7 +1699,7 @@ impl Vm {
         // worker for a joiner that can park (TICKET-125 and TICKET-127 false-faulted `i6n2` at
         // T=4); a joiner inside a native callback cannot park and hands its slot over in
         // `Vm::joiner_shell` (TICKET-245). Cost: while the OUTER body is open, these tasks share the outer sched's
-        // runners (`docs/contributing/gaps.md` W13-27). Every party that runs code is a fiber on a
+        // runners (W13-27). Every party that runs code is a fiber on a
         // worker shell (`Vm::run_root`), main included, so this is every nursery.
         let scope = self.activate_fiber_owned_nursery(span);
         self.eager_scheds.push(scope);

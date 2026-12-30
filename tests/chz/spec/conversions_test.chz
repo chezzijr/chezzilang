@@ -42,7 +42,7 @@ test "float repr breaks an exact tie to even" {
     # When the two shortest candidate reprs are EXACTLY equidistant from the value, CPython
     # (David Gay's dtoa) breaks the tie to EVEN. Rust's shortest formatter breaks it away from
     # zero, which used to leak straight into `str`/`print`/interpolation/`json.stringify`.
-    # docs/contributing/gaps.md W7-32; every expected string below is a real CPython 3.14.6 `repr()`.
+    # W7-32; every expected string below is a real CPython 3.14.6 `repr()`.
     assert "{771.5462036132812}" == "771.5462036132812"     # exact 771.54620361328125
     assert "{1007730844620651.2}" == "1007730844620651.2"   # exact 1007730844620651.25
     assert "{-887777373534812.25}" == "-887777373534812.2"  # negative

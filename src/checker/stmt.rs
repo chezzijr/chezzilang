@@ -311,7 +311,7 @@ impl Checker {
                                 format!(
                                     "default value for field '{}': expected {expected_s}, found {actual_s}{note}{}",
                                     field.name,
-                                    self.slot_note(&expected, &actual)
+                                    self.value_note(def, &expected, &actual)
                                 ),
                             );
                         }

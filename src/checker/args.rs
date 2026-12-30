@@ -532,7 +532,10 @@ impl Checker {
             // A sibling may have pinned `T` to the int (`Pair(1, 2.5)`), so the float note is
             // asked both ways.
             let note = match float_fix_note_join(own, expected) {
-                "" => self.slot_note(expected, own),
+                "" => match self.value_note(arg, expected, own) {
+                    "" if self.fits_unsolved_payload(expected, own) => CARRIER_FIX_NOTE,
+                    note => note,
+                },
                 float => float,
             };
             let note = match self.slot_choice_text(expected, own) {
@@ -547,6 +550,24 @@ impl Checker {
             );
         }
         refined
+    }
+
+    /// Is the plain `own` one `?` away from a carrier slot that still names a type parameter of the
+    /// callee (`[1]` at `List[T]?`)? The payload is solved from `own` as the `?x` call would solve
+    /// it, so a repeated `T` must agree; the caller's own `T` is a fixed type. A closure whose return
+    /// is not known yet gives no answer. It only picks a note.
+    fn fits_unsolved_payload(&mut self, expected: &Ty, own: &Ty) -> bool {
+        let Some((_, payload, _)) = expected.carrier_parts() else {
+            return false;
+        };
+        if own.carrier_parts().is_some() || matches!(own, Ty::Func { ret, .. } if ret.is_unknown())
+        {
+            return false;
+        }
+        let mut map = HashMap::new();
+        self.unify_arg(payload, own, &mut map);
+        map.retain(|n, _| !self.type_params.contains_key(n));
+        self.assignable(&subst(payload, &map), own)
     }
 
     /// Trial-check the given closure args (by index into `args`/`decl_tys`) against their declared
@@ -809,7 +830,7 @@ impl Checker {
                             " (the collection's element type is {expected}, fixed where the binding is declared; annotate the binding, e.g. `List[<protocol>] = []`, for a mixed/protocol collection)"
                         )
                     };
-                    format!("{coll}{}", self.slot_note(pt, &at))
+                    format!("{coll}{}", self.value_note(arg, pt, &at))
                 } else {
                     self.value_note(arg, pt, &at).to_string()
                 };

@@ -1,0 +1,22 @@
+# Tuples, a function that returns two values, and destructuring.
+#
+#   chezzi run examples/basics/pair.chz
+
+fn divmod(a: int, b: int) -> (int, int) {
+    return (a / b, a % b)
+}
+
+fn main() {
+    # multi-return + destructuring let
+    q, r := divmod(17, 5)
+    print(q)
+    print(r)
+
+    # tuple literal + element access
+    t := (q, r)
+    print(t.0)
+    print(t.1)
+    print(t)
+}
+
+main()

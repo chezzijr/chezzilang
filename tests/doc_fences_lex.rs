@@ -1,14 +1,16 @@
-//! Every ```chezzi fence in the docs `chezzi docs` bundles is copy-pasted by an LLM reading that
-//! bundle, so it must lex. The file list comes from `src/main.rs`'s `DOC_TOPICS` `include_str!`
-//! calls, not a hardcoded list, so a new bundled topic is covered automatically. This lexes only
-//! (`chezzi::lexer::tokenize` — the same lexer `chezzi tokens` runs) and never type-checks: most
-//! fences are fragments (a bare `struct` body, a lone expression), so a check-based guard would
-//! fail on correct docs. `tokenize` stops at the first error in a fence, so one fence reports at
-//! most one failure per run — a fence that goes green after one fix may still hold a second bad
-//! line. Guards `docs/contributing/gaps.md` W8-41: four lines used `;` as a statement separator, which is not
-//! a token in Chezzi.
+//! Every ```chezzi fence in the chapters `chezzi docs` bundles is copy-pasted by an LLM reading that
+//! bundle, so it must lex, and it must pass `chezzi check` as a file of its own. A fence that cannot
+//! (it uses names from the text around it, or it shows an error) says so: ```chezzi fragment. The
+//! mark is itself checked: a fragment that passes `chezzi check` must lose it, so the mark never
+//! hides a good sample. The file list comes from `src/main.rs`'s `DOC_TOPICS` `include_str!` calls,
+//! not a hardcoded list, so a new bundled topic is covered automatically. `tokenize` stops at the
+//! first error in a fence, so one fence reports at most one lex failure per run.
 
 use std::fs;
+use std::process::Command;
+
+use crate::support::spread;
+use crate::support::tmp_dir::TmpDir;
 
 /// Doc paths bundled by `chezzi docs`, derived from `src/main.rs`'s `DOC_TOPICS` entries
 /// (`include_str!("../docs/reference/<topic>/<chapter>.md")`), so the guard tracks the real bundle
@@ -92,22 +94,60 @@ fn every_reference_chapter_is_bundled() {
     );
 }
 
-fn chezzi_fences(path: &str) -> Vec<(usize, String)> {
-    let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
+/// One ```chezzi fence of a doc.
+struct Fence {
+    path: String,
+    /// 1-indexed line of the block's first line.
+    start: usize,
+    block: String,
+    /// Marked ```chezzi fragment: it does not pass `chezzi check` on its own.
+    fragment: bool,
+}
+
+fn chezzi_fences() -> Vec<Fence> {
     let mut fences = Vec::new();
-    let mut lines = text.lines().enumerate().peekable();
-    while let Some((i, line)) = lines.next() {
-        if line.trim() == "```chezzi" {
-            let start = i + 2; // 1-indexed, block starts next line
+    for path in doc_paths() {
+        let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path}: {e}"));
+        let mut lines = text.lines().enumerate();
+        while let Some((i, line)) = lines.next() {
+            let Some(info) = line.trim().strip_prefix("```") else {
+                continue;
+            };
             let mut block = String::new();
+            let mut closed = false;
             for (_, l) in lines.by_ref() {
                 if l.trim() == "```" {
+                    closed = true;
                     break;
                 }
+                // An opener inside a fence: the fence above it never closed, and would hide it.
+                assert!(
+                    !l.trim().starts_with("```chezzi"),
+                    "{path}:{}: this fence is not closed",
+                    i + 1
+                );
                 block.push_str(l);
                 block.push('\n');
             }
-            fences.push((start, block));
+            assert!(closed, "{path}:{}: this fence is not closed", i + 1);
+            let fragment = match info {
+                "chezzi" => false,
+                "chezzi fragment" => true,
+                other => {
+                    assert!(
+                        !other.starts_with("chezzi"),
+                        "{path}:{}: unknown fence mark '{other}'",
+                        i + 1
+                    );
+                    continue;
+                }
+            };
+            fences.push(Fence {
+                path: path.clone(),
+                start: i + 2,
+                block,
+                fragment,
+            });
         }
     }
     fences
@@ -116,12 +156,13 @@ fn chezzi_fences(path: &str) -> Vec<(usize, String)> {
 #[test]
 fn every_chezzi_fence_in_docs_lexes() {
     let mut failures = Vec::new();
-    for path in doc_paths() {
-        for (start_line, block) in chezzi_fences(&path) {
-            if let Err(e) = chezzi::lexer::tokenize(&block) {
-                let line = start_line + e.line - 1;
-                failures.push(format!("{path}:{line}: {e} (fence at {path}:{start_line})"));
-            }
+    for Fence {
+        path, start, block, ..
+    } in chezzi_fences()
+    {
+        if let Err(e) = chezzi::lexer::tokenize(&block) {
+            let line = start + e.line - 1;
+            failures.push(format!("{path}:{line}: {e} (fence at {path}:{start})"));
         }
     }
     assert!(
@@ -129,4 +170,34 @@ fn every_chezzi_fence_in_docs_lexes() {
         "chezzi fences that fail to lex:\n{}",
         failures.join("\n")
     );
+}
+
+#[test]
+fn every_chezzi_fence_in_docs_checks_or_is_a_fragment() {
+    let fences = chezzi_fences();
+    let whole = fences.iter().filter(|f| !f.fragment).count();
+    assert!(whole > 100, "only {whole} whole samples found");
+    let dir = TmpDir::new();
+    let failures = spread::spread_cells(4, fences.len(), |i| {
+        let f = &fences[i];
+        let file = dir.write(&format!("sample{i}.chz"), &f.block);
+        let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+            .arg("check")
+            .arg(&file)
+            .output()
+            .unwrap();
+        let at = format!("{}:{}", f.path, f.start);
+        match (out.status.success(), f.fragment) {
+            (true, false) | (false, true) => vec![],
+            (true, true) => vec![format!(
+                "{at}: passes `chezzi check`, so remove its `fragment` mark"
+            )],
+            (false, false) => vec![format!(
+                "{at}: fails `chezzi check`; fix it, or mark the fence ```chezzi fragment if it needs \
+                 names from the text around it or shows an error\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            )],
+        }
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

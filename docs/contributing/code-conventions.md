@@ -45,7 +45,7 @@ The full text of every convention, moved out of `AGENTS.md` (which every agent t
   not own — the `std.io` stdin readers run inline, and the engine demotes the worker for the call),
   `Fd` (a syscall on the `Fd` it takes: a FIFO, a device or a child's exit waits as `HostWait`, a disk file does
   not wait, a socket or a child's pipe parks the task), or `InterceptFfi(FfiOp)` / `InterceptTest(TestOp)` (`std.ffi.pin`/`unpin`/`errno`, `std.testing.cleanup`/`skip`: the engine runs the op; the registered fn never executes). Getting it wrong is a live starvation bug, not
-  a style nit; omitting it is a compile error, which is the point (`docs/design/roadmap.md` §3c).
+  a style nit; omitting it is a compile error, which is the point.
 - After merging a worktree branch: delete the branch + prune its worktree
   (`git worktree remove --force <wt>; git worktree prune; git branch -D <branch>`). Stale worktree
   `target/` dirs (~1.6G each) accumulate and fill the disk. Delete rejected branches too.
@@ -83,9 +83,10 @@ The full text of every convention, moved out of `AGENTS.md` (which every agent t
   (don't reach for Rust just because a test expects a panic). **Fall back to Rust `#[cfg(test)]` ONLY
   for what `assert` genuinely can't express:** compile-time checker diagnostics (`rejects`/`ok`),
   token/AST/bytecode/GC internals, gc-stress rooting (`run_capture_stress`), and concurrency
-  timing/scheduler behavior. Golden `examples/*.chz` + `.expected` stay fine for print-shape demos:
-  `tests/examples_golden.rs` runs EVERY example that has a `.expected` (discovered from disk); an
-  example whose prints race declares `# golden: unordered` in its header, one that pins stderr
+  timing/scheduler behavior. A golden `tests/golden/<topic>/*.chz` + `.expected` stays fine for a print shape;
+  `examples/` holds only demos that a reader learns from (`examples/README.md`).
+  `tests/examples_golden.rs` runs EVERY program of both trees that has a `.expected` (discovered from disk); a
+  program whose prints race declares `# golden: unordered` in its header, one that pins stderr
   `# golden: stderr`, and one that exits non-zero `# golden: exit <code>` (the exit status is
   checked in every mode, so a program that prints the right output and then faults fails).
   **That one runner is the owner of every example golden.** Do not add a
@@ -94,7 +95,7 @@ The full text of every convention, moved out of `AGENTS.md` (which every agent t
   disk. Only the cases the aggregate cannot express stay, such as an FFI platform skip, GC
   stress, a second stream's routing, a filesystem scratch round-trip, and a hang watchdog.
   When you delete a Rust behavioral test after porting, the `tests/chz` gates must stay green. Full
-  rationale + ranked runner follow-ups: `docs/design/roadmap.md §3b`; the suite's own guide:
+  runner follow-ups: [`backlog.md`](backlog.md#tests-and-oracles); the suite's own guide:
   `tests/chz/README.md`.
 - **ONE ENGINE.** The bytecode VM on its M:N scheduler is the only engine. `run_capture`/
   `run_program`/`run_file` and the golden helpers (`src/vm/golden_tests/`,
@@ -127,3 +128,27 @@ The full text of every convention, moved out of `AGENTS.md` (which every agent t
   **decline** (hang / stay silent / ask), never emit a confident wrong answer — a missing answer is
   recoverable, a wrong one teaches distrust of every answer. Worked example: gaps row **W7-12**
   (`git log -S W7-12`).
+
+## The binary-carrier standard
+
+The rule for text and bytes in std. Python `requests` (`content`), Go `net/http` and `os/exec`, and Rust `reqwest` and
+`Command` all give raw bytes first and text as an explicit step.
+
+1. **`bytes` carries arbitrary data.** A value that may not be UTF-8 is `bytes`. A `str` is valid UTF-8 text.
+2. **A byte-exact result keeps every field.** The result struct has `bytes` fields beside its status, headers or code. A
+   bytes-only shortcut is not the only way to get the data. Do not add a text copy of a bytes field (`body_str`): it is a
+   second carrier.
+3. **`bytearray` is a builder only.** Freeze it with `bytes.from_iter(ba)` before you pass it to an API. A received payload is
+   never a `bytearray`.
+4. **No silent lossy decode.** `b.decode()` gives `str!`; `b.decode_lossy()` is for display only.
+5. **The name without a suffix is the primary carrier**: `bytes` where the data can be binary, `str` where it is text only. Keep
+   a `_bytes` twin where the primary is text, and give it the same power.
+6. **An input that accepts text or bytes takes `BytesLike`** (`std.binary`), as a path input takes `PathLike`. A `str` encodes as
+   UTF-8. So there is no overload per type.
+7. **A type that moves bytes lists `io.Reader`, `io.Writer` or both**, and gives each its one method: `read_bytes(n) -> bytes!`
+   (`b""` is the end) and `write_bytes(data) -> int!` (all of it, or an error). It gets `copy_to`, `lines`, `read_all`,
+   `read_text` and `limit` from `Reader`. A limit on the wait is a setting of the type (`Socket.set_timeout`), never an
+   extra argument. A function that takes or gives a stream uses the protocol. Not on it yet: `std.compression`, the
+   `std.crypto` hashes, `std.csv`.
+8. **Only the smallest part of a new std type is native.** A type over an fd is a plain struct over `std._fd`'s `Fd`:
+   [`runtime-interface.md`](../design/runtime-interface.md).

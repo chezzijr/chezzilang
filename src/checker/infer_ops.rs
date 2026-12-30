@@ -285,7 +285,7 @@ impl Checker {
                         item.span,
                         format!(
                             "list element: expected {e_s}, found {t_s}{note}{}",
-                            self.slot_note(e, t)
+                            self.value_note(item, e, t)
                         ),
                     );
                 }
@@ -518,7 +518,7 @@ impl Checker {
                             v_expr.span,
                             format!(
                                 "map value: expected {ve_s}, found {vt_s}{}",
-                                self.slot_note(ve, &vt)
+                                self.value_note(v_expr, ve, &vt)
                             ),
                         );
                     }
@@ -1017,7 +1017,7 @@ impl Checker {
                 }
                 Ty::Bool
             }
-            // **B2** (`docs/contributing/gaps.md`) — `==`/`!=` yields `bool`, but the operands must be able to be
+            // **B2** — `==`/`!=` yields `bool`, but the operands must be able to be
             // equal. Only a **provably disjoint** pair (`1 == "a"`, `Box[int] == Box[str]`) is
             // rejected: that is always a bug in user code — Python answers `False` at runtime, but
             // Chezzi is statically typed, so — like mypy `--strict-equality`, Go, and Rust — it is a

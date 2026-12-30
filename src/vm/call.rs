@@ -664,9 +664,8 @@ impl Vm {
     ///
     /// `kind` is the native's [`crate::native::Kind`], carried from its registry entry on the
     /// `Obj::Native` value — it decides EVERYTHING this fn branches on (intercept / offload / timed
-    /// wait / inline). Nothing here compares a native's name to a string literal: that scatter is what
-    /// `docs/design/roadmap.md` §3c removed, because a new blocking native that forgot to join the old
-    /// `is_blocking` list failed silently.
+    /// wait / inline). Nothing here compares a native's name to a string literal: a new blocking native that
+    /// forgot to join a list of names would fail silently (`docs/contributing/code-conventions.md`).
     pub(super) fn invoke_native(
         &mut self,
         callee: Value,

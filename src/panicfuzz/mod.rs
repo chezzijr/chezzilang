@@ -20,6 +20,16 @@ pub mod run;
 
 pub use run::{Config, Outcome};
 
+/// The bytes of every print program, for the mutation strategy. The order is fixed, so a seed names
+/// the same input on every machine.
+pub fn load_corpus() -> Vec<Vec<u8>> {
+    use chezzi::native::std_embed::{checkout_root, example_programs};
+    example_programs(&checkout_root())
+        .iter()
+        .map(|p| std::fs::read(p).unwrap_or_else(|e| panic!("read {}: {e}", p.display())))
+        .collect()
+}
+
 /// Generate the input for `seed`, feed it to `chezzi check`, and classify. Returns the outcome plus
 /// the raw triggering input (so a finding can be reported / reproduced via `--seed N`).
 pub fn run_seed(cfg: &Config, seed: u64, corpus: &[Vec<u8>]) -> (Outcome, Vec<u8>) {

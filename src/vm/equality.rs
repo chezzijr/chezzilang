@@ -299,7 +299,7 @@ impl Vm {
     /// roots its children in its level slots instead (`walk.rs`).
     /// `#[inline(never)]` is MEASURED, not decoration: inlining the closures back into their
     /// callers once cost the neighbouring codegen **+3.3% on the `struct` bench** — a bench with no
-    /// `==` in it at all (`docs/contributing/benchmarks.md`).
+    /// `==` in it at all.
     #[inline(never)]
     pub(super) fn with_elem_roots<T>(
         &mut self,

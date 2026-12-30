@@ -1,6 +1,6 @@
 # tests/chz/stdlib/json_test.chz — std.json depth guard + `Json.len`'s scalar fault.
 #
-# Past 2000 levels of nesting in the INPUT, `parse` returns a clean `!e` (`docs/contributing/gaps.md` W8-5). `stringify` has no `T!E` to put an error in, so it faults instead, with a
+# Past 2000 levels of nesting in the INPUT, `parse` returns a clean `!e` (W8-5). `stringify` has no `T!E` to put an error in, so it faults instead, with a
 # message naming the cause. `Json.len` faults on the three scalar variants instead of silently
 # returning `0`. Run: `cargo run -- test tests/chz/`. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
@@ -64,7 +64,7 @@ test "parse past depth limit returns err and keeps running" {
 }
 
 test "parse original repro stays alive" {
-    # The exact shape from docs/contributing/gaps.md W8-5's original repro (100k-deep, well past the limit).
+    # The exact shape from W8-5's original repro (100k-deep, well past the limit).
     huge := "[".repeat(100000) + "]".repeat(100000)
     match json.parse(huge) {
         ?_ { assert false, "expected Err on a 100k-deep document" }
@@ -116,7 +116,7 @@ test "len containers count scalars fault" {
 test "stringify round trips negative zero and large int" {
     # W8-35 — numbers go through f64, so -0.0 loses its sign and a 19-digit
     # integer leaves in exponent form instead of round-tripping byte-exact
-    # (docs/contributing/gaps.md W8-35; CPython and Go both round-trip these).
+    # (W8-35; CPython and Go both round-trip these).
     match json.parse("-0.0") {
         ?j { assert json.stringify(j) == "-0.0" }
         !e { assert false, "expected Ok: " + e.error() }
@@ -129,7 +129,7 @@ test "stringify round trips negative zero and large int" {
 
 test "parse error names a location" {
     # W8-36 — a json.parse error carries no line/column/offset, so a failure
-    # in a large document locates nothing (docs/contributing/gaps.md W8-36).
+    # in a large document locates nothing (W8-36).
     match json.parse(r'{"a": 1,
  "b": }') {
         ?_ { assert false, "expected a parse Err" }

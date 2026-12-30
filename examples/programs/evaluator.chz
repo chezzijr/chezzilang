@@ -1,0 +1,229 @@
+# An arithmetic evaluator in three steps: split the text into tokens, parse them into a tree (an enum
+# that holds itself), then compute the result. A bad character, a missing parenthesis or a division by
+# zero comes back as an error through `?`, and the program prints it.
+#
+#   chezzi run examples/programs/evaluator.chz
+
+# ---- tokens ------------------------------------------------------------------------------------
+
+enum Tok {
+    Num(int)
+    Plus
+    Minus
+    Star
+    Slash
+    LParen
+    RParen
+}
+
+fn is_digit(c: str) -> bool {
+    return c >= "0" and c <= "9"
+}
+
+fn digit_val(c: str) -> int {
+    return ord(c) - ord("0")
+}
+
+# Scan a source string into a token list. Unknown characters fail with an error.
+fn tokenize(src: str) -> List[Tok]! {
+    toks: List[Tok] = []
+    i := 0
+    n := src.len()
+    while i < n {
+        c := src[i]
+        if c == " " {
+            i += 1
+        } elif c == "+" {
+            toks.push(Tok.Plus)
+            i += 1
+        } elif c == "-" {
+            toks.push(Tok.Minus)
+            i += 1
+        } elif c == "*" {
+            toks.push(Tok.Star)
+            i += 1
+        } elif c == "/" {
+            toks.push(Tok.Slash)
+            i += 1
+        } elif c == "(" {
+            toks.push(Tok.LParen)
+            i += 1
+        } elif c == ")" {
+            toks.push(Tok.RParen)
+            i += 1
+        } elif is_digit(c) {
+            val := 0
+            while i < n and is_digit(src[i]) {
+                val = val * 10 + digit_val(src[i])
+                i += 1
+            }
+            toks.push(Tok.Num(val))
+        } else {
+            return !"bad character '{c}' at {i}"
+        }
+    }
+    return ?toks
+}
+
+# ---- AST ---------------------------------------------------------------------------------------
+
+enum Ast {
+    Lit(int)
+    Bin(str, Ast, Ast)        # self-recursive: an operand is itself an Ast
+}
+
+# ---- parser ------------------------------------------------------------------------------------
+#
+# Grammar (precedence-climbing, left-associative):
+#   expr   := term (('+' | '-') term)*
+#   term   := factor (('*' | '/') factor)*
+#   factor := Num | '(' expr ')'
+
+struct Parser {
+    toks: List[Tok]
+    pos: int
+
+    fn peek(self) -> Tok? {
+        if self.pos < self.toks.len() {
+            return ?self.toks[self.pos]
+        }
+        return None
+    }
+
+    fn advance(self) {
+        self.pos += 1
+    }
+
+    fn parse_expr(self) -> Ast! {
+        left := self.parse_term()?
+        while true {
+            match self.peek() {
+                None { return ?left }
+                ?t {
+                    match t {
+                        Tok.Plus {
+                            self.advance()
+                            right := self.parse_term()?
+                            left = Ast.Bin("+", left, right)
+                        }
+                        Tok.Minus {
+                            self.advance()
+                            right := self.parse_term()?
+                            left = Ast.Bin("-", left, right)
+                        }
+                        _ { return ?left }
+                    }
+                }
+            }
+        }
+        return ?left
+    }
+
+    fn parse_term(self) -> Ast! {
+        left := self.parse_factor()?
+        while true {
+            match self.peek() {
+                None { return ?left }
+                ?t {
+                    match t {
+                        Tok.Star {
+                            self.advance()
+                            right := self.parse_factor()?
+                            left = Ast.Bin("*", left, right)
+                        }
+                        Tok.Slash {
+                            self.advance()
+                            right := self.parse_factor()?
+                            left = Ast.Bin("/", left, right)
+                        }
+                        _ { return ?left }
+                    }
+                }
+            }
+        }
+        return ?left
+    }
+
+    fn parse_factor(self) -> Ast! {
+        match self.peek() {
+            None { return !"expected a number or '('" }
+            ?t {
+                match t {
+                    Tok.Num(v) {
+                        self.advance()
+                        return ?Ast.Lit(v)
+                    }
+                    Tok.LParen {
+                        self.advance()
+                        inner := self.parse_expr()?
+                        match self.peek() {
+                            None { return !"expected ')'" }
+                            ?rt {
+                                match rt {
+                                    Tok.RParen {
+                                        self.advance()
+                                        return ?inner
+                                    }
+                                    _ { return !"expected ')'" }
+                                }
+                            }
+                        }
+                    }
+                    _ { return !"expected a number or '('" }
+                }
+            }
+        }
+    }
+}
+
+# ---- evaluator ---------------------------------------------------------------------------------
+
+fn eval(node: Ast) -> int! {
+    match node {
+        Ast.Lit(v) {
+            return ?v
+        }
+        Ast.Bin(op, l, r) {
+            a := eval(l)?
+            b := eval(r)?
+            match op {
+                "+" { return ?(a + b) }
+                "-" { return ?(a - b) }
+                "*" { return ?(a * b) }
+                "/" {
+                    if b == 0 {
+                        return !"division by zero"
+                    }
+                    return ?(a / b)
+                }
+                _ { return !"unknown operator '{op}'" }
+            }
+        }
+    }
+}
+
+# ---- driver ------------------------------------------------------------------------------------
+
+fn calc(input: str) -> int! {
+    toks := tokenize(input)?
+    p := Parser(toks, 0)
+    ast := p.parse_expr()?
+    match p.peek() {
+        ?_ { return !"trailing input" }
+        None { return eval(ast) }
+    }
+}
+
+fn main() {
+    # left-assoc: "10 - 4 - 3" is (10-4)-3 = 3; "7 / 0" -> an error; "1 + " parse error;
+    # "3 % 2" bad character; "(1 + 2" unbalanced.
+    inputs := ["1 + 2 * 3", "(1 + 2) * 3", "2 * (3 + 4) - 5", "100 / 5 / 2", "10 - 4 - 3", "2 + 3 * 4 - 10 / 2", "7 / 0", "1 + ", "3 % 2", "(1 + 2", "42"]
+    for src in inputs {
+        match calc(src) {
+            ?v:  print("{src} = {v}")
+            !e: print("{src} -> error: {e.error()}")
+        }
+    }
+}
+
+main()

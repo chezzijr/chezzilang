@@ -1,5 +1,5 @@
 # Bench: while + %, primes below 200k (sequential, single task — distinct from
-# examples/primes_parallel.chz which splits across spawned tasks). Stresses the integer
+# examples/concurrency/primes_parallel.chz which splits across spawned tasks). Stresses the integer
 # arithmetic hot path (modulo, compare, increment) and per-iteration dispatch. Prints 17984.
 
 fn is_prime(n: int) -> bool {

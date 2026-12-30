@@ -19,8 +19,6 @@ mod editor_nvim;
 mod editor_tmlanguage;
 #[path = "../example_golden_headers.rs"]
 mod example_golden_headers;
-#[path = "../gaps_ledger_count.rs"]
-mod gaps_ledger_count;
 #[path = "../judge.rs"]
 mod judge;
 #[path = "../no_wall_clock_ratio_gates.rs"]

@@ -1,4 +1,4 @@
-# std.ops -- the operator and container protocols.
+# std.ops — the operator and container protocols.
 #
 # Operators need no import: `a + b` lowers to `add(self, other)` when the type lists `Add`, and
 # `x in obj` lowers to `contains(self, item)` when it lists `Contains`. A bound or a protocol name

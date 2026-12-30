@@ -685,7 +685,7 @@ fn synthesize_providers_into(stmts: &mut Vec<Stmt>, file: u32) {
 /// passes it and recurses at RUNTIME instead — a clean `maximum call depth (10000) exceeded`, rc 1,
 /// the same shape as CPython's `RecursionError`. Following ordinary
 /// call edges too would mean deciding recursion over the whole program's call graph, which is a
-/// confident-wrong-answer risk the project declines to take (`docs/contributing/gaps.md` W7-12); the runtime
+/// confident-wrong-answer risk the project declines to take (W7-12); the runtime
 /// fault is the documented, accepted outcome (`docs/reference/syntax/` §5).
 pub(crate) fn check_provider_cycles_in(
     edges: &HashMap<String, (Vec<String>, Span)>,

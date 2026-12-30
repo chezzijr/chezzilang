@@ -5,7 +5,7 @@ use super::*;
 
 // ----- golden parity -----
 
-/// Qualified-FFI-width golden: `examples/ffi_qualified.chz` declares `extern fn abs(ffi.int32) ->
+/// Qualified-FFI-width golden: `tests/golden/ffi/ffi_qualified.chz` declares `extern fn abs(ffi.int32) ->
 /// ffi.int32` — a QUALIFIED width name in an extern signature. `resolve_ctype_d` maps it to the
 /// SAME `CType::Int32` the bare `int32` resolves to, so the C ABI marshalling is identical. Runs
 /// wherever the `libc`/`libm` aliases resolve, otherwise prints a SKIP line naming the reason;
@@ -18,8 +18,9 @@ fn golden_ffi_qualified_chz_via_run_file() {
         return;
     }
     let base = crate::native::std_embed::checkout_root();
-    let path = base.join("examples/ffi_qualified.chz");
-    let expected = std::fs::read_to_string(base.join("examples/ffi_qualified.expected")).unwrap();
+    let path = base.join("tests/golden/ffi/ffi_qualified.chz");
+    let expected =
+        std::fs::read_to_string(base.join("tests/golden/ffi/ffi_qualified.expected")).unwrap();
     let (vm_out, _e1, vm_res, _) = run_file(&path);
     vm_res.expect("ffi_qualified.chz should run on the VM");
     assert_eq!(

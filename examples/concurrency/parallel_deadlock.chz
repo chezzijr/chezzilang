@@ -1,0 +1,29 @@
+# A deadlock: every task of the run is blocked.
+#
+# Both tasks wait for a value that nobody sends, and `main` waits for both tasks. Chezzi sees that
+# nothing can go on, and ends the run with one report that lists where each task waits, as Go does with
+# `all goroutines are asleep - deadlock!`.
+#
+# While one task can still run, there is no report, because a later `send` may wake the others. The
+# report comes when the last running task stops or blocks.
+#
+#   chezzi run examples/concurrency/parallel_deadlock.chz
+#   # runtime error: deadlock: every task is blocked
+
+fn waiter(c: Channel[int]) {
+    print("waiting")
+    c.recv()
+    print("got it")          # never reached — no producer
+}
+
+fn main() {
+    a := Channel[int]()
+    b := Channel[int]()
+    parallel {
+        spawn waiter(a)
+        spawn waiter(b)
+    }
+    print("done")            # never reached — the nursery deadlocks
+}
+
+main()

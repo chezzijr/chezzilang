@@ -765,11 +765,22 @@ fn lexes_i64_min_magnitude() {
     );
     // 2^63 + 1 and beyond are genuinely unrepresentable even when negated → still a lex error.
     assert!(tokenize("9223372036854775809").is_err());
-    // Underscored form of exactly 2^63 also folds.
-    assert_eq!(
-        kinds("9_223_372_036_854_775_808"),
-        vec![Token::IntMinMagnitude, Token::Newline, Token::Eof]
-    );
+    // Underscored form of exactly 2^63 also folds, and so does 2^63 in every other base.
+    let binary = format!("0b1{}", "0".repeat(63));
+    for min in [
+        "9_223_372_036_854_775_808",
+        "0x8000000000000000",
+        "0x8000_0000_0000_0000",
+        "0o1000000000000000000000",
+        &binary,
+    ] {
+        assert_eq!(
+            kinds(min),
+            vec![Token::IntMinMagnitude, Token::Newline, Token::Eof],
+            "{min}"
+        );
+    }
+    assert!(tokenize("0x8000000000000001").is_err());
 }
 
 #[test]
@@ -1513,7 +1524,7 @@ fn span_file_is_stamped_by_the_lex_and_carried_by_hole_tokens() {
     assert!(saw_hole, "expected one hole");
 }
 
-/// A `LexError` points at the offending CHARACTER, on both axes (`docs/contributing/gaps.md` M24-7).
+/// A `LexError` points at the offending CHARACTER, on both axes (M24-7).
 ///
 /// Every expected column below is hand-counted from the source, from the position rule the
 /// ancestors set (measured 2026-08-14, rustc 1.x):

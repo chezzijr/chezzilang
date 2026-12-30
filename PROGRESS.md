@@ -3,15 +3,12 @@
 Chezzi is a fast, statically typed scripting language with a Python feel, built by hand in Rust.
 
 This file is the single source of truth for "what is next". It holds the current state only.
-Finished work is in git (`git log`) and in this month's dated log.
+Finished work is in git (`git log`).
 
 ## How to update this file
 
-- Write each new dated entry at the top of `docs/history/progress/<YYYY-MM>.md` for the current
-  month. Create the month file when the month starts. Newest entries go first.
-- Change this file only when the phase, the focus, the next steps or the ledger count change.
+- Change this file only when the phase, the focus, the next steps or the known bugs change.
 - Keep this file at 300 lines or fewer. Delete a finished item; git keeps it.
-- Re-derive the open-row count after every merge (see [Ledger](#ledger)).
 
 ## Where things stand
 
@@ -48,8 +45,8 @@ a default build, and `--no-default-features` builds without the JIT.
 - A call of a small function or method runs as its body, with no frame (at most 24 ops, no call, no loop).
 - In a loop, an `int` or `float` local of a known type keeps its plain number in a register, with no tag test.
 - A new opcode ships with its JIT arm and a parity cell (`jit-abi.md` §10 and §11).
-- Levers, landed and open: [`jit-optimizations.md`](docs/design/jit-optimizations.md). Numbers:
-  [`benchmarks-jit.md`](docs/contributing/benchmarks-jit.md).
+- Open levers and their rules: [`backlog.md`](docs/contributing/backlog.md#performance). Numbers:
+  [`benchmarks.md`](docs/contributing/benchmarks.md).
 
 ## What is next
 
@@ -76,7 +73,7 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
 
    First step: let the rule cover structs, protocol defaults and native std modules. After that: cache the
    check and the compile of std (parsing is already done at build time, `crates/chezzi-native/build.rs`).
-3. **Byte streams, the next parts** ([`stdlib-gaps.md`](docs/design/stdlib-gaps.md) §1.1): gzip and hash streams, CSV
+3. **Byte streams, the next parts** ([the standard](docs/contributing/code-conventions.md#the-binary-carrier-standard)): gzip and hash streams, CSV
    rows, tar. HTTP bodies are streams since 2026-12-28 (`request.stream`). Known limits of part 1:
    - `io.read_line()` hands its worker over on each call, 70 us at 28 workers. `io.stdin().lines()` takes a line that is
      in the buffer without that (`_buffered_line`); `read_line` can do the same.
@@ -131,16 +128,7 @@ None is known (2026-12-28).
 Standing owner decision (2026-11-02): `benches/sched/extern_abs` may run slower than base (5-14% measured, accepted for
 that cell only); every other bench cell keeps the 10% gate.
 
-## Ledger
-
-[`docs/contributing/gaps.md`](docs/contributing/gaps.md) is a short ledger of open rows. Each row is
-re-verified on the release binary. **13 open rows** today: W8-19, W13-28, W15-4, W15-5, W15-10,
-W17-1, W23-1, W24-1, W24-2, W25-1, W25-2, W25-4, W25-5. All are P2/P3 or tracking rows.
-`tests/gaps_ledger_count.rs` checks this count.
-After each merge, re-derive it with `grep -c '^| \*\*W' docs/contributing/gaps.md`: a merge can
-produce a wrong counter with no conflict marker. Closed rows are in git: `git log -S '<row id>'`.
-
-Standing lessons from past waves:
+## Lessons from past bug hunts
 
 - The mechanical oracles (panic-fuzz, CPython differential) find almost nothing. Findings come from
   hand-built programs, judged against a Go, Rust or CPython reference that you run.
@@ -167,8 +155,8 @@ only, is a bug. Figures against CPython are in [`docs/contributing/benchmarks.md
   `Value`, the method-call inline cache, hot opcodes inlined in `run_until`, binop quickening and the
   4-way adaptive `CallMethod` cache.
 - **Open:** the longest stop-the-world pause is bounded at 100 ms until concurrent mark (`heap_stats_report_stw_pause`,
-  design: [`docs/design/go-shared-heap.md`](docs/design/go-shared-heap.md)).
-- Ranked levers are in [`docs/design/roadmap.md`](docs/design/roadmap.md) §4.
+  design: [`backlog.md`](docs/contributing/backlog.md#shared-heap)).
+- Open levers are in [`backlog.md`](docs/contributing/backlog.md#performance).
 
 To do a perf task:
 
@@ -184,9 +172,6 @@ bench than predicted.
 
 - **Bug discovery:** a cargo-fuzz parser target, Miri and sanitizers, proptest, metamorphic tests.
   Plan: [`docs/contributing/bug-discovery.md`](docs/contributing/bug-discovery.md).
-- **Stdlib gaps:** the binary-carrier standard and the open surface list (sync primitives, data
-  structures, compression, servers, serialization) are in
-  [`docs/design/stdlib-gaps.md`](docs/design/stdlib-gaps.md), with suggested batches.
 - **FFI:** callback trampolines are cached per closure identity/signature/thread (repeated calls
   reuse one; closures and captures stay rooted for the run); same-thread stored callbacks use
   `ffi.pin`/`ffi.unpin` (the pin table roots the closure; `unpin` poisons its process-lifetime
@@ -195,18 +180,15 @@ bench than predicted.
   NULL/non-UTF-8 is a callback fault), while callback returns stay scalar/`ptr`/void. The
   remaining surface is `str` struct fields, cross-thread callbacks / VM re-entry, pointer-deref
   builtins and a Rust userdata handle.
-- Design and ergonomics backlog: [`docs/contributing/backlog.md`](docs/contributing/backlog.md).
+- Everything open (bugs, std gaps, tools, tests, levers) is one list: [`docs/contributing/backlog.md`](docs/contributing/backlog.md).
 - **Go `test/chan` ports:** 17 of 20 files are in `tests/chz/go/`; select3 has 15 of its 24 cases. Not ported: select5
   (a generator), perm (directional channels), select2's heap check.
-- **`Set.map` / `Set.filter`.**
 
 ## Key links
 
 | what | where |
 |---|---|
 | index of all docs | [`docs/README.md`](docs/README.md) |
-| open-row ledger | [`docs/contributing/gaps.md`](docs/contributing/gaps.md) |
+| all open work: bugs, std gaps, tools, levers | [`docs/contributing/backlog.md`](docs/contributing/backlog.md) |
 | owner of each fact | [`docs/contributing/owners.md`](docs/contributing/owners.md) |
 | engineering lessons | [`docs/contributing/lessons.md`](docs/contributing/lessons.md) |
-| roadmap and design proposals | [`docs/design/roadmap.md`](docs/design/roadmap.md) |
-| this month's dated log | [`docs/history/progress/2026-12.md`](docs/history/progress/2026-12.md) |

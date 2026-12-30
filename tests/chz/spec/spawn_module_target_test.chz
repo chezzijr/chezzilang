@@ -1,4 +1,4 @@
-# A MODULE-QUALIFIED function is a `spawn` target, exactly as it is a `defer` target (gaps.md M24-5).
+# A MODULE-QUALIFIED function is a `spawn` target, exactly as it is a `defer` target (M24-5).
 #
 # `spawn lib.helper(x)` is a plain call through a NAMESPACE — a module is not a receiver value —
 # never a "spawn on a receiver". Go accepts `go pkg.F(x)` and `defer pkg.F(x)` alike.

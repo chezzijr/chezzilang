@@ -77,7 +77,7 @@ pub struct LoadedModule {
     pub ast: Module,
     /// The module's [`Span::file`] id (never 0; a std file has a fixed id, see `STD_FILE_IDS`), stamped into every span this module's
     /// source lexed to. Distinct per module — that is what makes the checker→compiler side-table
-    /// keys injective across the graph (`docs/contributing/gaps.md` W7-49). Kept here so a diagnostic can map a
+    /// keys injective across the graph (W7-49). Kept here so a diagnostic can map a
     /// span's `file` back to a module label.
     pub file: u32,
     pub imports: Vec<ResolvedImport>,
@@ -1309,7 +1309,7 @@ impl Builder {
     /// the same pair. Every `ResolveError` raised while resolving an import (cannot-find-module,
     /// cycle, too-deep, reserved-namespace, std-miss) is anchored at `import_span`, whose `file` is
     /// always this module's — the on-stack top, never the not-yet-pushed target — so this is the ONE
-    /// path a caller in that position ever needs (`docs/contributing/gaps.md` W8-15/W8-17a).
+    /// path a caller in that position ever needs (W8-15/W8-17a).
     fn importer_path(&self) -> Option<PathBuf> {
         self.on_stack.last().map(|(id, _)| id.0.clone())
     }
@@ -1700,7 +1700,7 @@ impl Builder {
     /// This is the ONE production lex seam for the module graph, and therefore where each module's
     /// [`Span::file`] id is assigned: `1..n`, never 0 (0 is reserved for synthesized / standalone
     /// single-file lexes). That id is what keeps the checker→compiler side tables injective across
-    /// modules — see the [`Span`] doc and `docs/contributing/gaps.md` W7-49.
+    /// modules — see the [`Span`] doc and W7-49.
     fn parse(
         &self,
         source: &str,

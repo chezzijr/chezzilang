@@ -1,0 +1,17 @@
+# Calls C functions. `libc` and `libm` are names that Chezzi maps to this machine's C library on Linux
+# and macOS. Any other name goes to `dlopen` as written.
+#
+#   chezzi run examples/ffi/ffi.chz
+
+extern "libm" {
+    fn cos(x: float) -> float
+    fn sqrt(x: float) -> float
+}
+
+extern "libc" {
+    fn strlen(s: str) -> int
+}
+
+print(cos(0.0))
+print(sqrt(4.0))
+print(strlen("hello"))

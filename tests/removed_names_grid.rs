@@ -45,7 +45,7 @@ fn scratch(tag: &str, src: &str) -> PathBuf {
     dir
 }
 
-/// Every `.chz` under the five source trees, sorted.
+/// Every `.chz` under the source trees, sorted.
 fn chz_files() -> Vec<PathBuf> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         let Ok(rd) = std::fs::read_dir(dir) else {
@@ -61,9 +61,10 @@ fn chz_files() -> Vec<PathBuf> {
         }
     }
     let mut out = Vec::new();
-    for tree in ["std", "examples", "tests/chz", "tests/corpus", "benches"] {
+    for tree in ["std", "tests/chz", "tests/corpus", "benches"] {
         walk(&root().join(tree), &mut out);
     }
+    out.extend(chezzi::native::std_embed::example_programs(&root()));
     out.sort();
     out
 }
@@ -241,9 +242,9 @@ fn carrier_alias_heads_are_rejected() {
 #[test]
 fn goldens_name_no_removed_spelling() {
     let mut red = Vec::new();
-    for path in chz_files() {
+    for path in chezzi::native::std_embed::example_programs(&root()) {
         let golden = path.with_extension("expected");
-        if !path.starts_with(root().join("examples")) || !golden.exists() {
+        if !golden.exists() {
             continue;
         }
         if removed_word(&std::fs::read_to_string(&path).unwrap()).is_some() {

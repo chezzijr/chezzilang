@@ -1,0 +1,21 @@
+# Passes a C struct by value. `div(numer, denom)` returns `struct div_t { int quot; int rem; }`. The
+# fields of the Chezzi struct, in order, define the C layout, and `int32` is C's `int`.
+#
+#   chezzi run examples/ffi/ffi_struct.chz
+
+import int32 from std.ffi
+
+struct DivT {
+    quot: int32
+    rem: int32
+}
+
+# `libc` is a LOGICAL library name the loader resolves per host (docs/reference/syntax/ §12b).
+
+extern "libc" {
+    fn div(numer: int32, denom: int32) -> DivT
+}
+
+r: DivT = div(17, 5)
+print(r.quot)
+print(r.rem)

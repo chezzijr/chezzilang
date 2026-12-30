@@ -262,7 +262,7 @@ fn hello_example_type_checks() {
 
 #[test]
 fn methods_example_type_checks() {
-    let src = include_str!("../../../examples/methods.chz");
+    let src = include_str!("../../../tests/golden/strings/methods.chz");
     ok(src);
 }
 

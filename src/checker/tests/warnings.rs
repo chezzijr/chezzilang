@@ -124,7 +124,7 @@ fn a_discarded_method_call_does_not_infer_its_receiver_again() {
 // ===== W8-2 — the discarded-`Result`/`Option` warning (`sig.rs`, the `StmtKind::Expr` arm) =====
 
 /// A `Result`/`Option` dropped on the floor **where it is genuinely lost** — inside a non-top-level
-/// proto, the positions filed as `docs/contributing/gaps.md` W8-2. Rust owns both carriers, marks them
+/// proto, the positions filed as W8-2. Rust owns both carriers, marks them
 /// `#[must_use]`, and warns on the drop. Every case here still type-checks CLEAN (that is `warns`'
 /// first assertion), so the exit code is unchanged. The top-level counterpart, which now warns
 /// too since the runtime no longer checks a top-level drop, is `a_top_level_drop_warns`.

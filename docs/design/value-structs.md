@@ -1,7 +1,7 @@
 # Design: Value structs + escape analysis (memory/perf milestone)
 
 **Status: stage 0 is counted and its decision is built (§5, 2026-12-28); the rest is a proposal, not started.** Decision support: read it to
-decide whether this is worth a milestone. Related: the memory levers in [`roadmap.md` §4](roadmap.md#4-optimizations-open-levers),
+decide whether this is worth a milestone. Related: the memory levers in [`backlog.md`](../contributing/backlog.md#performance),
 the memory campaign in [`benchmarks.md`](../contributing/benchmarks.md), and the explicit-type
 alternative [the packed-storage proposal below](#proposal-packed-data-and-numeric-kernels).
 
@@ -107,7 +107,7 @@ Each stage lands with failing-then-green tests and gc-stress, and is measured ag
 
   The rest is stored, compared, printed or given to a native function. These are upper bounds: a compiler must prove
   each case. The examples are small, and two echo servers make about half of their enums; with each program counted
-  equally, 63% of the enums and 38% of the structs of the examples fall in the three rows. `examples/primes_parallel.chz`
+  equally, 63% of the enums and 38% of the structs of the examples fall in the three rows. `examples/concurrency/primes_parallel.chz`
   ran out of time and is not in the table. In compiled code a loop step with one such object took 160-350 cycles
   (620 for `m.get(k)` with a missing key), and 52 or less without it. A `?` or a tuple took 580-760: it also left
   compiled code. The older count (2026-12-27: 29 of 2,652 constructor calls, 1.1%) was a text scan: it left out
@@ -156,7 +156,7 @@ Stage 0 is done, and the JIT makes no object for a value that is only read near 
 holds for the result of a small function that returns `T?` or `T!`. Both reach few sites, and neither helps structs in a
 container, which is what stages 1-3 are about; nothing measured so far asks for them. So keep the 55% already won, land the
 OS-return lever, and close the memory track: 2.2× Go on an all-structs benchmark is acceptable, and the single-object
-benches in `benchmarks.md` sit near 1.0× Go.
+benches sat near 1.0× Go then (an empty program is bigger now: `benchmarks.md`).
 
 ## 9. Explicit value and reference structs (owner preference, 2026-10-22)
 
@@ -211,7 +211,7 @@ s.x = 42                  # r.x is 42, as today
 5. **Every struct operation** (field get and set, `==`, hash, Display, `match`) handles an inline value and a slot. The rule "the representation never shows in output"
    stays.
 6. **A task shares a reference by handle**, as a struct is today and as Go shares a pointer: every task of a run
-   uses one heap ([`go-shared-heap.md`](go-shared-heap.md)).
+   uses one heap ([model](../reference/concurrency/01-model.md)).
 
 ### Two spellings to choose from
 

@@ -2,13 +2,13 @@
 
 ```chezzi
 enum Shape {
-    Circle(int)         # variants may carry data
+    Circle(int)         # a variant with data
     Square(int)
-    Point               # ...or not
+    Point               # a variant without data
 }
 
 fn area(s: Shape) -> float {
-    match s {                          # match is exhaustive — compiler checks all variants
+    match s {                          # must cover every variant
         Shape.Circle(r) { return 3.14 * (r * r).to_float() }
         Shape.Square(n) { return (n * n).to_float() }
         Shape.Point { return 0.0 }
@@ -16,164 +16,161 @@ fn area(s: Shape) -> float {
 }
 ```
 
-An enum body takes one variant per line: `enum E` then `A B` is a parse error naming the token after
-the variant (as Rust's `enum E { A B }`).
+Write one variant per line. `A B` on one line is `expected newline after enum variant 'A', found identifier 'B'`.
 
-An enum takes a protocol list after its name and type parameters, as a struct does (§7):
-`enum Col(Stringable)`, `enum Tree[T](Shape)`. The declaration must write every method of each listed
-protocol with the protocol's signature and satisfy each of the protocol's parents.
+**A variant is always `Enum.Variant`**: as a value (`Shape.Point`), a constructor (`Shape.Circle(2)`) and a pattern. So two
+enums may share a variant name.
 
-**Generic enums** take type parameters like generic structs; a payload may use them, and the enum's
-own type for recursive shapes — spell it `Self` or the enum's name with its type arguments. Type
-arguments are inferred from the constructor or written in an
-annotation, and are erased (a `Tree[int]` and a `Tree[str]` share one runtime shape). Bounds
-(`[T: Comparable]`) and several parameters (`Either[A, B]`) work.
+- A bare name is an error, `'Point' is a variant of enum 'Shape'; write it qualified as 'Shape.Point'`, unless the file
+  [imports the variant](14-imports.md#variant-import).
+- `?x`, `!e` and `None` stay bare.
+- A local or a parameter with the name of the enum shadows the enum.
+
+After `import geo`, write `geo.Color.Red`, as a value and as a pattern:
+
+```chezzi fragment
+import geo as g
+
+match shp {
+    g.Shape.Circle(r): r * r
+    g.Shape.Point:     0
+}
+```
+
+The prefix is the module name, its `as` alias, or the full path after an import with no alias (`lib.geo.Color.Red`). The
+module must own the enum. `geo.Red`, without the enum name, is an error.
+
+**Generic enums** take type parameters as structs do, also with bounds (`[T: Comparable]`) and several of them
+(`Either[A, B]`). Inside the enum, `Self` or `Tree[T]` names its own type:
 
 ```chezzi
 enum Tree[T] {
     Leaf
-    Node(T, Self, Self)   # `Self` is Tree[T] — same as `Tree[T], Tree[T]`
+    Node(T, Self, Self)
 }
 
 fn sum(t: Tree[int]) -> int {
     match t {
         Tree.Leaf { return 0 }
-        Tree.Node(v, l, r) { return sum(l) + v + sum(r) }   # v is int — T substituted in the match
+        Tree.Node(v, l, r) { return sum(l) + v + sum(r) }   # v is an int
     }
 }
+
+print(sum(Tree.Node(1, Tree.Leaf, Tree.Leaf)))      # T comes from the arguments
+e := Tree[int].Leaf                                 # nothing to infer T from: write it
 ```
 
-Explicit type args go **on the type**, not the variant (the declaration-site rule, §7b):
-`Tree[int].Node(1, Tree.Leaf, Tree.Leaf)`, `Pair[int, str].Both(1, "a")`. The same turbofish supplies
-args a payload cannot bind (a nullary variant: `Box[int].Empty`) and drives a generic static method
-(`Box[int].empty()`). `Tree.Node[int](…)` is rejected with a hint to write `Tree[int].Node(…)`.
+Type arguments stand on the enum, not on the variant (§7b): `Tree[int].Node(..)`, `Pair[int, str].Both(1, "a")`, and for a
+static method `Box[int].empty()`. `Tree.Node[int](..)` is `put the type arguments on the type: Tree[int].Node(...)`. An
+annotation works too. At run time a `Tree[int]` and a `Tree[str]` have the same shape.
 
-**Enum methods** are `fn name(self, …)` blocks after all variants. `self` is the whole enum value
-(a body usually does `match self`). A generic enum's methods may use its type parameters
-(`fn get(self) -> T`). An enum satisfies a protocol only by listing it (`enum Col(Stringable)`,
-`enum E(Eq)`); its methods then become the hooks. `str`/`eq` are free with nothing listed (default
-display, structural `==`). It can write `str`, `hash` with `eq`, and
-`add`/`sub`/`mul`/`div`/`mod`/`neg`/`compare` for the operator protocols, pass into
-bound generics (`fn twice[T: Add](x: T)`) and overload operators (`a + b`, `a / b`, `-a`, `a < b`), as
-struct methods do. There is no `derive`.
+**Methods** stand after all variants. `self` is the whole value, and a method may use the type parameters of the enum:
 
 ```chezzi
 enum Light {
     Red
-    Yellow
     Green
-    fn cost(self) -> int {           # method matching on self
-        match self {
-            Light.Red { return 0 }
-            Light.Yellow { return 1 }
-            Light.Green { return 2 }
-        }
-    }
-    fn next(self) -> Light {         # a method may return a new variant
+    fn next(self) -> Light {
         match self {
             Light.Red { return Light.Green }
-            Light.Yellow { return Light.Red }
-            Light.Green { return Light.Yellow }
+            Light.Green { return Light.Red }
         }
     }
 }
 
-print(Light.Green.cost())           # 2
-print(Light.Red.next().cost())      # 2
+print(Light.Red.next())      # Green
 ```
 
-**Variants are qualified** as `Enum.Variant` everywhere: as a value (`Shape.Point`), a constructor
-(`Shape.Circle(2)`) and a `match` arm (`Shape.Circle(r): …`). A bare user-variant name is a compile error
-that names the enum (unless imported, §12 "Variant import"). Two enums may share a variant name
-(`Color.Red`, `Light.Red`). A local or parameter named like the enum wins over it. The built-in
-`?x`/`!e`/`None` stay bare.
+**Protocols.** An enum satisfies a protocol only if it lists it, as a struct does (§7): `enum Col(Stringable)`,
+`enum Tree[T](Shape)`. It must write every method with the signature of the protocol, and satisfy the parents of the
+protocol.
 
-```chezzi
-p: Shape = Shape.Point          # qualified value
-c: Shape = Shape.Circle(2)      # qualified constructor
-match s {
-    Shape.Circle(r): r * r
-    Shape.Square(n): n * n
-    Shape.Point:     0
-}
-```
-
-A `match` arm may use `module.Enum.Variant`, so an enum from a whole-module `import geo` matches
-without a named import:
-
-```chezzi
-import geo
-import geo as g                  # an `as` alias works as the binder too
-c := geo.Color.Red
-match c {
-    geo.Color.Red:      print("red")
-    geo.Color.Green:    print("green")
-}
-match c {
-    g.Color.Red:        print("R")    # aliased binder
-    g.Color.Green:      print("G")
-}
-match shp {
-    geo.Shape.Circle(r): r * r        # payload bindings work as usual
-}
-```
-
-The binder is the module name (last path segment or `as` alias), or its full path after an
-un-aliased import (`lib.geo.Color.Red` after `import lib.geo`). The checker verifies that the module
-owns the enum. `module.Variant` without the enum name is not accepted.
-
-`match` also works on `T!E`/`T?`:
-
-```chezzi
-match safe_div(10, 2) {
-    ?v:  print("got {v}")
-    !e: print("failed: {e}")
-}
-```
+- Printing and `==` by structure need nothing. A `fn str(self)` changes the printing, also when nothing is listed.
+- List `Hashable` (write `hash`) for a map key or a set element, `Comparable` (`compare`) for `<`, and `Add`, `Sub`,
+  `Mul`, `Div`, `Mod`, `Neg` for the operators. The enum then also fits a bound such as `[T: Add]`. There is no `derive`.
 
 ### Patterns
 
-**Scrutinee kinds.**
-- an enum, `T?` or `T!E`
-- an **int/float/str**: literal arms, which always need a `_`. A float arm (`1.5:`, `-2.5:`) matches
-  by `==`: `-0.0` matches `0.0`, and no NaN literal exists (Python `case 1.5:`, Rust `1.5 =>`, Go
-  `case 1.5:`)
-- a **bool**: exhaustive once unguarded `true` and `false` arms both appear (a `_` after both warns as
-  unreachable)
-- a **tuple**: exhaustive once its arms cover the cartesian product of the element domains (no `_`)
-- a **struct**: destructured positionally (below)
+| Pattern | Matches | Binds |
+|---|---|---|
+| `?v` | a present `T?`, a successful `T!E` | `v` |
+| `!e` | the error of a `T!E` | `e` |
+| `None` | an absent `T?` | |
+| `?(?v)`, `?None` | a nested `T??`, layer by layer | `v` |
+| `?(a, b)` | a present tuple | `a`, `b` |
+| `!IoErr(code)` | the error of a `T!IoErr`, where `IoErr` is a struct | `code` |
+| `Color.Red`, `Shape.Circle(r)` | that variant | `r` |
+| `Point(x, y)` | that struct | `x`, `y` |
+| `3`, `-3`, `1.5`, `"a"`, `true` | that literal | |
+| `1..5`, `1..=5` | an `int` in the range, without or with the end | |
+| `(x, 0)` | that tuple shape | `x` |
+| `name` | anything | the whole value |
+| `_` | anything | |
 
-Patterns **nest**: a payload, a tuple element or a struct field may be a binding, a literal, `_`, a
-tuple, a struct or another variant, including a nested nullary variant (the `None` in `?None` matches,
-it does not bind).
+- Patterns nest: a payload, a tuple element or a struct field takes any pattern.
+- `!IoErr(code)` needs the declared error type to be `IoErr`. On a `T!` it is
+  `variant pattern 'IoErr' cannot match a value of type Error`.
 
-**String patterns** decode like the literal in an expression: `{{`/`}}` are braces (`"{{x}}"` matches
-`{x}`) and an all-digit hole is text (`"{4}"` matches `{4}`). A real hole (`"{x}"`) is a parse error
-(CPython: `patterns may only match literals`); compare in a guard. A raw `r"{x}"` keeps its braces.
+**What closes a match.** Every value must be covered.
 
-```chezzi
-match point {                  # tuple scrutinee
-    (0, 0):  "origin"
-    (0, y):  "on the y axis"
-    (x, y):  "at {x},{y}"     # an all-binding tuple arm is irrefutable (exhaustive)
-}
+| Value | Closed by |
+|---|---|
+| an enum | every variant |
+| `T?` | `?v` and `None` |
+| `T!E` | `?v` and `!e` |
+| `bool` | `true` and `false`, also as `true \| false` |
+| a tuple | `(x, y)`, or arms that cover every combination of its elements: `(true, _)`, `(false, true)`, `(false, false)` |
+| a struct | `Point(x, y)`, or arms that cover every combination of its fields: `S(true, _)`, `S(false, _)` |
+| `int`, `float`, `str` | only `_` or a name |
 
-match maybe_pair {             # nested: a tuple inside ...
-    None:         print("none")
-    ?((a, b)): print(a + b)
-}
+- `_` or a bare name closes every match.
+- An arm with a guard closes nothing. A payload is covered like a tuple: `?v` closes `?`, and so do `?true` and `?false`
+  together for a `bool?`. `?0` or `Pair(0, y)` alone does not.
+- A missing case is an error that shows the pattern: ``pattern `?_` is not covered``, ``pattern `!_` is not covered``,
+  ``pattern `E.B(_)` is not covered``, or ``add a `_` arm``.
+- The first arm that matches runs. A repeated arm is an error, `duplicate match arm '?_'`, also for a literal (`1` twice,
+  `1 | 1`, `0.0` and `-0.0`). An arm with a guard may come before the same arm without one: `1 if c:`, then `1:`. A range
+  inside an earlier range is not reported.
+- An arm that can never run is a warning, and the exit code does not change:
+  `unreachable match arm: an earlier arm already matches every value`.
 
-match nested {                 # nested nullary variant — the bare `None` MATCHES (not binds)
-    ?None:    "inner none"
-    ?(?v): "value {v}"
-    None:          "outer none"
+**A bare name always binds.** So a constant is rejected as a pattern; compare it in a guard:
+
+```chezzi fragment
+LIMIT: const int = 3
+match n {
+    x if x == LIMIT: print("at the limit")
+    other: print(other)
 }
 ```
 
-**Struct patterns** bind fields by position, in declaration order, with the struct's own name as the
-constructor. A struct has one constructor, so a lone all-binding `Point(x, y)` arm is irrefutable. Struct
-patterns nest (`Line(Point(x, y), _)`), instantiate generics (`Box(v)` on a `Box[int]` binds `v: int`)
-and take refutable literal fields (`Point(0, y)`, which needs a `_` or a catch-all binding after it):
+`LIMIT:` is `` `LIMIT` is a constant; to compare write `x if x == LIMIT`, to bind use a new name ``. A variant name, `None`
+too, never binds.
+
+**Guards.** `pattern if cond:` runs when the pattern matches and `cond`, which sees the bound names, is true. Otherwise the
+next arm is tried.
+
+**Or-patterns.** `p1 | p2` matches when one side does, also inside another pattern: `(1 | 2, x)`, `?(1 | 2)`. Every side must
+bind the same names with the same types.
+
+```chezzi fragment
+match shape {
+    Shape.Circle(a) | Shape.Square(a): a
+    Shape.Point: 0
+}
+```
+
+**Literals and ranges.**
+
+- A `float` pattern compares by `==`: `-0.0` matches `0.0`. There is no pattern for NaN.
+- A range takes `int` bounds, and they may be negative: `-10..-5`. Both bounds must be written. A `float` bound is a parse
+  error: `a range pattern takes integer bounds, found float 1.5`.
+- A range that can hold nothing is an error in every position (`5..1`, `3..3`, `5..=3`): `empty range pattern '5..1': …`.
+- In a string pattern `{{` and `}}` are braces, as in a string: `"{{x}}"` matches `{x}`. A hole with only digits is text:
+  `"{4}"` matches `{4}`. A real hole `"{x}"` is an error, `a string pattern cannot interpolate: …`; compare in a guard. A raw
+  `r"{x}"` keeps its braces.
+
+**Struct patterns** bind the fields by position, in the order of the declaration:
 
 ```chezzi
 struct Point {
@@ -181,195 +178,80 @@ struct Point {
     y: int
 }
 
-match p {
-    Point(x, y): "at {x},{y}"       # single all-binding arm — exhaustive, no `_`
-}
-
-match p {
-    Point(0, 0): "origin"
-    Point(0, y): "on the y axis"
-    rest:        "at {rest.x},{rest.y}"   # a bare name binds the WHOLE struct value (catch-all)
+match Point(0, 2) {
+    Point(0, 0): print("origin")
+    Point(0, y): print("on the y axis")
+    rest:        print("at {rest.x},{rest.y}")
 }
 ```
 
-- A bare non-variant name is a whole-value catch-all on any scrutinee: a `match (1, 2)` with the arms
-  `(0, y): …` and `rest: print(rest)` prints `(1, 2)`. A guarded one (`x if c:`) closes nothing. A bare variant name
-  (`None`, an unqualified user variant) is never a binding.
-- Write the constructor bare (`Point(x, y)`, for a local or `from`-imported struct) or qualified
-  (`geo.Point(x, y)`, needed after a whole-module `import geo`).
-- Only user structs destructure, not a std struct (a `net.Socket`, a `regex.Match`).
-- A wrong constructor name, a field-count mismatch (`Point(x)` on a two-field struct), a qualifier that
-  is not a module (`E.Point`) and a duplicate constructor arm are checker errors.
-- A struct unpacks in `match` only: `Point(x, y) := p` and a struct pattern as a fn param do not exist.
-  A one-name group `(x)` is that name at `:=`, `for`, a comprehension and a wait arm.
+- They nest (`Line(Point(x, y), _)`) and work on a generic struct: `Box(v)` on a `Box[int]` binds an `int`.
+- After `import geo`, write `geo.Point(x, y)`.
+- Only your own structs work, not a struct of the standard library such as `regex.Match`.
+- These are errors: another struct's name, a wrong number of fields (`struct 'Point' binds 2 field(s), but 1 given`), a
+  prefix that is no module (`E.Point`), and an arm that repeats an earlier one
+  (`Point(x, y)`, then `Point(a, b)`).
+- They exist only in `match`: not in `Point(x, y) := p`, and not as a parameter. A group `(x)` of one name is that name at
+  `:=`, in a `for`, in a comprehension and in a `wait` arm.
 
-**Or-patterns** (`p1 | p2 | ...`) match when any alternative matches (first wins), at the top of an
-arm and in sub-positions (`(1 | 2, x)`, `?(1 | 2)`). Every alternative binds the same variables with
-unifiable types:
-
-```chezzi
-match c {
-    Color.Red | Color.Green | Color.Blue: "primary"   # a full enum or-pattern is exhaustive WITHOUT a `_`
-}
-match shape {
-    Shape.Circle(a) | Shape.Square(a): a        # both alternatives bind `a` (same type)
-}
-```
-
-`true | false` does not close the bool domain; keep a `_` (int/float/str/bool literal domains are always open).
-
-**Guards** (`pattern if cond:`) match only when the pattern binds and the guard (which sees the
-bindings) is true; otherwise the next arm is tried.
-
-- A guarded arm never closes the match; keep a `_`.
-- A variant arm with a refutable sub-pattern (a literal, range or nested variant: `?0`, `Pair(0, y)`)
-  does not close that variant. Only an unguarded arm with all-wildcard/binding payload does.
-- A guarded variant arm may be followed by an unguarded arm on the same variant (`E.A(n) if c` then
-  `E.A(n)`).
-- An exact-duplicate literal arm (`1:` twice, `"x":` twice, `1 | 1`, `0.0:` then `-0.0:`) is a
-  `duplicate match arm` error,
-  with the same guard exception (`1 if c:` then `1:` is legal). Range subsumption is not checked.
-
-**Unreachable arm.** An arm after an unguarded irrefutable arm is a warning (`unreachable match arm: an
-earlier arm already matches every value`); the exit code is unchanged. A guarded catch-all (`_ if c:`)
-does not trigger it.
-
-**Matching on an unannotated closure parameter.** The parameter is inferred from context (§5), so
-`fn(x): match x { E.A: …; E.B: … }` gives `x: E` with the ordinary exhaustiveness rules. A structural
-pattern (variant, tuple, or a `?v`/`!e`/`None` payload) on a value whose type cannot be inferred (for
-example `a` in `match x { (a, b): match a { E.A: … } }` where `x` was only shape-pinned) is
-`cannot match a <tuple|variant> pattern on a value of un-inferable type; annotate it`; a trailing `_`
-cannot rescue it. Literal/range/`_`/binding patterns are allowed there. A mixed literal match (`1` then
-`"b"`) is rejected. Annotate the parameter (`fn(x: (E, int)): …`).
-
-```chezzi
-match n {
-    x if x < 0: "neg"
-    0:          "zero"
-    _:          "pos"         # required: guarded arms don't close the match
-}
-```
-
-**Range patterns** (`start..end:`) match an int in `start <= v < end` (int-only, refutable, need a `_`):
-
-```chezzi
-match score {
-    0..60:  "F"
-    60..90: "B"
-    _:      "A"
-}
-```
-
-The range must be non-empty: `5..1`, `3..3`, `0..-5` are the compile error `empty range pattern`
-(rustc E0579), in every position. Int literals and range bounds may be negative (`-3:`, `-10..-5:`,
-`-10..5`). A range is int-only: a float bound (`1.5..2.5:`) is a parse error.
-
-```chezzi
-match temp {
-    -3:       "exactly minus three"
-    -10..-5:  "cold"
-    _:        "warm"
-}
-```
-
-### Patterns compare the tag and bind inside it
-
-A pattern **compares** the outer tag and **binds** only inside it.
-
-| Pattern | Matches | Binds |
-|---|---|---|
-| `?v` | a present `T?`, a successful `T!E` | `v`, the payload |
-| `!e` | the error of a `T!E` | `e`, the error |
-| `None` | an absent `T?` | nothing |
-| `?(?v)`, `?None` | a nested `T??`, layer by layer | `v` |
-| `?(a, b)` | a present tuple payload | `a`, `b` |
-| `!IoErr(code)` | an error that is the struct `IoErr` | `code` |
-| `Color.Red`, `Shape.Circle(r)` | that enum variant | `r` |
-| `3`, `1.5`, `"a"`, `1..5`, `(x, 0)` | that literal, range or tuple shape | `x` |
-| `name` (a bare lowercase name) | anything: the default arm | the whole value |
-| `_` | anything: the default arm | nothing |
-
-`?v` + `None` covers a `T?`; `?v` + `!e` covers a `T!E`. A missing pattern is reported in this syntax
-(``pattern `?None` is not covered``, ``pattern `!_` is not covered``), a repeated arm as
-`duplicate match arm '?_'`.
-
-A bare name always binds, so a **bare constant in a pattern is rejected**:
-`` `LIMIT` is a constant; to compare write `x if x == LIMIT`, to bind use a new name ``. A bare variant
-is rejected unless imported (§12 "Variant import"): write `Color.Red`.
-
-```chezzi
-LIMIT: const int = 3
-match n {
-    x if x == LIMIT: print("at the limit")   # compare with a guard
-    other: print(other)                       # a new name binds the whole value
-}
-```
+**The type must be known.** `fn(x): match x { E.A: …; E.B: … }` gets the type of `x` [from its
+context](03-operators-and-functions.md#what-the-compiler-infers). When nothing gives it, a variant or a tuple pattern is an
+error, also with a `_` arm: `cannot match a variant pattern on a value of un-inferable type; annotate it`. Write
+`fn(x: (E, int)): …`. Literals, ranges, `_` and names work there, but all literals must have one type.
 
 ### `match` and `if` as expressions
 
-```chezzi
-# match-expression: multiline, exhaustive, each arm body is a single value-expression
-label := match shape {
+```chezzi fragment
+label := match shape {           # one value for each arm, each arm on its own line
     Shape.Circle(r): "round"
     Shape.Square(n): "boxy"
     Shape.Point:     "dot"
 }
 
-# if-expression: inline, ternary-style — `else` is REQUIRED
-sign := if n > 0: "pos" else: "neg"
-# chained: `elif` chains without parentheses (the final `else` stays mandatory)
+sign := if n > 0: "pos" else: "neg"                        # `else` is required
 grade := if s >= 90: "A" elif s >= 80: "B" else: "F"
-# as a statement on one line: the same expression, its value discarded
-if n > 0: print("pos") else: print("neg")
-if s >= 90: print("A") elif s >= 80: print("B") else: print("F")
+if n > 0: print("pos") else: print("neg")                  # as a statement: the value is dropped
 ```
 
-**A block expression is legal where a whole value starts.** A block expression is a `match` used as a
-value, or `recover { … }`.
+**The one-line `if … else`** has one expression in each branch.
 
-- Legal: after every `:` that takes one expression (`if c: match n { … }`, an inline fn body, a lambda
-  body, a `match` or `wait` arm), the right side of `:=` and `=` (typed let and destructuring too), a
-  `return` or `yield` value, a field or parameter default, and a statement at the start of a line.
-- Elsewhere it is an error that names the fix: a call argument, a list/tuple/map element, `(E)`, an
-  interpolation hole, an operand (`1 + match n { … }`, `-match n { … }`, `x ?? match n { … }`), a branch
-  of the one-line `if … else`, an `assert` operand, a compound assignment value
-  (`x += match n { … }`). Bind it first: `v := match n { … }`.
-- The one-line forms have no such limit: `if a: b else: c`, `recover: expr`, a lambda, a
-  `match` arm that is an expression.
+- A statement there (`if c: return 1 else: return 2`, `if c: x = 1 else: x = 2`) is a parse error. Write
+  `if c { return 1 } else { return 2 }`.
+- An `if` with blocks gives no value: `x := if c { 1 } else { 2 }` is an error. A block never has a value; only an expression
+  body such as `fn a(): 1` returns by itself (§5).
+- As a statement its branches may have different types: `if c: print(1) else: xs.len()`. A branch that calls a function with
+  a `T?` or `T!E` result gets the [dropped-value warning](10-errors.md#a-dropped-value-warns).
 
-A block expression ends at its `}`, and the statement ends with it.
+**All branches and arms must have one type** where the value is used. Nothing is converted or wrapped to make them agree
+([join](02-variables-and-types.md#built-in-types)).
 
-- Only an `else` guard may follow a block-valued binding (`x := match n { … } else e { … }`), on the
-  line of the `}` or on the next one.
-- Each match-expression arm ends its line (`1: 10 _: 20` on one line is an error).
-- An `else` on the next line never belongs to a body after a `:`. It belongs to the header before it
-  (a statement `if`, `elif`, a `wait` arm); after a `for`, `while` or match-arm header it is an error,
-  and an `if` that gives a value (`x := if c: 1 else: 2`) keeps its `else` on its line.
+| Code | Gives |
+|---|---|
+| `x := if c: 1 else: 2.5` | `branches have incompatible types: int and float — write 1.0 (or x.to_float())` |
+| `x: float = if c: 1 else: 2` | an error too: write `1.0` |
+| `x := if c: Sq(2) else: Tr(9)` | `branches have incompatible types: Sq and Tr` |
+| `x: Sh = if c: Sq(2) else: Tr(9)` | ok: both fit the protocol `Sh`. An argument or a declared return type works the same |
+| `x: int? = if c: n else: None` | an error, also as an argument: write `?n` |
+| `x := if c: ?1 else: ?2` | an `int?` |
+| `x: int!DbErr = if c: !DbErr(1) else: ?1` | the annotation types every branch |
 
-**The one-line `if … else` statement is the if-expression**, its value discarded. Each branch is an
-expression. A statement branch (`if c: return 1 else: return 2`, `if c: x = 1 else: x = 2`) is a
-parse error; write `if c { return 1 } else { return 2 }`. An `if` with blocks gives no value:
-`x := if c { 1 } else { 2 }` is an error. `if c: a()` followed by `else` or `elif` on the next line is the
-statement `if`.
+Two `int!str` branches give an `int!str`; the error type is never changed.
 
-Because the value is discarded, **the statement form's branches may differ in type**:
-`if c: print(1) else: xs.len()`, `if c: 1 elif d: "a" else: [1]` and `(if c: print(1) else: 2)` run.
-Each branch is a discarded value, so a `T?` or `T!E` branch gets the discarded-value warning. Where the
-value is used (`x := if …`, `_ := if …`, an argument, a `return`, an inline fn body, a closure body, a
-match-expression arm, an inline `recover: expr`) the branches must have one type.
+**Where a `match` value or a `recover { … }` may stand.** It must be the whole value:
 
-**All arms and branches must agree on a type**, with no numeric adaptation (§3):
-`x := if c: 1 else: 2.5` is `branches have incompatible types: int and float — write 1.0 (or
-x.to_float())` (the same for `match`).
+| Allowed | An error: bind it first, `v := match n { … }` |
+|---|---|
+| after `:=` and `=`, also typed or with several targets | an argument, a list, tuple or map element, `(…)`, a hole in a string |
+| after `return` and `yield` | an operand: `1 + match …`, `x ?? match …` |
+| after a `:` that takes one expression: an inline `fn` or closure body, a `match` or `wait` arm, `if c: match …` | a branch of the one-line `if … else` |
+| as the default of a parameter or a field | after `+=`, and in an `assert` |
+| at the start of a line, as a statement | |
 
-- Branches that differ but each fit a known expected type (an annotated binding, a call argument, a
-  declared return) take it: `x: Sh = if true: Sq(2) else: Tr(9)` with a protocol `Sh`. Without one,
-  `x := if true: Sq(2) else: Tr(9)` is `branches have incompatible types: Sq and Tr`.
-- The expected type never allows int-to-float: `x: float = if c: 1 else: 2` is an error.
-- At a typed `T?`/`T!E` slot, every branch must already have that type: write `?` on a plain branch
-  (`x: int? = if n > 0: ?n else: None`). A plain branch is an error that names `?x` (§3, "No
-  implicit wrap"). An argument is no exception: `f(1, if n > 0: n else: None)` wraps nothing; write
-  `f(1, if n > 0: ?n else: None)`.
-- An unannotated if/match expression never rewrites an error type: two `int!str` branches give
-  `int!str`, and `x := if c: ?1 else: ?2` is `int?`. An annotation (`x: int!DbErr = …`) types every branch.
-- A block is a statement sequence with no value; only an expression body (`fn a(): <expr>`, §5) returns implicitly.
+`if a: b else: c`, `recover: expr` and a closure may stand anywhere.
+
+**Line ends.**
+
+- The statement ends at the `}` of the block. Only an [`else` guard](10-errors.md#else-handle-and-leave) may follow, on the
+  same line or the next: `x := match n { … } else e { … }`.
+- An `else` or `elif` on the next line belongs to a statement `if` or `elif`, or to a `wait` arm. After a `for`, a `while` or a
+  `match` arm it is an error. An `if` that gives a value keeps its `else` on its own line.

@@ -1,4 +1,4 @@
-//! Real-PROCESS tests for gaps.md **W6-8**: a STORED FFI callback (one C keeps past the extern call
+//! Real-PROCESS tests for **W6-8**: a STORED FFI callback (one C keeps past the extern call
 //! that received it — `signal`, `atexit`, GLib, …) used to dangle into a SIGSEGV from checker-clean
 //! code, because the libffi trampoline was `ffi_closure_free`d when the extern call returned while C
 //! still held its code pointer.
@@ -17,7 +17,7 @@
 //!   (the extern call bailed during arg marshalling, so C never saw the code pointer) is still freed;
 //! - exhausting libffi's exec-closure pool is a clean, recoverable Chezzi error, never a crash.
 //!
-//! Must be subprocess tests: the first program dies on SIGABRT, so it can never be an `examples/*.chz`
+//! Must be subprocess tests: the first program dies on SIGABRT, so it can never be a `tests/golden/`
 //! stdout golden, and FFI UB is memory-layout dependent (that is exactly how the `Box<Cif>` bug
 //! slipped past the goldens — see `boxed_callback_cif_address_is_stable_across_moves`).
 #![cfg(target_os = "linux")]
@@ -86,7 +86,7 @@ fn field(key: str) -> int {
 }
 "#;
 
-/// The gaps.md W6-8 repro verbatim: `signal(10, handler)` STORES the trampoline, then `raise(10)`
+/// The W6-8 repro verbatim: `signal(10, handler)` STORES the trampoline, then `raise(10)`
 /// makes C invoke it after the `signal` extern call has already returned.
 const REPRO: &str = r#"import ptr from std.ffi
 

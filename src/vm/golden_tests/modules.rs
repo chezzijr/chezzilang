@@ -257,7 +257,7 @@ fn named_fn_import_stdlib_cancel_runtime() {
     assert_eq!(out, "false\n");
 }
 
-/// Stdlib (gaps.md cancel-derive fix): a derived token's `done()` must not fire before its
+/// Stdlib (cancel-derive fix): a derived token's `done()` must not fire before its
 /// `cancelled()`/`reason()` flip — the Go-context invariant "once done() unblocks, the token is
 /// cancelled". `derive()` truncated the child timer's remaining-ms toward zero, arming it up to ~1ms
 /// early; the `+ 1` ms margin keeps done() at-or-after the absolute deadline. Deterministic

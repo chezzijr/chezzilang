@@ -36,7 +36,7 @@ fn var_of(
 /// Load the slot `(slot_base, slot)` on the way in from the interpreter and set its variable; `unbox` gives
 /// the number of a boxed `num`. Go to `other` when the slot holds no such number. The tag tests are written out
 /// here: with `int_of` and `float_of`, `struct` got other registers and took 30% more cycles (`lzcnt` in
-/// `docs/design/jit-optimizations.md`).
+/// `docs/contributing/backlog.md`).
 pub(super) fn test_entry_slot(
     bcx: &mut FunctionBuilder<'_>,
     vars: &mut HashMap<(usize, Num), Variable>,

@@ -1109,10 +1109,10 @@ fn golden_os_setenv_visible_across_tasks() {
 
 /// `std.cancel` — cooperative CPU-loop cancellation on the M:N engine: a sibling's manual
 /// `cancel()` aborts the polling worker early (preemption), so it has no `.expected` (cf.
-/// `examples/parallel_cancel.chz`).
+/// `examples/concurrency/parallel_cancel.chz`).
 #[test]
 fn cancel_cpu_aborts_early_on_mn() {
-    let path = fixture("examples/cancel_cpu.chz");
+    let path = fixture("examples/concurrency/cancel_cpu.chz");
     let (par_out, _e, par_res, _) = run_file_with(&path, crate::native::HostConfig::default());
     assert!(par_res.is_ok(), "{par_res:?}");
     assert_eq!(

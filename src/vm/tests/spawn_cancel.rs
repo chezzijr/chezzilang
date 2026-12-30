@@ -409,7 +409,7 @@ fn parallel_atomic_cas_increment_is_exact() {
 fn atomic_float_ops_runs() {
     let src = "import Atomic from std.concurrency\nfn main() {\n    a := Atomic(1.5)\n    print(a.add(2.0))\n    print(a.sub(0.5))\n    print(a.exchange(9.0))\n    print(a.cas(9.0, 4.0))\n    print(a.load())\n}\nmain()\n";
     // Hand-derived from `add`/`sub` returning the NEW value and `exchange` returning the OLD value
-    // (the same contract `examples/atomic.chz`/`.expected` already pins): 1.5+2.0=3.5; 3.5-0.5=3.0;
+    // (the same contract `tests/golden/concurrency/atomic.chz`/`.expected` already pins): 1.5+2.0=3.5; 3.5-0.5=3.0;
     // exchange(9.0) returns the pre-swap 3.0 and sets 9.0; cas(9.0, 4.0) matches (holds 9.0) -> true,
     // sets 4.0; load() -> 4.0. Floats print with a trailing `.0` (`run("print(float(3))")` ==
     // "3.0\n", tests.rs).
@@ -449,8 +449,8 @@ fn timer_zero_delivers_immediately() {
 /// poll is `None`.
 #[test]
 fn golden_try_recv_chz_matches_expected() {
-    let src = include_str!("../../../examples/try_recv.chz");
-    let expected = include_str!("../../../examples/try_recv.expected");
+    let src = include_str!("../../../tests/golden/concurrency/try_recv.chz");
+    let expected = include_str!("../../../tests/golden/concurrency/try_recv.expected");
     let vm_out = run_capture(src).expect("vm run");
     let stress_out = run_capture_stress(src);
     assert_same_lines(expected, &vm_out);
@@ -476,8 +476,8 @@ fn golden_try_recv_chz_matches_expected() {
 /// compare order-insensitively.
 #[test]
 fn golden_channel_block_chz_matches_expected() {
-    let src = include_str!("../../../examples/channel_block.chz");
-    let expected = include_str!("../../../examples/channel_block.expected");
+    let src = include_str!("../../../tests/golden/concurrency/channel_block.chz");
+    let expected = include_str!("../../../tests/golden/concurrency/channel_block.expected");
     let vm_out = run_capture(src).expect("vm run");
     crate::vm::assert_same_lines(&vm_out, expected);
     // Same result under GC stress — parked fibers survive collection.
@@ -579,9 +579,12 @@ fn parallel_cross_nursery_contended_never_panics() {
 /// 12 more times on purpose to shake the race. (Hardening for the auto-task panel's blocker.)
 #[test]
 fn parallel_cross_nursery_late_spawn_parked_never_hangs() {
-    let src = include_str!("../../../examples/parallel_cross_nursery_late_spawn_parked.chz");
-    let expected =
-        include_str!("../../../examples/parallel_cross_nursery_late_spawn_parked.expected");
+    let src = include_str!(
+        "../../../tests/golden/concurrency/parallel_cross_nursery_late_spawn_parked.chz"
+    );
+    let expected = include_str!(
+        "../../../tests/golden/concurrency/parallel_cross_nursery_late_spawn_parked.expected"
+    );
     let first = run(src);
     assert_eq!(first, expected, "first run must match expected");
     for _ in 0..12 {
@@ -630,7 +633,7 @@ fn parallel_cross_nursery_genuine_nested_deadlock_still_faults() {
     }
 }
 
-/// gaps.md B5 detector-accuracy guard — the child→parent wake routing must NOT weaken the deadlock
+/// B5 detector-accuracy guard — the child→parent wake routing must NOT weaken the deadlock
 /// detector. The B5 shape with NO send anywhere (the nested grandchild does other work, never sends)
 /// is a GENUINE deadlock: the outer receiver parks forever. It must STILL fault `deadlock` on M:N
 /// (`parent_wake` exists but is never triggered — no send). Proves the fix didn't turn the detector
@@ -662,7 +665,7 @@ fn parallel_cross_nursery_nested_no_send_still_deadlocks() {
     }
 }
 
-/// gaps.md B5 — a nested (eager) nursery whose grandchild raises a REAL fault (index-out-of-bounds)
+/// B5 — a nested (eager) nursery whose grandchild raises a REAL fault (index-out-of-bounds)
 /// while an outer sibling parks on the channel must surface the REAL fault, NOT a spurious `deadlock`
 /// (`reduce_task_slots` ranks Fault > Deadlocked). Guards that the wake-routing patch keeps the real
 /// error winning. 30s watchdog.
@@ -746,7 +749,7 @@ fn parallel_cross_nursery_late_spawn_escape_reclaims_the_late_task() {
 /// though park/wake/scopes are now VM-global. 30s watchdog so a regression fails loud.
 #[test]
 fn golden_parallel_deadlock_still_faults() {
-    let src = include_str!("../../../examples/parallel_deadlock.chz");
+    let src = include_str!("../../../examples/concurrency/parallel_deadlock.chz");
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(run_capture(src));
@@ -819,7 +822,7 @@ fn fibers_all_blocked_is_deadlock() {
 
 /// Native-reentry guard, M:N: a blocking `recv` reached inside a list-HOF callback (the HOF's loop
 /// state is on the Rust stack, so it cannot PARK in place) now completes via the M:N engine's
-/// DEMOTION path instead — same C5/N6g mechanism as a `defer`red `recv` (`docs/contributing/gaps.md` N6g): a
+/// DEMOTION path instead — same C5/N6g mechanism as a `defer`red `recv` (N6g): a
 /// replacement worker takes over scheduling while this thread blocks synchronously waiting for the
 /// sibling's send.
 #[test]

@@ -1,4 +1,4 @@
-//! W8-7 — the sys-time gate. `docs/contributing/gaps.md` row W8-7: the DEFAULT worker count (all cores) was the
+//! W8-7 — the sys-time gate. W8-7: the DEFAULT worker count (all cores) was the
 //! SLOWEST setting, because every reduction-budget preemption (`MnSched::yield_fiber`, `src/vm/mod.rs`)
 //! broadcast `cv.notify_all()`. On a CPU-bound `parallel` scope with more cores than tasks, each
 //! broadcast wakes every idle worker into an O(W) `try_steal` probe that finds nothing and re-parks —
@@ -56,12 +56,12 @@ const MAX_SYS_OVER_USER: f64 = 0.015;
 /// preemption must not thundering-herd every idle worker. A FLAT top-level `parallel` (never
 /// nested — a nested eager scope farms no pool helpers at all and is capped at 2 runners regardless
 /// of worker count, so it would never raise this herd and would give a false green), 4 real
-/// CPU-bound prime-counting tasks (branchy/modulo work, mirroring `examples/primes_parallel.chz`'s
+/// CPU-bound prime-counting tasks (branchy/modulo work, mirroring `examples/concurrency/primes_parallel.chz`'s
 /// shape — not a trivial arithmetic loop, so the reduction-preemption rate is realistic), sized to
 /// ~1s wall on the DEBUG binary `cargo test` builds (`CARGO_BIN_EXE_chezzi`, not `--release`).
 ///
 /// Threshold is derived from THIS box's measured DEBUG-binary numbers, not the 0.25 the row itself
-/// was measured with on a RELEASE binary with a much bigger workload (`examples/primes_parallel.chz`
+/// was measured with on a RELEASE binary with a much bigger workload (`examples/concurrency/primes_parallel.chz`
 /// full 2,000,000 range: sys/user = 10.11/32.60 = 0.31 at default, 10.73/29.52 = 0.36 at
 /// `--threads=12`, vs 0.38/17.67 = 0.02 at `--threads=4` where there's no idle-worker herd to wake).
 /// Debug's per-op cost is much higher than release's (same total preemption *count* for the same

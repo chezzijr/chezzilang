@@ -1,5 +1,5 @@
 # tests/chz/suites/membership_test.chz — the `in` operator, dogfooded as real tests with `assert`
-# (the print-and-golden twin lives in examples/membership.chz). Run with: `chezzi test tests/chz/`.
+# (the print-and-golden twin lives in tests/golden/collections/membership.chz). Run with: `chezzi test tests/chz/`.
 
 test "list membership" {
     xs := [1, 2, 3, 4, 5]

@@ -8,8 +8,8 @@
 use super::*;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-/// Entries plus back-edges a small proto runs interpreted before it is compiled. Measured: the table
-/// is in `docs/contributing/benchmarks-jit.md`.
+/// Entries plus back-edges a small proto runs interpreted before it is compiled. Measured: the
+/// "Compile threshold" table in `docs/contributing/benchmarks.md`.
 const DEFAULT_HOT: u32 = 1000;
 
 /// The size, in ops, up to which a proto is small. A compile costs about as much per op, so the

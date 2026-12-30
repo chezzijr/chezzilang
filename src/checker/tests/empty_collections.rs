@@ -419,23 +419,10 @@ fn nonident_receiver_is_refined_through_its_root() {
 
 #[test]
 fn all_shipped_examples_typecheck() {
-    // The golden example tests drive run_capture, which BYPASSES the Checker — so a checker
-    // regression on a shipped example would ship FALSELY GREEN. This routes every
-    // examples/*.chz through the real checked path (build_graph + check_graph, mirroring
-    // `chezzi check`) so example type-errors are caught from now on.
-    let dir = crate::native::std_embed::checkout_root().join("examples");
-    // NO allow-list: every shipped example type-checks. (Two used to be exempt. `explicit_type_args.chz`
-    // was wrongly rejected by a `name_is_generic` keying bug. `panic.chz` bound `Ok(v)` + `{v}` over a
-    // `recover` of a VOID call — that yields `Result[nil, Error]`, so the interpolation was a real
-    // nil-in-value-position error, NOT the "bottom-typed `panic` in value position" the old comment
-    // blamed: `x := if true: 1 else: panic(...)` checks clean on its own. Both fixed and verified here.)
-    let mut entries: Vec<_> = std::fs::read_dir(&dir)
-        .expect("examples dir")
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("chz"))
-        .collect();
-    entries.sort();
-    assert!(!entries.is_empty(), "no examples found in {dir:?}");
+    // `run_capture` skips the checker, so this sends every print program through the path that
+    // `chezzi check` takes. No allow-list: each one type-checks.
+    let entries =
+        crate::native::std_embed::example_programs(&crate::native::std_embed::checkout_root());
     let mut failures = Vec::new();
     for path in &entries {
         match crate::resolver::build_graph(path) {

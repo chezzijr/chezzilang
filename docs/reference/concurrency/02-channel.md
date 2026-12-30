@@ -1,299 +1,221 @@
 ## 5. `Channel[T]` — a mailbox outside every heap
 
-A `Channel[T]` is a **mailbox** with its own queue, shared by every task that holds a **handle** to
-it. M3.2: the queue holds the values themselves, as Go's `chan T` does — a `send` copies one word (the
-value, or the reference to its object), so the receiver gets the sender's object, not a copy.
+A `Channel[T]` is a first-in, first-out queue that tasks share. A send hands over the value itself, not a copy.
 
 ```chezzi
-ch := Channel[str]()       # construct; capitalized like Shared[T] / T?. Unbounded FIFO.
-rch := Channel[int](0)     # RENDEZVOUS: send blocks until a receiver is already waiting (Go's make(chan T)),
-                            # but a parked sender's value is visible to try_recv/wait: polls, not just recv
-bch := Channel[int](2)     # BOUNDED: holds ≤2 queued messages; a 3rd `send` blocks until a `recv` frees a slot
-ch.send(x)                 # x itself → channel queue (one word; an object is shared, not copied)
-v := ch.recv()?            # the sender's value itself; `!RecvError` once closed and drained
-opt := ch.try_recv()       # non-blocking poll: v if queued, None if empty
-n := ch.len()              # current queued count
-c := bch.cap()             # capacity: 2 here; 0 for a rendezvous Channel[T](0); -1 for an unbounded Channel[T]()
+ch := Channel[str]()       # unbounded: a send never waits
+bch := Channel[int](2)     # bounded: a send waits while 2 values are queued
+rch := Channel[int](0)     # rendezvous: a send waits for a receiver
+ch.send("hi")
+v := ch.recv()?            # "hi"; `!RecvError` once the channel is closed and empty
+opt := ch.try_recv()       # None: nothing is queued
 ```
+
+**`Channel[T]()` is not Go's `make(chan T)`.** Go's is a rendezvous channel: write `Channel[T](0)` for it. Prefer a
+bounded or a rendezvous channel, because with an unbounded one a fast sender can fill the memory. A negative capacity
+faults: `Channel capacity must be >= 0 (0 = a rendezvous channel; omit the argument for an unbounded channel)`.
 
 | Method | Signature | Notes |
 |--------|-----------|-------|
-| `send` | `send(self, v: T)` | enqueue the value itself (M3.2); the sender MAY keep using it, and its later writes ARE seen by the receiver (one object, Go). On a **bounded** channel a `send` **blocks/parks** while the queue is at capacity (backpressure), resuming once a `recv` frees a slot. On a **rendezvous** channel (`cap == 0`) a `send` blocks until a receiver is already waiting. A blocked sender (rendezvous or full bounded) publishes its value as an OFFER, so a poll can take it, and `send` returns only once a receiver took it; `len()` does not count it |
-| `try_send` | `try_send(self, v: T) -> !TrySendError` | **non-blocking** send: success once the value is queued or taken, `!TrySendError.Closed` on a **closed** channel, `!TrySendError.Full` when a **bounded** channel is full or a **rendezvous** channel has no receiver already waiting. Never blocks/parks |
-| `recv` | `recv(self) -> T!RecvError` | dequeue (FIFO); blocking surface (see below). `?v`, or `!RecvError` on every call once the channel is closed and drained, with no fault (see "Closing a channel") |
-| `try_recv` | `try_recv(self) -> T?` | **non-blocking** poll: `?v` if queued, `None` if empty (or closed), or a value handed over by a parked rendezvous sender — never blocks, never faults, never suspends a fiber. Drain a mailbox without guarding on `len()` |
-| `len`  | `len(self) -> int` | queued count — use to guard a `recv` |
-| `cap`  | `cap(self) -> int` | capacity: `-1` for an unbounded `Channel[T]()`, `0` for a rendezvous `Channel[T](0)`, or the bound passed to `Channel[T](cap)` |
-| `close` | `close(self)` | idempotent; wakes every parked/demoted receiver (see "Closing a channel") |
-| `trip` | `trip(self) where T: ()` | permanent level-trigger latch ([§6c'](#6c-channeltrip--the-manual-level-trigger-latch)) |
+| `send` | `send(self, v: T)` | waits while a bounded channel is full, or until a receiver takes the value on a rendezvous channel. Faults on a closed channel |
+| `try_send` | `try_send(self, v: T) -> !TrySendError` | never waits. `!TrySendError.Closed` on a closed channel, also a full one; `!TrySendError.Full` when a bounded channel is full or a rendezvous channel has no receiver waiting |
+| `recv` | `recv(self) -> T!RecvError` | waits for a value and gives `?v`. `!RecvError` once the channel is closed and empty |
+| `try_recv` | `try_recv(self) -> T?` | never waits, never faults. `?v`, or `None` when the channel is empty or closed |
+| `len` | `len(self) -> int` | the number of queued values; the value of a waiting sender does not count |
+| `cap` | `cap(self) -> int` | the capacity: `-1` unbounded, `0` rendezvous |
+| `close` | `close(self)` | wakes every task that waits; a second call does nothing |
+| `trip` | `trip(self) where T: ()` | makes the channel ready for ever ([§6c'](#6c-channeltrip--the-manual-level-trigger-latch)) |
 
-- **Three shapes: unbounded, rendezvous, bounded.** `Channel[T]()` is an **unbounded FIFO** — `send`
-  never blocks. `Channel[T](0)` is a **rendezvous** channel — `send` blocks until a receiver is
-  already waiting (Go's `make(chan T)`; `try_send` declines with no waiting receiver). `Channel[T](cap)`
-  (`cap > 0`; a negative `cap` is a runtime fault) is a **bounded** FIFO: a `send` blocks/parks once
-  `cap` messages are queued and resumes when a `recv` frees a slot (Go's buffered channel).
-  Backpressure changes *which* task runs *when*, never the value sequence a consumer sees, so a
-  bounded or rendezvous channel gives the same value sequence at every worker count. A
-  full/rendezvous `send` that no task can ever take blocks, and once every task is blocked the run
-  ends with the **deadlock** report (below), not a silent over-fill. Under multi-sender contention,
-  `try_send`'s full-vs-not decision is nondeterministic, the same class as `try_recv`'s
-  `None`-vs-`?v` under contention.
-- **One hand-off protocol (Go's `hchan` model).** A value is delivered at exactly one commit point,
-  under the channel lock. A blocked sender (plain `send` or a `wait` send arm, in any context, on a
-  rendezvous or FULL bounded channel) publishes an OFFER; a receiver takes it (`recv`, `try_recv`,
-  `for`, a `wait` recv arm), and on a bounded channel a receiver that frees a buffer place moves the
-  next parked offer into it in the same hold. A blocked rendezvous receiver publishes a SLOT; a sender
-  (`send`, `try_send`, a `wait` send-arm poll) fills it. `send` returns only once its value was taken,
-  so a value is received exactly once and never by its own sender. `close()` closes every live offer
-  (that sender faults `send on a closed channel`) but a value already taken stays delivered — a
-  receiver that takes a parked sender's value and then closes lets that send complete, as Go prints
-  `sent both`. A `wait` publishes ONE pending record for all its arms, so the commit that moves a
-  value also picks the arm. Pinned by `tests/channel_handoff_grid.rs`.
-- **DIVERGENCE from Go: `Channel[T]()` is NOT `make(chan T)`.** Go's no-argument channel is the
-  rendezvous shape; Chezzi's no-argument `Channel[T]()` is UNBOUNDED instead, and this is
-  deliberate. A Go programmer porting `make(chan T)` should write `Channel[T](0)`, not
-  `Channel[T]()`. Reach for `Channel[T](cap)` or `Channel[T](0)` by default: an unbounded channel lets
-  a producer outrun a consumer with no backpressure at all.
-- **`recv` on an empty channel BLOCKS** until a sibling sends. The run faults `deadlock` only when
-  every task of the run is blocked: one global check, Go's own detector (`fatal error: all
-  goroutines are asleep - deadlock!`). A run-wide count of the tasks that are not asleep drops to 0
-  while tasks are still alive, and the run ends with `deadlock: every task is blocked`, then every
-  task listed at its wait (`04-cancel.md`, the deadlock report). A task running, runnable, asleep
-  on a timer, or waiting on IO, stdin or a C call is awake. A `spawn`ed producer is already running
-  when the body reaches its `recv`, so Go's plainest channel idiom works verbatim.
+- **One receiver gets each value**, exactly once. A `wait` with a send arm and a recv arm on one channel never takes its
+  own value.
+- **A sender that waits offers its value.** `recv`, `try_recv`, `for` and a `wait` arm can all take it, also on a
+  rendezvous channel. `send` returns after the value is queued or taken.
+- **Both sides hold one object.** A write after the send is seen by the receiver: `ch.send(xs)`, then `xs.push(3)`, gives
+  the receiver the list with the 3. Two tasks that write it without an order race ([Data races](01-model.md#data-races)).
+- **The capacity does not change the order of the values.** With several senders or receivers at once, whether `try_send`
+  finds the channel full, or `try_recv` finds it empty, can differ from run to run.
+- **A `Channel` is a value.** Send a channel over a channel to get a reply.
+- **`recv` on an empty channel BLOCKS** until another task sends. When every task of the run is blocked, the run ends with
+  `deadlock: every task is blocked` (Go: `all goroutines are asleep - deadlock!`). A task that runs, sleeps, or waits on
+  IO, stdin or a C call is not blocked.
 
-  ```chezzi
-  ch := Channel[int]()
-  spawn {
-      ch.send(1)
-  }
-  print(ch.recv())     # 1
-  ```
-
-  **The deadlock fault is FATAL, like Go.** Go's `fatal error: all goroutines are asleep -
-  deadlock!` cannot be recovered, and neither can Chezzi's: `recover` does not catch it, and the
-  program aborts at rc=1 with the report:
+  **The deadlock is FATAL.** `recover` does not catch it, no `defer` runs, and the exit code is 1:
 
   ```chezzi
   ch := Channel[int]()
   r := recover {
       parallel {
-          spawn {
-              v := ch.recv()
-          }
-          spawn {
-              v := ch.recv()
-          }
+          spawn ch.recv()
+          spawn ch.recv()
       }
   }
-  print("unreachable")   # the `recover` never binds `r`; rc=1
+  print("unreachable")
   ```
 
-  ```text
-  runtime error (<file>:3:5): deadlock: every task is blocked
-    task 1: waiting for a nursery join at <file>:3:5
-    task 2: recv() on an empty channel at <file>:5:18
-      at <spawned task> (called at <file>:4:9)
-    task 3: recv() on an empty channel at <file>:7:18
-      at <spawned task> (called at <file>:6:9)
-  ```
-
-  | fault | recoverable? |
+  | fault | does `recover` catch it? |
   |---|---|
-  | value and operation faults (index, overflow, `panic`, IO, call depth) | yes |
-  | scheduler and whole-program faults (deadlock; `os.exit`, `--max-heap`/`--timeout`) | no |
+  | an index, an overflow, a `panic`, IO, the call depth | yes |
+  | a deadlock, `os.exit`, `--max-heap`, `--timeout` | no |
 
-  A lock cycle (two tasks that take two `Shared` guards in opposite order) and a re-lock (`s.update`
-  inside its own `s.update`) are not faults of their own: the tasks block, as Go's `sync.Mutex`
-  does, and once every task is blocked the one check reports them at their `update` lines
-  (`waiting for the Shared guard`).
+  A task that waits for a `Shared` guard is blocked too: two tasks that take two guards in opposite order, or an
+  `s.update` inside its own `s.update`, end in this report.
 
-  **A partial deadlock is not reported.** If some tasks are stuck while another still runs (a loop,
-  a ticker, a server), the run hangs, as in Go. `chezzi test --timeout` is the backstop.
+  **A partial deadlock is not reported.** While any other task runs, the program hangs, as in Go. In tests,
+  `chezzi test --timeout` ends it.
 
-  No task runs its `defer`s on a fatal deadlock: the frames are dropped where they stand, as Go's
-  `fatal error` does ([04-cancel.md](04-cancel.md#6e-stdcancel--cooperative-cancellation--timeouts),
-  "a genuine deadlock does not run `defer`s"). A cleanup that blocks forever after a fault or a
-  cancel, with every task asleep, is the deadlock, and the fault text is not printed (Go: a
-  panicking goroutine blocked in a deferred call ends `all goroutines are asleep`).
-
-  **What the deadlock report names.** Every task of the run, each at its own wait with its frames,
-  joins included: main at a `parallel` block's end is `waiting for a nursery join`, a test's daemon
-  reap is `waiting for a daemon join`, and a pool's `shutdown()`/`t.get()` waits on a channel, so it
-  lists as `recv() on an empty channel`. Order: main is task 1, a task before the tasks it spawned.
-  A pool job is the worker task's current frame, so it lists under that worker; a queued job is not a
-  task and is not listed. The error's position is task 1's site.
-  `chezzi test` decides it per test: the deadlocked test fails with the listing, its tasks are
-  dropped without their `defer`s, and the rest of the file runs; a `Shared` guard one of those tasks held is released
-  `CUT`. How the count is kept without false faults:
-  [`concurrency-runtime.md`](../../design/concurrency-runtime.md#the-deadlock-check).
-
-  A wait that cannot block where it is at all (the inline `parallel` builder when the OS refused its
-  thread) faults at once with `deadlock: <wait>: <why>`, an ordinary recoverable fault.
-- **A send shares, as Go's does** (M3.2). A sender that keeps using the value it sent is legal: both
-  sides hold the one object, and a write by either is seen by the other. Measured: `ch.send(xs)`
-  then `xs.push(3)` hands the receiver `[1, 2, 3]` (Go: a map sent, then written, is received with
-  the write). Two tasks that write one object with no lock race: a race is the user's bug, as in Go.
-- **A `Channel` is a value like any other** — pass a `Channel` over a `Channel` for reply channels.
-- **`try_recv() -> T?`** is the non-blocking sibling of `recv`: it pops or returns `None` and never
-  blocks, faults, or suspends a fiber. `recv -> T!RecvError` stays primary; reach for `try_recv` to poll
-  without guarding on `len()`. On a rendezvous channel, `try_recv` also takes a value handed over by a
-  parked rendezvous sender — matching Go's `select`/`default` against a parked sender — and the same
-  is true of a `wait` recv arm.
+  How to read the report, and what `chezzi test` does: [the deadlock report](04-cancel.md#the-deadlock-report).
 
 ### Closing a channel
 
-- **`for v in ch`** — blocking iteration; drains buffered + future values, ends cleanly when
-  closed-and-drained (Go's `for v := range ch`).
-- **`close()`** — idempotent, wakes every parked/demoted receiver.
-- **`send` after close → faults** `"send on a closed channel"`.
-- **`recv` on a closed channel drains buffered values first**, then returns `!RecvError` on every
-  later call, with no fault. `RecvError` is a prelude struct (no import); its `error()` is
-  `receiving on a closed channel`. This is Rust's `Receiver::recv` returning a `RecvError` and Go's
-  `v, ok := <-ch` → zero, `false`. Handle it like any `T!E`:
+| on a closed channel | result |
+|---|---|
+| `send`, a `wait` send arm | faults `send on a closed channel`; so does a `send` that waits when the channel closes |
+| `try_send` | `!TrySendError.Closed` |
+| `recv`, a `wait` recv arm | the queued values first, then `!RecvError` every time |
+| `try_recv` | the queued values first, then `None` |
+| `for v in ch` | the queued values, then the loop ends |
 
-  ```chezzi
-  fn take(ch: Channel[int]) -> int!RecvError {
-      v := ch.recv()?              # pass the close up
-      return v * 2
-  }
+A value that a receiver took before the close stays delivered, and its `send` returns normally.
 
-  fn drain(ch: Channel[int]) -> int {
-      n := 0
-      while true {
-          v := ch.recv() else { break }   # leave on close
-          n += v
-      }
-      return n
-  }
+`RecvError` (a struct; its `error()` is `receiving on a closed channel`) and `TrySendError` (an enum) need no import.
+Handle a `recv` like any `T!E`:
 
-  done := Channel[bool](1)
-  done.close()
-  match done.recv() {
-      ?v: print("got", v)
-      !e: print(e.error())       # receiving on a closed channel
-  }
-  _ := done.recv()                 # wait for a signal (a close also ends the wait)
-  ```
+```chezzi
+fn take(ch: Channel[int]) -> int!RecvError {
+    v := ch.recv()?              # pass the close up
+    return ?(v * 2)
+}
 
-  A bare `ch.recv()` statement warns: it discards a `T!E`. Write `_ := ch.recv()` to wait and drop
-  the value.
-- **A `wait` recv arm on a closed channel is ready** and binds the same `!RecvError` (its binding is
-  `T!RecvError`, what `recv` returns). It is picked like any ready arm, in source order, after the
-  buffered values drain; in a loop it fires on every pass until a guard switches it off (Go's `select`
-  picks `<-closed` the same way). Rules and examples:
-  [03-shared-and-timers.md](03-shared-and-timers.md#6d-wait--racing-multiple-channel-receives).
+fn drain(ch: Channel[int]) -> int {
+    n := 0
+    while true {
+        v := ch.recv() else { break }   # leave on close
+        n += v
+    }
+    return n
+}
 
-  ```chezzi
-  done := Channel[bool](0)
-  done.close()
-  wait {
-      _ := done.recv(): print("closed")   # picked: a closed arm is ready
-      _ := Channel[int](0).recv() {}
-  }
-  ```
-- `try_recv` reads a closed channel as `None`; `try_send` gives `!TrySendError.Closed`, also when the
-  channel is full (Rust's `mpsc::TrySendError`). `TrySendError` is a prelude enum (no import). `Closed`
-  is final, so retry on `Full` only:
+done := Channel[bool](1)
+done.close()
+match done.recv() {
+    ?v: print("got", v)
+    !e: print(e.error())       # receiving on a closed channel
+}
+_ := done.recv()                 # wait for a signal; a close also ends the wait
+```
 
-  ```chezzi
-  fn offer(ch: Channel[int], v: int) -> str {
-      return match ch.try_send(v) {
-          ?_: "sent"
-          !TrySendError.Full: "try again later"
-          !TrySendError.Closed: "give up"
-      }
-  }
-  ```
-- A `Channel[T]` is an `Iterable[T]`: `for v in ch`, a comprehension and `List.from_iter(ch)` / `Set.from_iter(ch)` drain
-  it until it is closed and empty (Rust `rx.iter().collect()`, Go `for v := range ch`), so `List.from_iter(ch)`
-  blocks until a sender closes it. `ch.iter()` returns at once; each `next()` on it receives one value and
-  waits for it, and gives `None` when the channel is closed and empty.
+A bare `ch.recv()` statement gives a warning, because it drops a `T!E`. Write `_ := ch.recv()`.
+
+**A closed channel's `wait` arm is ready**, so it can be picked on every pass of a loop. Switch it off with a guard:
+[`wait`](03-shared-and-timers.md#6d-wait--racing-multiple-channel-receives).
+
+After `!TrySendError.Closed`, stop. Try again only on `Full`:
+
+```chezzi
+fn offer(ch: Channel[int], v: int) -> str {
+    return match ch.try_send(v) {
+        ?_: "sent"
+        !TrySendError.Full: "try again later"
+        !TrySendError.Closed: "give up"
+    }
+}
+```
+
+**A `Channel[T]` is an `Iterable[T]`.** `for v in ch`, a comprehension, `List.from_iter(ch)` and `Set.from_iter(ch)` take
+values until the channel is closed and empty, so they wait until someone closes it. `ch.iter()` returns at once; each
+`next()` on it waits for one value, and gives `None` when the channel is closed and empty.
 
 ### 5a. Scoped parallel map (`pmap`)
 
-The report-channel + one-`spawn`-per-element + join + reassemble pattern is baked into
-`std.concurrency` as `pmap` and `pmap_limited` (formerly the `std.concurrency.pmap` submodule):
-`import pmap, pmap_limited from std.concurrency`. Results come back in submission order (the helper
-sorts by index, so the output is byte-identical at every worker count), and the nursery lives inside
-the helper, so a task can never outlive the call. See
-`chezzi docs std.concurrency` for signatures and the limiter semantics.
+```chezzi
+import pmap, pmap_limited from std.concurrency
+
+print(pmap([1, 2, 3], fn(x): x * x))              # [1, 4, 9]
+print(pmap_limited([1, 2, 3], fn(x): x * x, 2))   # the same, at most 2 calls at once
+```
+
+`pmap` runs one task for each element. The results come in the order of the input, and every task is done when the call
+returns. A limit below 1 faults: `pmap_limited: limit must be > 0, got 0`.
 
 ### 5b. `std.concurrency.executor.Task` — result handles for `Executor` work
 
-`Executor.submit[T](f: fn(cancel.Token) -> T) -> Task[T]` is the one submit form
-(`import Executor from std.concurrency.executor`). The pool is plain Chezzi over daemons and
-channels. Each Task owns one cap-1 `Channel[T!]` for the job's outcome and a `Shared[T!?]` cache, so
-the handle is future-style: every copy, in any task, reads the same outcome.
+`ex.submit(f)` gives a job to a pool and returns a `Task[T]` at once. The pool itself is in
+[05-blocking-tasks.md](05-blocking-tasks.md#8-daemon--background-tasks).
 
-- `ex.submit(f) -> Task[T]` — queue `f` and get its handle at once; never blocks. The job takes its
-  Task's `cancel.Token`; write `fn(_): …` to ignore it. `Task[()]` is a job with no result. A
-  submit on a shut-down (or cancelled) pool returns an already-settled Task, so `submit` never
-  faults.
-- `Task.get() -> T!` — block until the outcome lands, then return `?value` or `!e`; idempotent, and
-  the same answer in every task. A job that faulted gives `!e` with the job's own fault text and
-  `origin()` (CPython's `Future.result()`, with a `T!` in place of a raise). A refused or cancelled
-  Task's error has no origin. A job fault appears ONLY here: `shutdown()` returns normally, and a
-  job fault never cancels a sibling. `get()` does **not** flatten: when `f` itself returns `U!`,
-  `get()` is `U!!` — write `t.get()??` or match twice.
-- `Task.cancel()` — a queued job is dropped at once and `get()` is `!TaskCancelled()`
-  (`error()` = `task cancelled`); a running job's token is tripped and the job decides when to
-  return; an ended job keeps its value. Never blocks.
-- `Task.done() -> bool` — non-blocking readiness poll; `true` once the job has finished, faulted,
-  been cancelled or been refused. It never reads `false` after `true`.
+```chezzi
+import Executor from std.concurrency.executor
 
-Canonical shape: submit all → `defer ex.shutdown()` (or `shutdown()`) → `.get()` each. **Determinism
-rule:** a task's value is deterministic (`f()`); only its *timing* varies at runtime, so `.get()` is
-byte-identical across runs **as long as you await in a fixed (submission) order**. There is
-deliberately **no** `join_next()`/select-on-completion — completion order is nondeterministic and
-would break that determinism.
+ex := Executor.new(4)
+defer ex.shutdown()
+tasks := [ex.submit(fn(_): i * i) for i in 0..3]
+for t in tasks {
+    print(t.get())          # 0, 1, 4: the order of the submits
+}
+```
+
+| Call | Behaviour |
+|---|---|
+| `submit[T](f: fn(cancel.Token) -> T) -> Task[T]` | never waits, never faults. `f` gets the token of its Task; write `fn(_): …` to ignore it. A job with no result is a `Task[()]`. On a pool that is shut down or cancelled, the Task is an error already |
+| `Task.get() -> T!` | waits for the job, then gives `?value` or `!e`. Every call, in any task, gives the same answer |
+| `Task.cancel()` | never waits. A queued job is dropped, and `get()` is `!TaskCancelled()` (`task cancelled`). A running job's token is cancelled, and the job decides when to return. A finished job keeps its value |
+| `Task.done() -> bool` | never waits. True once the job returned, faulted, was cancelled or was refused, and it stays true |
+
+- **A job's fault appears only in `get()`**, as an `!e` with the text and the `origin()` of the fault. It does not cancel
+  other jobs, and `shutdown()` does not raise it. The error of a refused or cancelled job has no origin.
+- **`get()` does not flatten.** If `f` returns `U!`, then `get()` gives `U!!`: write `t.get()??`, or match twice.
+- **Call `get()` in the order of the submits** for the same output on every run. There is no call that waits for the job
+  that ends first.
 
 ### 5c. `std.concurrency.broadcast` — one sender, many receivers
 
-`Broadcast[T]` is a pub/sub channel with the tokio `broadcast` contract. It is written in Chezzi
-over `Channel`, `Shared` and `AtomicInt`; the runtime has no broadcast code.
-`import Broadcast, BroadcastError, Receiver, Lagged from std.concurrency.broadcast`.
-
-| Call | Signature | Behaviour |
-|---|---|---|
-| `Broadcast[T].new(cap)` | `new(cap: int) -> Broadcast[T]` | Each receiver holds at most `cap` values. A `cap` below 1 faults `Broadcast capacity must be at least 1, got <cap>` |
-| `subscribe` | `subscribe(self) -> Receiver[T]` | A receiver for every value sent after this call, in send order. After `close` it is closed and empty |
-| `send` | `send(self, v: T)` | Does not wait for receivers; it waits only while another `send`, `subscribe` or `close` holds the hub guard. Every receiver gets `v` itself, by handle (M3.3), as from a channel. A full mailbox drops its oldest value. With no receiver the value is dropped. After `close` it faults `send on a closed Broadcast` |
-| `close` | `close(self)` | Idempotent. Every receiver's `for` ends after the values already sent |
-| `Receiver.recv` | `recv(self) -> T!BroadcastError` | Blocks. `?v`, or `!BroadcastError.Lagged(l)` when the broadcast dropped `l.missed` values before the next one. On a closed and drained broadcast it gives `!BroadcastError.Closed` on every call, with no fault (tokio `RecvError::{Closed, Lagged}`). `error()` is `receiving on a closed channel` for `Closed` and the `Lagged` message for `Lagged` |
-| `Receiver.try_recv` | `try_recv(self) -> (T!Lagged)?` | Never blocks. `None` when no value waits, when another task is inside a receive on this receiver, or when the broadcast is closed and drained |
-| `for r in rx` | `r: T!Lagged` | `?v` or `!Lagged(missed)`, until the broadcast is closed and drained. `Receiver[T]` is an `Iterable[T!Lagged]` |
-
-A receiver that falls behind loses its oldest values. Its next receive reports the count, then
-continues with the oldest value still held (tokio `RecvError::Lagged(n)`):
+Every receiver of a `Broadcast[T]` gets every value. A slow receiver loses its oldest values and never holds up the
+sender.
 
 ```chezzi
-b := Broadcast[int].new(2)
+import Broadcast from std.concurrency.broadcast
+
+b := Broadcast[int].new(2)      # each receiver holds at most 2 values
 rx := b.subscribe()
 for i in 1..6 {
     b.send(i)
 }
-print(rx.recv())     # !Lagged(Lagged(missed=3))
+print(rx.recv())     # !Lagged(Lagged(missed=3)): 1, 2 and 3 are lost
 print(rx.recv())     # 4
 b.close()
 _ := rx.recv()       # 5
 print(rx.recv())     # !Closed
 ```
 
-`Broadcast` and `Receiver` cross `spawn`, `parallel` and an `Executor` job as shared handles, as a
-`Channel` does. Two tasks that read one `Receiver` compete for its values: each value reaches
-exactly one of them, as with a `Channel`, and a `Lagged` report counts only the values the broadcast
-dropped. A receive holds the receiver for its whole step, so `try_recv` returns `None` while another
-task is inside a receive. Give each reading task its own `subscribe()` to get every value. Nothing
-unsubscribes a receiver; one that stops reading keeps at most `cap` values. A hand fan-out over a
-list of channels blocks the publisher on the first full mailbox; `Broadcast.send` drops that
-receiver's oldest value instead.
+The module also has the types `Receiver`, `BroadcastError` and `Lagged`.
+
+| Call | Signature | Behaviour |
+|---|---|---|
+| `Broadcast[T].new(cap)` | `new(cap: int) -> Broadcast[T]` | a `cap` below 1 faults `Broadcast capacity must be at least 1, got <cap>` |
+| `subscribe` | `subscribe(self) -> Receiver[T]` | gets every value sent after this call, in send order. After `close` the receiver is closed and empty |
+| `send` | `send(self, v: T)` | does not wait for receivers, only for another `send`, `subscribe` or `close` that runs now. A full receiver drops its oldest value; with no receiver the value is dropped. After `close` it faults `send on a closed Broadcast` |
+| `close` | `close(self)` | receivers still get the values already sent, then end. A second call does nothing |
+| `Receiver.recv` | `recv(self) -> T!BroadcastError` | waits. `?v`; `!BroadcastError.Lagged(l)` when `l.missed` values were lost before the next one (its `error()` is `receiver lagged by 1 values`); `!BroadcastError.Closed` every time once it is closed and empty (its `error()` is `receiving on a closed channel`) |
+| `Receiver.try_recv` | `try_recv(self) -> (T!Lagged)?` | never waits. `None` when no value is there, when another task is in a receive on this receiver, or when it is closed and empty |
+| `for r in rx` | `r: T!Lagged` | `?v` or `!Lagged(missed)` until it is closed and empty. `Receiver[T]` is an `Iterable[T!Lagged]` |
+
+- All receivers get the same object, as from a channel. Tasks can share a `Broadcast` and a `Receiver`.
+- Two tasks that read one `Receiver` divide its values between them. `Lagged` counts only the lost ones. Give each task
+  its own `subscribe()` to get every value.
+- You cannot unsubscribe. A receiver that nobody reads keeps at most `cap` values.
 
 ### 6c'. `Channel.trip()` — the manual level-trigger latch
 
-`trip()` is the one native primitive `std.cancel` needs. It flips a permanent latch on a `Channel[()]`: the
-channel then gives `()` (`recv`/`try_recv`/`wait`) on **every** call thereafter, fanning
-out to any number of receivers — like a passed `timer` deadline, but flipped on demand. (An ordinary
-channel can't be a fan-out `done()`: one `recv` takes each value, so a value reaches one
-receiver once.) `trip()` is idempotent and reuses `close()`'s wake fan-out (minus the `closed` flag, so a
-`wait` arm binds `?()` rather than the `!RecvError` of a closed channel). See `examples/channel_trip.chz`.
+After `trip()` on a `Channel[()]`, every `recv`, `try_recv` and `wait` arm on it gives `()` at once, for any number of
+receivers and any number of times. On an ordinary channel only one receiver gets each value. Use it as a "done" signal:
+
+```chezzi
+done := Channel[()]()
+parallel {
+    spawn { _ := done.recv() }
+    spawn { _ := done.recv() }
+    done.trip()                  # wakes both
+}
+```
+
+A second `trip()` does nothing. The channel is not closed, so a `wait` arm gets `?()`, not `!RecvError`. On a channel of
+another type `trip()` is a compile error.

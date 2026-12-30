@@ -19,13 +19,13 @@
 //! deliberately distinct from `1` so a caller can tell "the oracle broke" from "the oracle
 //! worked and found bugs" — printing "N seeds, 0 finding(s)" with exit 0 over a harness that
 //! never ran a single program would be a false negative dressed up as a clean pass
-//! (`docs/contributing/gaps.md` W7-35, mirroring `difffuzz`'s W7-34 contract).
+//! (W7-35, mirroring `difffuzz`'s W7-34 contract).
 //! **Findings win over the abort**: if the harness breaks mid-range AFTER a real crash was already
 //! found, the exit code is `1`, not `2` — a real finding must never be masked by a later
 //! environment failure (the abort is still printed, and the `done:` line says how many seeds
 //! actually ran). An EMPTY range (`--seeds 5..5`) is a usage error (`2`), not a clean pass: zero
 //! inputs checked is exactly the "0 findings" false negative this contract exists to prevent
-//! (`docs/contributing/gaps.md` W7-38).
+//! (W7-38).
 //!
 //! NOTE: a *release* sibling `chezzi` is built with overflow-checks OFF, so arithmetic-overflow
 //! wraps silently and is invisible here. For a full overflow sweep, build with
@@ -102,7 +102,7 @@ fn main() {
     let mut cfg = Config::new(chezzi);
     cfg.timeout = Duration::from_millis(timeout_ms);
 
-    let corpus = load_corpus();
+    let corpus = panicfuzz::load_corpus();
     if !quiet {
         eprintln!(
             "panicfuzz: chezzi={}, corpus={} examples, seeds {start}..{end}",
@@ -120,10 +120,10 @@ fn main() {
     // Outcome histogram, keyed by `panicfuzz::kind_label`. Without it `done: 20 seeds, 0
     // finding(s)` is byte-identical whether every input was actually checked or every input timed
     // out and NOTHING was ever checked — `HarnessError` closes "the child never started", not "the
-    // children started and nothing was checked" (`docs/contributing/gaps.md` W7-34). `BTreeMap` so the order is
+    // children started and nothing was checked" (W7-34). `BTreeMap` so the order is
     // stable run to run. Deliberately NO abort threshold / "too many timeouts" heuristic: a verdict
     // that cannot be certain must DECLINE rather than emit a confident wrong one (this project's
-    // standing rule — `docs/contributing/gaps.md` W7-12, the `parked-is-not-stuck` family), and a wrong "your
+    // standing rule — W7-12, the `parked-is-not-stuck` family), and a wrong "your
     // oracle is broken" abort would teach distrust of every future one. Make the run LEGIBLE and
     // let the human read the histogram.
     let mut hist: std::collections::BTreeMap<&'static str, usize> =
@@ -201,54 +201,4 @@ fn locate_chezzi() -> std::path::PathBuf {
     }
     // fall back to PATH
     std::path::PathBuf::from("chezzi")
-}
-
-/// Locate `examples/*.chz` by walking up from the executable for a dir containing both `examples/`
-/// and `Cargo.toml` (the project root), falling back to the build checkout (`std_embed::checkout_root`) (so
-/// the corpus is still found when `target/` is redirected outside the project). Returns an empty
-/// corpus if not found — strategy-3 (mutation) then degrades to the token sampler.
-fn load_corpus() -> Vec<Vec<u8>> {
-    if let Some(dir) = find_examples_dir() {
-        return read_chz(&dir);
-    }
-    Vec::new()
-}
-
-fn find_examples_dir() -> Option<std::path::PathBuf> {
-    if let Ok(exe) = std::env::current_exe() {
-        let mut cur = exe.parent();
-        while let Some(dir) = cur {
-            let examples = dir.join("examples");
-            if examples.is_dir() && dir.join("Cargo.toml").is_file() {
-                return Some(examples);
-            }
-            cur = dir.parent();
-        }
-    }
-    // Fallback: the project root baked in at compile time.
-    let manifest = chezzi::native::std_embed::checkout_root().join("examples");
-    if manifest.is_dir() {
-        return Some(manifest);
-    }
-    None
-}
-
-fn read_chz(dir: &std::path::Path) -> Vec<Vec<u8>> {
-    // Sort paths by filename: `read_dir` order is filesystem-defined, so without this the
-    // seed->base-example mapping (and thus strategy-3 reproducibility + the gate's input set)
-    // would be machine-dependent.
-    let mut paths: Vec<std::path::PathBuf> = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for e in entries.flatten() {
-            let p = e.path();
-            if p.extension().and_then(|s| s.to_str()) == Some("chz") {
-                paths.push(p);
-            }
-        }
-    }
-    paths.sort();
-    paths
-        .into_iter()
-        .filter_map(|p| std::fs::read(&p).ok())
-        .collect()
 }

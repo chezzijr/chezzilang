@@ -11,7 +11,7 @@ use std::{collections::VecDeque, fmt};
 pub enum Token {
     // --- literals ---
     Int(i64),
-    /// The bare decimal magnitude `9223372036854775808` (== `i64::MAX + 1` == `-i64::MIN`), which
+    /// The bare magnitude `9223372036854775808` (== `i64::MAX + 1` == `-i64::MIN`, in any base), which
     /// does NOT fit in an `i64`. It is legal ONLY when immediately negated: the parser folds
     /// `-9223372036854775808` into `Int(i64::MIN)`. A bare, un-negated occurrence is a parse error
     /// ("number too large to fit in target type"), so this value can never leak as a positive int.
@@ -166,7 +166,7 @@ pub enum Token {
 /// the CALLER's AST as a clone that keeps the DEFINING module's spans, so without `file` two
 /// unrelated call sites at the same `line:col` in two different files collapse onto one entry, the
 /// later `insert` wins, and the survivor's decision is applied to both — a silent wrong value under
-/// a green `chezzi check` (parity is blind to it). See `docs/contributing/gaps.md`
+/// a green `chezzi check` (parity is blind to it). See
 /// **W7-49** for the measured repro. Deleting this field re-opens that hole silently.
 ///
 /// A macro can place one quoted fragment many times in one module, and each copy needs its own
@@ -763,6 +763,22 @@ pub struct Lexer {
     /// The newline just consumed was suppressed as a chain continuation: the next real token opens
     /// the spliced line and carries [`Tok::chain_continuation`]. Cleared when that token is built.
     spliced_line: bool,
+}
+
+/// The token of an integer literal's digits, in any base. 2^63 overflows `i64` as a positive value,
+/// but it is the magnitude of `i64::MIN`: it gets a token of its own, so the parser can fold a
+/// leading minus into `Int(i64::MIN)`; a bare one errors there. A larger magnitude is
+/// unrepresentable even negated.
+fn int_token(digits: &str, radix: u32) -> Result<Token, std::num::ParseIntError> {
+    i64::from_str_radix(digits, radix)
+        .map(Token::Int)
+        .or_else(|e| {
+            if u64::from_str_radix(digits, radix) == Ok(1 << 63) {
+                Ok(Token::IntMinMagnitude)
+            } else {
+                Err(e)
+            }
+        })
 }
 
 impl Lexer {
@@ -1494,9 +1510,8 @@ impl Lexer {
                     }
                 }
                 let digits: String = body.into_iter().filter(|c| *c != '_').collect();
-                let v = i64::from_str_radix(&digits, radix)
-                    .map_err(|e| self.error_at(start, &format!("invalid {name} literal: {e}")))?;
-                return Ok(Token::Int(v));
+                return int_token(&digits, radix)
+                    .map_err(|e| self.error_at(start, &format!("invalid {name} literal: {e}")));
             }
         }
 
@@ -1590,21 +1605,8 @@ impl Lexer {
                 .map_err(|e| self.error_at(start, &e.to_string()))?;
             Ok(Token::Float(v))
         } else {
-            match num.parse::<i64>() {
-                Ok(v) => Ok(Token::Int(v)),
-                // `9223372036854775808` (== i64::MAX + 1 == -i64::MIN) overflows i64 as a positive
-                // value, but it is the magnitude of i64::MIN. Emit a distinct token so the parser can
-                // fold a leading unary minus into `Int(i64::MIN)`; a bare occurrence errors there.
-                // Any larger magnitude is unrepresentable even negated, so keep the original error.
-                Err(e) => {
-                    if num.parse::<u64>() == Ok(9_223_372_036_854_775_808) {
-                        Ok(Token::IntMinMagnitude)
-                    } else {
-                        // The whole literal is consumed → anchor on its first char.
-                        Err(self.error_at(start, &e.to_string()))
-                    }
-                }
-            }
+            // The whole literal is consumed → anchor on its first char.
+            int_token(&num, 10).map_err(|e| self.error_at(start, &e.to_string()))
         }
     }
 

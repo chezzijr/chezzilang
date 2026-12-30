@@ -3,7 +3,7 @@
 Rules for people who work on the compiler and runtime, distilled from the project's working memory
 (2026-06 to 2026-10). **Read the section for the area you touch before you touch it**: most of these
 mistakes shipped fully green the first time. Each rule has one line on the incident behind it.
-Live bug rows are in [`gaps.md`](gaps.md); the hunt strategy is in [`bug-discovery.md`](bug-discovery.md).
+Open bugs are in [`backlog.md`](backlog.md); the hunt strategy is in [`bug-discovery.md`](bug-discovery.md).
 
 ## 1. Design north star
 
@@ -19,7 +19,7 @@ Live bug rows are in [`gaps.md`](gaps.md); the hunt strategy is in [`bug-discove
   program and run it. A semantics that surprises a Python/Go/Rust user needs a reason a user would
   accept, never a reason the test suite would.
 - **When a heuristic verdict is unsure, it must decline** (hang, stay silent, ask). Ranking: correct >
-  no answer > wrong answer. Worked example: `gaps.md` **W7-12**.
+  no answer > wrong answer. Worked example: **W7-12**.
 - **Fake determinism is drift.** Per-task buffered output once cost users interactive prompts and the
   output of a hung program. Keep determinism in the test sink (order-insensitive assertions), not in
   the language.

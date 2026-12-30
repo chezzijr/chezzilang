@@ -1,51 +1,37 @@
 ### Protocols
 
-**Protocols** are named contracts: a block of method signatures, each required (body-less) or a
-**default** (with a body). A type satisfies a
-protocol only when its declaration **lists** it, as Rust's `impl P for T`: `struct Sq(Shape)`,
-`enum E(P)`, `struct Box[T](Comparable)`. A listed protocol's own required methods must be written
-with the protocol's signature; the declaration is checked. The list is the declaration. `Self` in a
-signature is the conforming type. Another module uses a protocol after
-`import Drawable from shapes` or as the qualified `shapes.Drawable`.
+A **protocol** is a named set of methods. A method without a body is **required**. A method with a body is a **default**.
+A type satisfies a protocol only when its declaration **lists** it. In Python and Go the right methods are enough; here
+they are not.
 
-A method with a body is a default, as Rust's `trait` provided method. Only a type that **lists** the
-protocol inherits it, and only for a name the type does not itself declare as a method. A method of
-the same signature overrides the default, also through a protocol value and a bound (Rust, Python). The
-signature is the parameter types and the return type; a method with that signature and other parameter
-names is an error, as for a required method (the names of an `eq`, `ne` or `str` are free). A type that lists the
-protocol twice (`P[int], P[str]`) overrides only with a signature that fits both, and a method with a
-`where` that some instantiation fails is no override (Rust E0276). Any other method of the name is
-ordinary: `d.m()` calls it, and a protocol value, a bound and UFCS (`Protocol.m(d)`) still run the
-default. A DATA field named after a
-default is not a method: `d.m` reads the field and `d.m()` still reaches the default. A callable
-(fn-typed) field of the name shadows the default: `d.m()` calls the field. A default is checked
-once as a method of the protocol, with `Self` bound to the protocol and no fields, so it may call the
-protocol's required methods and other defaults. Two listed protocols that both default one name are
-an ambiguity error until the type writes that method. A default is not a hook: it changes `==`, `<`,
-`print` or `for` only through the protocol that owns it.
+```chezzi
+protocol Shape {
+    fn area(self) -> int
+    fn describe(self) -> str { return "area {self.area()}" }    # a default
+}
 
-**UFCS: `Protocol.method(value, …)`.** A protocol member is callable through the protocol's name,
-with the receiver as the first argument: `Shape.area(sq)`, `Error.origin(e)`, `Eq.eq(1, 2)`. A
-bodied default runs the protocol's own body — the same body a listing type inherits — so a
-same-named method on the receiver cannot stand in for it. A requirement dispatches on the receiver
-(its own method, or the built-in row for `int`/`str`/…). A STATIC requirement has no receiver and is
-rejected here: call it on a concrete type or through a bound.
+struct Sq(Shape) {
+    side: int
+    fn area(self) -> int { return self.side * self.side }
+}
 
-The receiver must satisfy the protocol, also when it has a method of the name (Rust E0277), and its
-listing types the call: with `struct S(P[int])`, `P.get(S(1))` is an `int`. Written type arguments must
-be the ones it lists, and they pick one of two listings: `Sh[str].show(Two(), "x")`. The receiver is a
-value of the protocol you name, also for a method of its parent: `Kid.first(x)` needs an `x` that lists
-`Kid`. `defer P.m(x)` and `spawn P.m(x)` read `x` at the statement, as every deferred call does.
+fn show[T: Shape](x: T) { print(x.describe()) }      # a bound
+s: Shape = Sq(3)                                     # a protocol value
+print(s.area())                                      # 9
+show(Sq(2))                                          # area 4
+```
 
-| program | error |
-|---|---|
-| `Sized.len(5)` | `type int does not satisfy Sized` |
-| `P[str].get(S(1))` with `struct S(P[int])` | `type S does not satisfy P[str] (S lists P[int])` |
-| `Sh.show(Two(), 1)` with `struct Two(Sh[int], Sh[str])` and `fn show(self, x: T)` | `type Two does not satisfy Sh in one way (Two lists Sh[int], Sh[str])` |
-| `Add.add(a, b)` and `a.add(b)` with `a: V`, `b: V` for a `protocol V(Add)` | `method 'add' is not callable through the protocol value V` (see *object safety* below); `Eq.eq(a, b)` is free and runs |
-| `x: P[int] = Two()` with `struct Two(P[int], P[str])` that has a `get` for each | `type Two does not satisfy P (its get is picked by the target type…)`: a call through `P` names `get` alone. Call `Two().get[int]()` |
+- An enum and a generic type list protocols in the same way: `enum E(P)`, `struct Box[T](P)`.
+- With the method but not the list: ``type S does not satisfy P (S does not list P; add it: `struct S(P)`)``.
+- The type writes each required method with the types and [parameter names](#protocol-parameter-names) of the protocol.
+  `Self` in a signature is the type that lists the protocol.
+- A protocol declares each method name once.
+- From another module: `import Shape from shapes`, or `shapes.Shape`.
 
-`Two().show(1)` on the type itself reads the listing by the same rule as `Sh.show(Two(), 1)`.
+#### Defaults
+
+A type that lists the protocol gets its defaults. A method of the same signature **overrides** the default, also through a
+protocol value and a bound.
 
 ```chezzi
 protocol B {
@@ -66,244 +52,190 @@ print(x.a(), call(Over()), B.a(Over()))       # 7 7 1
 print(call(Other()), Other().a(2))            # 1 own
 ```
 
-A struct or enum is free `Eq` and `Stringable` with nothing listed (its `==` is structural and its
-display is the default). An `eq(self, other: Self) -> bool` or `str(self) -> str` with those exact
-parameter TYPES is the hook whether or not the type lists the protocol; parameter names are not
-checked. Listing `Eq`/`Stringable` changes no behaviour. A type lists another protocol to satisfy a
-bound that names it. Listing a protocol that builds on
-another requires listing that parent too (`protocol Greeter(Named)`), except the free `Eq`/
-`Stringable`; a pure bundle (`Arithmetic`, `Collection`) is satisfied by listing its parts and is
-never listed itself. A user protocol never matches a built-in: a built-in satisfies only the std
-protocols its `native struct` declaration lists. A generic `struct Box[T](P)` satisfies the
-element-derived protocols (`Comparable`, `Eq`, `Hashable`) for `Box[X]` only when `X` does.
+- The signature is the parameter types and the return type. The same types with other parameter names are an error (the names
+  of `eq`, `ne` and `str` are free).
+- **A method of another signature is ordinary:** `d.m()` calls it, and a protocol value, a bound and `Protocol.m(d)` run the
+  default.
+- A type that lists a protocol twice (`P[int], P[str]`) overrides only with a signature that fits both. A method with a
+  `where` that some instantiation fails does not override.
+- A data field with the name of a default is no method: `d.m` reads the field and `d.m()` runs the default. A field that
+  holds a function wins: `d.m()` calls it.
+- The body of a default may call the required methods and the other defaults on `self`. It sees no fields and cannot call a
+  static method through `Self` (`Self.make()`).
+- Two listed protocols that default one name: `'O' inherits 'a' from both A and B`, until the type writes that method.
+- **A default is not a hook.** A default `str` or `eq` in your protocol does not change `print` or `==`.
 
-Every built-in also has its intrinsic std methods (the requirement of each std protocol its
-declaration lists, such as `str`, `eq`, `hash`, `compare`, `add`, `index`). Those are std protocols only: a
-`fn str(self) -> str` on a user struct is the display hook only when the struct lists `Stringable`.
+The std defaults are `Sized.is_empty` (`self.len() == 0`), `Eq.ne` (`not self.eq(other)`), `Iterator.iter` (the value itself)
+and `Error.origin` ([errors](10-errors.md)). To call one, import its protocol: `xs.is_empty()` without
+`import Sized from std.collections` is `type List[int] has no method 'is_empty'`. A bound in your code names the protocol
+already, and `origin` needs no import. `!=` never calls your `ne`: it negates `eq`.
 
-A protocol line is never `native`: the old runtime-answered default form is retired. `Error`'s
-`origin()` is an ordinary default whose body asks a private engine seam for the stored stamp
-([`10-errors.md`](10-errors.md)). It is checked, inherited and overridden like every default above.
-The other std defaults are `Sized.is_empty` (`self.len() == 0`) and `Eq.ne` (`not self.eq(other)`).
-A default is declared in its protocol's module, so a program that **calls** one imports that module
-(`import Sized from std.collections`, `import Eq from std.cmp`); a bound already names it. A direct
-call without the import is a missing method, not a runtime surprise. A std default no source names
-is tree-shaken: its body is neither checked nor compiled. None of these is a hook: `!=` negates
-`eq`, and `is_empty` changes no operator.
+#### Calling a method through the protocol: `Protocol.method(value, …)`
 
-**Where the std protocols live.** Each std protocol is declared in a std module. A bound or a value
-type names it after an import (`import Add from std.ops`). Without the import the name is
-`unknown name 'Add'`. An operator, a hook or a `for` loop needs no import: `a + b` and
-`for x in xs` work with no protocol name in the program. `Any` and `Error` stay global.
+`Shape.area(sq)`, `Error.origin(e)`, `Eq.eq(1, 2)`: the receiver is the first argument. A default runs the body of the
+**protocol**, also when the type overrides it. A required method runs the one of the receiver.
+
+- The receiver must satisfy the protocol that you name, also for a method of a parent: `Kid.first(x)` needs an `x` that lists
+  `Kid`.
+- The list of the receiver gives the type: with `struct S(P[int])`, `P.get(S(1))` is an `int`. Written type arguments must be
+  listed ones, and they pick one of two: `Sh[str].show(Two(), "x")`.
+- A static requirement has no receiver, so `P.mk()` is an error. Call it on a type or through a bound.
+- `defer P.m(x)` and `spawn P.m(x)` read `x` at the statement.
+
+| Program | Error |
+|---|---|
+| `Sized.len(5)` | `type int does not satisfy Sized` |
+| `P[str].get(S(1))` with `struct S(P[int])` | `type S does not satisfy P[str] (S lists P[int])` |
+| `Sh.show(Two(), 1)` or `Two().show(1)`, with `struct Two(Sh[int], Sh[str])` and a default `show(self, x: T)` | `type Two does not satisfy Sh in one way (Two lists Sh[int], Sh[str])` |
+| `Add.add(a, b)` or `a.add(b)` on two values of a `protocol V(Add)` | `method 'add' is not callable through the protocol value V` (see [object safety](#object-safety)); `Eq.eq(a, b)` runs |
+| `x: P[int] = Two()` where `Two` lists `P[int], P[str]` and has a `get` for each | `type Two does not satisfy P (its get is picked by the target type…)`. Call `Two().get[int]()` |
+
+#### Which protocols a type has
+
+- **`Eq` and `Stringable` are free.** Every struct and enum has them: `==` compares the fields and `print` shows them. An
+  `eq(self, other: Self) -> bool` or a `str(self) -> str` replaces that, with or without the list.
+- A type lists every other protocol itself. A protocol that builds on another one needs that parent in the list too, except
+  the free two.
+- A built-in type satisfies only the std protocols that its declaration lists, and has their methods. It never satisfies a
+  protocol of yours: `a built-in type satisfies only the std protocols it lists`.
+- A generic `struct Box[T](P)` satisfies `Comparable`, `Eq` and `Hashable` for `Box[X]` only when `X` does.
+
+**Where the std protocols live.** A bound, a list or a type names a std protocol after an import. Without it:
+`unknown name 'Add'`. Operators and `for` need no import. `Any` and `Error` are global.
 
 | Module | Protocols |
 |---|---|
 | `std.ops` | `Add`, `Sub`, `Mul`, `Div`, `Mod`, `Neg`, `BitAnd`, `BitOr`, `BitXor`, `Shl`, `Shr`, `Arithmetic`, `Num`, `Index`, `IndexSet`, `Slice`, `Contains` |
 | `std.cmp` | `Eq`, `Comparable`, `Hashable` |
 | `std.iter` | `Iterator`, `Iterable` |
+| `std.collections` | `Sized`, `Collection` |
 | `std.string` | `Stringable` |
 | `std.path` | `PathLike` |
 | `std.binary` | `BytesLike` |
 | `std.convert` | `From`, `TryFrom`, `Into`, `TryInto` |
 
-`Iterator[T]` as a value type (a generator's return type) needs `import Iterator from std.iter`, or
-the qualified `iter.Iterator[T]` after `import std.iter as iter`. The `protocol` declarations in
-`std/*.chz` are the only source of these shapes. The examples below omit the import lines.
+`iter.Iterator[T]` works after `import std.iter as iter`. `chezzi docs std.ops` prints the signatures.
 
-**Protocol parameter names.** Parameter names are part of a protocol's contract (as Swift's argument
-labels), for user and built-in protocols. A call through a protocol binds named arguments by the
-protocol's names, so a method conforms only with the same names in the same positions:
+#### Protocol parameter names
+
+A call through a protocol passes named arguments by the names of the protocol. So a method must use the same names in the
+same positions:
 
 ```chezzi
 protocol Rep {
     fn replace(self, old: str, new: str) -> str
 }
 
-struct Doc {
+struct Doc(Rep) {
     text: str
-    fn replace(self, new: str, old: str) -> str {   # before: accepted, and p.replace(old="a", new="b")
-        return self.text.replace(old, new)         #   swapped the two arguments
-    }
-}
-# ERROR: type Doc does not satisfy Rep (method 'replace' parameter 1 is named 'new', but Rep declares 'old')
-
-struct Doc2(Rep) {
-    text: str
-    fn replace(self, old: str, new: str) -> str {   # after: listed and same names, conforms
+    fn replace(self, old: str, new: str) -> str {
         return self.text.replace(old, new)
     }
 }
 ```
 
-- Built-in protocols take their names from `std/prelude.chz`: `compare`/`eq` and the operator methods
-  (`add`/`sub`/`mul`/`div`/`mod`) name their operand `other`; `Index.index` names `k`;
-  `IndexSet.set_index` names `k`, `v`; `Slice.slice` names `r`; `Contains.contains` names `item`. So
-  `fn compare(self, o: P) -> int` does not make `P` `Comparable`; write `other`.
-- A built-in type conforms through its native method's names (`str.replace(self, old, new)` satisfies
-  `Rep`). A direct call to a native method binds named arguments by the same names.
-- The hooks follow the same names: a misnamed `index`, `set_index`, `contains` or `slice` does not make
-  the type indexable, index-assignable, `in`-testable or sliceable, and the error says why:
-  `cannot index into V (method 'index' parameter 1 is named 'i', but Index declares 'k')`,
-  `cannot apply + to W and W (method 'add' parameter 1 is named 'o', but Add declares 'other')`. `==`
-  dispatches a user `eq` by shape, whatever the operand is called.
+With `replace(self, new: str, old: str)` this is `'Doc' lists Rep but does not satisfy it (method 'replace' parameter 1 is
+named 'new', but Rep declares 'old')`.
 
-**`Self` in a struct/enum declaration.** `Self` is a keyword (no binder, field, variant or type may
-be spelled `Self`). It names the enclosing type with the declaration's own type arguments, and is
-legal in the declaration's field types and enum payloads as well as in an inherent method's
-signature and body (param type, return type, local annotation): `struct Node[T] { next: Self? }` is
-`Node[T]?`, `enum List[T] { Cons(T, Self) }` is a `List[T]` payload, `Self(...)`, `Self.m()` and
-`Self.Variant` are values of it, and `fn dup(self) -> Self` in
-`struct P` returns a `P`; for `Box[T]` it carries the receiver's type args. A nested `fn` inside a
-method resolves `Self` in its own signature and body too. A `-> Self` method that returns another
-type is a type error. Outside the declaration (a free-fn parameter, a top-level annotation)
-it is `unknown type 'Self'`.
+- **The names of the std protocols:** `other` for `compare` and the operator methods, `k` for `index`, `k` and `v` for
+  `set_index`, `r` for `slice`, `item` for `contains`. So `fn compare(self, o: P) -> int` does not fit.
+- A method with a wrong name is no hook, and the error says why: `cannot index into V (method 'index' parameter 1 is named
+  'i', but Index declares 'k')`, `cannot apply + to W and W (method 'add' parameter 1 is named 'o', but Add declares
+  'other')`.
+- The operand of `eq` may have any name.
+- A direct call `"ab".replace(old="a", new="c")` uses the names of the declaration too.
+
+#### `Self` in a struct or enum
+
+`Self` is a keyword for the enclosing type with its own type arguments. No variable, field, variant or type can have the
+name.
+
+```chezzi
+struct Node[T] {
+    v: T
+    next: Self?                                   # Node[T]?
+    fn dup(self) -> Self {
+        return Self(self.v, self.next)
+    }
+}
+```
+
+- It is legal in field types, enum payloads (`Cons(T, Self)`), signatures, bodies and a `fn` inside a method. `Self(...)`,
+  `Self.m()` and `Self.Variant` are values.
+- A `-> Self` method that returns another type is a type error.
+- Outside the declaration it is `unknown type 'Self'`.
 
 ### Ordering: `Comparable`
 
-```chezzi
-protocol Comparable(Eq) {             # std protocol — this is its declaration in std/cmp.chz, where
-                                     # `Eq` needs no import; a program imports it from std.cmp.
-                                     # `(Eq)`: its parent, ordered ⇒ equatable (Rust's `Ord: Eq`)
-    fn compare(self, other: Self) -> int
-}
+`< <= > >=` call `compare`, which returns a negative number, zero or a positive number for less, equal or greater. They work
+in a body with `[T: Comparable]` too.
 
-struct Point(Comparable) {            # lists the protocol; `Point` is Comparable.
+```chezzi
+import Comparable, max from std.cmp
+
+struct Point(Comparable) {
     x: int
     y: int
     fn compare(self, other: Point) -> int {
         return (self.x + self.y) - (other.x + other.y)
     }
-    # `Eq` is free: `==` is structural. To override it, write `eq` (listing Point as
-    # Comparable is enough — the parent chain grants Eq's hook), keeping compare and eq in agreement.
 }
 
-print(max(Point(1, 2), Point(3, 0)).x)   # works: Point is Comparable
+print(Point(1, 1) < Point(5, 5))         # true
+print(max(Point(1, 2), Point(3, 1)).x)   # 3
 ```
 
-`< <= > >=` dispatch to `compare` for any `Comparable` value, including a bare `T: Comparable`
-(negative/zero/positive means less/equal/greater).
+| Type | Order |
+|---|---|
+| `int`, `float`, `bool`, `str`, `bytes`, `bytearray` | built in; `false < true` |
+| a tuple, `List[T]` | by the first element that differs, and a shorter prefix comes first; every element type must be `Comparable` |
+| a struct that lists `Comparable` with no `compare` | by the first field that differs; a field that is not `Comparable` is an error at that field |
+| an enum that lists `Comparable` | it must write `compare` |
+| `T?`, `T!E`, `Map`, `Set` | none: `a < b` is `cannot compare int? and int?`, `xs.sort()` is `type int? does not satisfy Comparable` |
 
-- `int`, `float`, `bool` and `str` are `Comparable` (`false < true`, as in Python and Rust). So are a tuple and a `List[T]` when every element type
-  is: they order lexicographically (the first unequal element decides, a shorter prefix sorts
-  first). A `T?` derives no ordering: `a < b` on two `int?` is `cannot compare`, and `xs.sort()` on a
-  `List[int?]` is `type int? does not satisfy Comparable`. `print((1, 2) < (1, 3))  # true`;
-  `[(2, "b"), (1, "z")].sort()` gives `[(1, "z"), (2, "b")]`; `min`/`max`, `sort_by_key` with a tuple
-  key and `std.cmp` work. A tuple with a non-`Comparable` element is rejected.
-- A struct satisfies `Comparable` by listing it; if it writes no `compare`, one is DERIVED
-  lexicographically from its fields (the first differing field decides, every field must be
-  `Comparable`, and a failing field is an error at that field). An enum still writes `compare`
-  itself (the derive covers structs). A custom `eq` needs a custom `compare`, so writing one
-  without the other is an error. `Map`, `Set` and `T!E` are unordered.
-- Operators on a `NaN` pair are all `false`; `sort`/`min`/`max` use the total order of bare floats.
-- `compare` alone is enough for `Comparable`: its parent `Eq` is free (structural `==`). To override
-  `==`, write `eq`; listing `Comparable` (or `Hashable`) is enough, because the parent chain turns
-  the `Eq` hook on (listing `Eq` too is harmless). Keeping `compare` and `eq` in agreement is your
-  job (the checker cannot verify `eq(a, b) == (compare(a, b) == 0)`).
-
-```chezzi
-print(Point(1, 1) < Point(5, 5))     # true  — `<` calls Point.compare
-```
-
-```chezzi
-struct Ver(Comparable) {
-    maj: int
-    fn compare(self, other: Ver) -> int {
-        return self.maj - other.maj
-    }
-    # no `eq` needed — Ver lists Comparable, and without one `==` stays structural
-}
-```
+- So `(1, 2) < (1, 3)` is `true`, and a tuple works as the key of `sort_by_key`.
+- `Comparable` has the parent `Eq`, which is free, so `compare` alone is enough. `==` does not use `compare`: without an `eq`
+  it still compares the fields.
+- A struct that writes `eq` and lists `Comparable` must write `compare` too. That the two agree is your job; the checker
+  cannot see it.
+- With a `NaN` the operators are `false`, while `sort`, `min`, `max` and `compare` use one [total
+  order](../spec/03-semantics-and-conversions.md#floats).
 
 ### Equality: `Eq`
 
-`==` / `!=` do not use `compare` (a `compare` that ignores fields would redefine equality). The
-prebuilt **`Eq`** protocol (`eq(self, other: Self) -> bool`) owns them: a struct/enum that defines
-`eq` owns its `==` / `!=`, with or without listing `Eq` (or a protocol that embeds it, such as
-`Comparable` or `Hashable`). The parameter TYPE must be the protocol's; its NAME is not checked
-(`fn eq(self, o: P)` is the hook). Without `eq`, `==` is structural (field by field), whatever the
-type lists.
-
-**`Eq` satisfaction is exactly "`==` works on it".** Structural `==` is an automatic derive (Go gives
-structs `==`; Rust spells it `#[derive(PartialEq, Eq)]`). So `where T: Eq` accepts:
-`int`/`float`/`bool`/`str`, `bytes`, tuples, `List`/`Map`/`Set`, `T?`/`T!E`, any struct or enum, a
-function value, a protocol-typed (existential) value, and every handle (`Channel`, `Shared`,
-`RwShared`, `Atomic`, `ptr`), by identity.
-`List.contains`/`index_of`/`dedup`/`unique` declare `where T: Eq`.
-
-- A function value compares by identity: two loads of one `fn` def (or builtin) are equal; two calls to
-  a factory that makes a fresh nested `fn` are not; two closures with equal captures are not (CPython
-  and Rust agree; Go rejects `f == g`).
-- A named fn is one value: `P.mk == P.mk`, `E.A == E.A`, `PA.mk == P.mk`, `lib.Q.mk == Q.mk`,
-  `T.get == T.get`, `math.sqrt == math.sqrt`, `json.decode[int] == json.decode[int]` and an `extern`
-  fn are `true` in any module, in a spawned task, after a `spawn` capture, a `Channel` or an
-  `Atomic.load`.
-- A native, builtin or extern fn value spawns (`g := math.sqrt; spawn g(9.0)`) and submits
-  (`ex.submit(time.now_ms)`) like any fn.
-- A protocol-typed value satisfies `[T: Eq]` (Go 1.20+'s `comparable` admits an interface type) and
-  defers the compare to its witness's `eq` at runtime. Other protocols still reject a protocol-typed
-  value that does not provide them (`[T: Stringable]`/`[T: Hashable]` over `Sized_` reject).
-- An `eq` (its own, or one reached through an element, entry, tuple slot, field or payload) whose
-  `where` bounds fail for the instantiation revokes the grant (the `Box[Tag]` case in
-  [Generics](06-generics.md#conditional-methods-and-conformance)).
-- A bare `T` with no bound is outside the grant.
+Without an `eq`, `==` compares two values field by field. A struct or enum that defines `eq(self, other: Self) -> bool`
+decides its own `==` and `!=`. No list is needed.
 
 ```chezzi
 struct Ver {
     maj: int
     pre: str
-    fn compare(self, other: Ver) -> int {
-        return self.maj - other.maj
-    }
-    fn eq(self, other: Ver) -> bool {                 # `==` asks THIS, not the fields
+    fn eq(self, other: Ver) -> bool {
         return self.maj == other.maj
     }
 }
 
-print(Ver(1, "alpha") == Ver(1, "beta"))         # true  — `pre` differs, `eq` says equal
-print(Ver(1, "alpha") != Ver(1, "beta"))         # false — `!=` is the same dispatch, negated
+print(Ver(1, "alpha") == Ver(1, "beta"))         # true
+print(Ver(1, "alpha") != Ver(1, "beta"))         # false
 ```
 
-`a.eq(b)` and `a == b` are one dispatch, so a `[T: Eq]` body may write either. Dispatch is by runtime
-type: if the operands are different struct/enum types the result is structural `false` with no user
-code. For an enum the *enum* decides, so one `eq` also answers `Shape.Circle == Shape.Square`.
+- With the hook, `a.eq(b)` is `a == b`.
+- Two values of different struct or enum types (behind an `Any`) are unequal, and no `eq` runs.
+- One `eq` of an enum answers for all variants, also for `Shape.Circle == Shape.Square`.
+- Your `eq` also decides `in`, `contains`, `index_of`, `dedup`, `unique`, set operations, a `Map` or `Set` key (with a
+  `hash`), and the `==` of a container, a struct or an enum that holds the value.
 
-The operator dispatches only to the exact signature `fn eq(self, other: Self) -> bool`. A wrong
-arity, a concrete non-`Self` operand or a non-`bool` return is rejected at the declaration:
-
-```chezzi
-struct A {
-    v: int
-    fn eq(self) -> bool {      # type error: 'eq' … must take exactly one operand
-        return true
-    }
-}
-```
-
-A **generic** operand is legal: it is an ordinary method that shares the name, and `==` stays structural:
-
-```chezzi
-enum Opt[T] {
-    Has(T)
-    Empty
-    fn eq(self, x: T) -> bool {               # an ordinary method, NOT the Eq hook
-        return true
-    }
-}
-
-print(Opt[int].Has(1).eq(7))                 # true  — the method still works
-print(Opt[int].Has(1) == Opt[int].Has(2))    # false — `==` stays structural
-```
-
-**Through a bound, `.eq()` is the protocol's equality.** A concrete receiver calls the ordinary method
-(Rust's inherent-wins rule); a bound type parameter resolves to the protocol, as Rust resolves
-`a.eq(b)` under `T: Eq`:
+**Only the exact parameter and return types make the hook.** An `eq` with no operand, an operand of another type, a type
+parameter of its own, or a return other than `bool` is an ordinary method, and `==` still compares the fields. There is no
+warning. With `Eq` in the list it is an error: `'A' lists Eq but does not satisfy it (method 'eq' has the wrong signature)`.
+A bound always uses the equality of the protocol:
 
 ```chezzi
 import Eq from std.cmp
 
 struct Key {
     n: int
-    fn eq[U](self, o: U) -> bool {            # an ordinary method, NOT the Eq hook
+    fn eq[U](self, o: U) -> bool {            # an ordinary method
         return true
     }
 }
@@ -312,287 +244,203 @@ fn eqm[T: Eq](a: T, b: T) -> bool {
     return a.eq(b)
 }
 
-print(Key(1).eq(Key(2)))                     # true  — concrete receiver: the ordinary method
-print(Key(1) == Key(2))                      # false — `==` stays structural
-print(eqm(Key(1), Key(2)))                   # false — through the bound: the PROTOCOL's equality
+print(Key(1).eq(Key(2)))                     # true:  the ordinary method
+print(Key(1) == Key(2))                      # false: the fields
+print(eqm(Key(1), Key(2)))                   # false: the equality of the protocol
 ```
 
-A real `eq` hook is dispatched through the bound, so `.eq()` and `==` never disagree.
+#### What has `Eq`
 
-A user `eq` reaches every equality site: `Map`/`Set` key lookup (`m[k]`, `contains`, `get`, `remove`, `in`,
-`add`), `x in xs`, `list.contains`/`index_of`/`dedup`/`unique`, set algebra, and the element/field/entry
-compares inside `==` on a container:
+`[T: Eq]` accepts every type that `==` works on: the scalars, `bytes`, tuples, `List`, `Map`, `Set`, `T?`, `T!E`, every
+struct and enum, functions, protocol values, and the handles `Channel`, `Shared`, `RwShared`, `Atomic` and `ptr`.
 
-```chezzi
-struct K {
-    a: int
-    b: str
-    fn hash(self) -> int { return self.a }
-    fn eq(self, other: K) -> bool { return self.a == o.a }
-}
+- A handle is equal only to itself. It stays the same one after a `spawn`, a send or a store.
+- A function is equal to itself: `P.mk == P.mk`, `T.get == T.get`, `math.sqrt == math.sqrt`, `json.decode[int] ==
+  json.decode[int]`, in every module and task. Two calls that each make a nested `fn` give two functions, and two closures
+  are never equal, also with equal captures.
+- A native, builtin or `extern` function is an ordinary value: `g := math.sqrt; spawn g(9.0)`, `ex.submit(time.now_ms)`.
+- A protocol value uses the `eq` of the value inside. It satisfies `Stringable` too, but no other protocol that it does not
+  build on: `type Sz does not satisfy Hashable`.
+- An `eq` with a `where` that the instantiation fails takes `Eq` away, also when it is reached through an element or a field
+  ([conditional methods](06-generics.md#conditional-methods-and-conformance)).
 
-x := K(1, "x")
-y := K(1, "y")
-print(x == y)          # true
-print(y in [x])        # true
-m: Map[K, int] = {}
-m[x] = 10
-print(m[y])            # 10
-print([x] == [y])      # true — the recursion reaches the element's `eq`
+**A generic body that compares its type parameter needs the bound `Eq`.** Otherwise:
+
+```text
+cannot compare T and T for equality — T is not bounded by Eq (add an `Eq` bound to T: `[T: Eq]`, or `where T: Eq` on a fn)
 ```
 
-**Limits of a user `eq`.** Read these before you write one.
+- This includes `in`, `contains`, `index_of`, `dedup` and `unique` on a `List[T]`, and `a == 1`. A `T` that is never compared
+  needs no bound.
+- A `Map` key or `Set` element of type `T` needs `[T: Hashable]`, also in a type that you only write down.
+- `Comparable` and `Hashable` include `Eq`. An extra `+ Eq` is legal.
+- A type that contains itself with ever larger arguments, such as `struct G[T] { next: G[List[T]]? }`, has no `Eq`, and
+  neither has a type nested deeper than 10 000: `G[int] grows without bound or nests too deeply …`.
 
-- A **container** checks identity first (`x is y or x == y`, as CPython), so `[x] == [x]` is `true`
-  even for an `eq` that always answers `false`. The bare `==` operator always calls `eq`, so `x == x`
-  is `false` for that type.
-- **`hash` and `eq` must agree.** A `Map`/`Set` probe scans only the buckets of `hash(key)`, so an
-  `eq` coarser than `hash` can never match. Key `hash` and `eq` on the same fields: `eq` may read fewer
-  fields than the struct has, never fewer than `hash` does. Chezzi does not check this.
-- **Keep `eq` reflexive.** A `Map`/`Set` key is a snapshot (see "Keys are value types" in
-  [the hooks chapter](08-protocol-hooks.md#hashing-hashable)), so the probe compares against a copy and
-  the identity check cannot help:
+#### Limits of a user `eq`
 
-  ```chezzi
-  struct Never {
-      a: int
-      fn hash(self) -> int { return self.a }
-      fn eq(self, other: Never) -> bool { return false }     # never reflexive — a bug, not a feature
-  }
+- **`hash` and `eq` must agree.** A `Map` or `Set` compares only keys with the same hash. `eq` may read fewer fields than the
+  struct has, but `hash` may read only fields that `eq` reads. Chezzi does not check this.
+- **`eq` must be reflexive** (`x == x`). A container looks at identity first, so `[x] == [x]` is `true` even when `eq`
+  always answers `false`, but `x == x` is `false`. A `Map` or `Set` keeps a [copy of the
+  key](08-protocol-hooks.md#hashing-hashable), so with such an `eq` it never finds `x` again.
+- **`eq` must not change the container that is being searched.** The search starts again after a change, and never ends if
+  `eq` changes it each time.
+- **`Atomic[T].cas` never calls a user `eq`;** it compares fields. So a payload that contains a type with its own `eq` is an
+  error: use `Shared[T]`. A generic payload needs a bound from `std.concurrency`:
+  `fn mk[T: StructuralEq](v: T) -> Atomic[T]`. See [concurrency](../concurrency/01-model.md).
+- **`Any` can give `eq` an operand of another instantiation.** With `a: Any = Box(1)` and `b: Any = Box("x")`, `a == b` runs
+  the `eq` of `Box`, and its body faults on `int` and `str`. `recover` catches the fault.
+- **`match` never calls `eq`.** A literal pattern is an `int`, `float`, `str` or `bool` (`-0.0` matches `0.0`). A struct or
+  enum pattern matches by variant and binds fields.
 
-  x := Never(1)
-  s: Set[Never] = {x}
-  print(x in s)       # false — the stored key is a COPY, so identity never fires
-  print([x] == [x])   # true  — same object, identity short-circuit fires
-  ```
-- **An `eq` that mutates the container being probed** gets the answer from the container as it is
-  after the change, never a crash: the probe checks after each compare and restarts if a key was
-  added or removed (CPython's `DKIX_KEY_CHANGED`). An `eq` that mutates on every call makes the probe loop
-  forever. Do not do it.
-- **`Atomic[T].cas` compares structurally and never calls a user `eq`** (it holds a lock during the
-  compare). The checker rejects a payload type that reaches a user `eq` on any element, entry, tuple
-  slot, field or payload (use `Shared[T]`, which has no `cas`), and the VM turns the `eq` hook off
-  during the compare. A type-parameter payload needs the sealed bound `StructuralEq` from
-  `std.concurrency` (`fn mk[T: StructuralEq](v: T) -> Atomic[T]`). See [`concurrency.md`](../concurrency/01-model.md).
-- **Generic instantiations are erased at runtime, so `Any` can pass `eq` a foreign operand.**
-  `a: Any = Box(1)`, `b: Any = Box("x")`, `a == b` checks and calls `Box`'s `eq`, whose body then
-  faults on `int` vs `str` (recoverable; CPython raises `TypeError`). Keep the static type for the
-  compile-time answer.
-- **`match` never calls `eq`.** A literal pattern is `int`/`float`/`str`/`bool` only (a float
-  literal matches by `==`, so `-0.0` matches `0.0`), and a struct/enum arm
-  matches by variant and binds fields.
+#### Comparing two types that can never be equal
 
-**A generic body that compares its own type parameter must bound it by `Eq`.**
-`fn f[T](a: T, b: T) -> bool: a == b` is rejected at the declaration: `cannot compare T and T
-for equality — T is not bounded by Eq (add an `Eq` bound to T: `[T: Eq]`, or `where T: Eq` on a fn)`
-(rustc: `error[E0369]`; Go: `incomparable types in type set`). The same check fires at a type
-annotation (`struct Reg[K: Hashable] { m: Map[K, int] }`).
+`==` between such types is a compile error: `1 == "a"` is `cannot compare int and str for equality`. `Box[int] == Box[str]`,
+two different structs and `Channel[int] == Channel[str]` are errors too. (Python answers `False`.) For an answer at run
+time, make one side an `Any`: `u: Any = a`, then `u == b`.
 
-- It covers `in`/`contains`/`index_of`/`dedup`/`unique` over `List[T]` and a `T` used as a map key or
-  set element. A type parameter that is never compared needs no bound.
-- `Comparable` and `Hashable` embed `Eq`. A generic keyed on `T` writes `[T: Hashable]`;
-  a redundant `+ Eq` still checks.
-- A type graph nested deeper than **10 000** links is refused at a `[T: Eq]` bound or an `==` (the
-  VM's equality depth cap). A growing (polymorphic-recursion) type graph is refused much earlier.
+Legal, also inside containers, tuples, carriers, generic structs and handles:
 
-**`==` between provably-disjoint types is a compile error.** `1 == "a"`, `Box[int] == Box[str]` or two
-different structs can only answer `false` (Python answers `False` at runtime; Chezzi follows mypy's
-`--strict-equality`, Go and Rust). The question is "can these two ever be the same value?". Legal:
+| Pair | Example |
+|---|---|
+| `int` and `float`, with exact comparison (`<` too), also above 2^53 | `1 == 1.0`, `[1.0] == [1]` |
+| `bytes` and `bytearray` with the same content | `b"a" == ba` |
+| a protocol value and a type that satisfies it | `sh == Sq(1)`, `List[Error]` and `List[MyErr]` |
+| two protocol values, of any protocols | `Shape` and `Error`, `Container[T]` and `Container[int]` |
+| a type parameter and anything, if it has the bound `Eq` | `a == 1`, `xs == [1]` for a `List[T]` |
+| two handles that can be the same one; needs no bound | `Channel[T]` and `Channel[int]` |
 
-- the runtime's cross-type pairs, at any depth: `int`/`float` (`1 == 1.0`, and `<`/`<=`/`>`/`>=`)
-  compare exactly (an integer above 2^53 never collapses onto a nearby float), and `bytes` vs
-  `bytearray` (content-equal). `[1.0] == [1]` and `{"k": 1.0} == {"k": 1}` are `true`.
-- a protocol existential against a conforming type (`sh: Shape` vs a `Sq`, an `Error` vs your error
-  struct), in either order
-- two different existentials (`Shape` vs `Error`): one type can conform to both
-- an existential nested in a container, generic struct or handle: `List[Error]` vs `List[MyErr]`,
-  `Map[str, Error]` vs `Map[str, MyErr]`, `Box[Error]` vs `Box[MyErr]`, `Error?` vs `MyErr?`,
-  `(Error, int)` vs `(MyErr, int)`, `Shared[Error]` vs `Shared[MyErr]` (not assignable, but they can
-  hold equal values)
-- any comparison with an erased type parameter, bare or nested (`a == 1` and `xs == [1]` in
-  `fn f[T: Eq](a: T, xs: List[T])`; `a == b` in `fn cmp[T](a: Channel[T], b: Channel[int])`; a free
-  `T` in a protocol's arguments, `Container[T]` vs a conforming `Bag[int]`). A `where T: <scalar>`
-  bound pins `T`, so `fn f[T](a: T, b: int) where T: str` rejects `a == b`. `T` still needs its `Eq`
-  bound: `fn f[T](a: T, xs: List[T]): a == 1` is `T is not bounded by Eq`.
-- A handle (`Channel[T]` vs `Channel[int]`) compares by identity, never by element, so `cmp`'s `T`
-  needs no `Eq` bound. The identity survives every crossing (spawn capture or argument, `Channel` send,
-  `Shared`/`RwShared`/`Atomic` store).
-
-A non-conforming concrete stays an error at every depth (`sh: Shape` vs a `str`, `List[Shape]` vs
-`List[str]`, `Container[T]` vs an `int`), and handles with disjoint element types are disjoint
-(`Channel[int]` vs `Channel[str]`). For the dynamic answer, widen one side to `Any`: `u: Any = a; u == b`.
+A type that does not satisfy the protocol is still an error: `Shape` and `str`, `List[Shape]` and `List[str]`. A bound to one
+scalar fixes the type: with `where T: str`, `a == 1` is an error.
 
 ### Arithmetic operators
 
-Arithmetic is overloaded through **`Add`/`Sub`/`Mul`/`Div`/`Mod`** (`add`/`sub`/`mul`/`div`/`mod(self,
-other: Self) -> Self` for `+ - * / %`) and **`Neg`** (`neg(self) -> Self` for unary `-`). `int`/`float`
-satisfy all six. `/` truncates and `%` is the int remainder, so `Div`/`Mod` are `Self -> Self`.
+| Operator | Protocol | Method |
+|---|---|---|
+| `+ - * / %` | `Add`, `Sub`, `Mul`, `Div`, `Mod` | `add`, `sub`, `mul`, `div`, `mod`, each `(self, other: Self) -> Self` |
+| unary `-` | `Neg` | `neg(self) -> Self` |
+
+`int` and `float` satisfy all six.
 
 ```chezzi
-struct Vec2 {
+import Add, Neg from std.ops
+
+struct Vec2(Add, Neg) {
     x: int
     y: int
-    fn add(self, other: Vec2) -> Vec2 {
-        return Vec2(self.x + other.x, self.y + other.y)
-    }
-    fn div(self, other: Vec2) -> Vec2 {
-        return Vec2(self.x / other.x, self.y / other.y)
-    }
-    fn neg(self) -> Vec2 {
-        return Vec2(-self.x, -self.y)
-    }
+    fn add(self, other: Vec2) -> Vec2: Vec2(self.x + other.x, self.y + other.y)
+    fn neg(self) -> Vec2: Vec2(-self.x, -self.y)
 }
 
-print((Vec2(1, 2) + Vec2(3, 4)).x)   # 4    — `+` calls Vec2.add
-print((Vec2(6, 8) / Vec2(2, 4)).y)   # 2    — `/` calls Vec2.div
-print((-Vec2(1, 2)).x)               # -1   — unary `-` calls Vec2.neg
+print(Vec2(1, 2) + Vec2(3, 4))       # Vec2(x=4, y=6)
+print(-Vec2(1, 2))                   # Vec2(x=-1, y=-2)
 ```
 
 ### Protocol embedding (super-protocols)
 
-A protocol names the protocols it builds on (its **parents**, Rust's supertraits `trait Ord: Eq`) in
-its header, in the list a struct uses: `protocol Ord2(Comparable)`. A protocol with parents and no
-method of its own, required or default, is a **bundle**, written with no `:`: `protocol Arithmetic(Add, Sub, Mul, Div)`. A body holds
-only `fn` signatures; a protocol name on a body line is a parse error (*a protocol body holds only
-`fn` signatures; name the protocols it builds on in its header*). A type satisfies the protocol if it
-satisfies every parent (transitively) and has every own method. A type that fails a parent is
-reported under the protocol you asked for, with the parent's reason: `type N does not satisfy Ord2
-(missing method 'compare')` for `protocol Ord2(Comparable)`.
-
-A struct that **lists** a protocol (`struct G(Greeter)`, §7) writes that protocol's own methods and
-must satisfy each of its parents: `struct G(Greeter)` where `protocol Greeter(Named)` is an error
-at `Greeter` (*'G' lists Greeter, which needs Named: list (Named)*) until `G` satisfies `Named`.
-The parents are asked again for each instantiation: a `S[Tag]` whose `next` needs `T: Comparable` does not
-fit a slot of `protocol Named(Iterator[int])`.
-Listing a protocol does not list its parents for CONFORMANCE: `G` must still satisfy `Named` on its
-own. The operator HOOKS are the exception: a listed protocol's parent chain counts, so a type that
-lists `Hashable` (or `Comparable`) and writes `eq` has that `eq` drive `==` and be the equality a
-`Map`/`Set` key uses — listing `Eq` directly is not required. A bundle cannot be listed (*Arithmetic
-is a bundle; list its parts*): `struct V(Add, Sub, Mul, Div)` lists the parts, and `V` then meets a
-`[T: Arithmetic]` bound.
-
-- **`Arithmetic`** is `(Add, Sub, Mul, Div)`.
-- **`Num`** is `(Arithmetic, Mod, Neg, Comparable)`, satisfied by `int` and `float` only (sealed). A
-  `T: Num` body gets `+ - * / %`, unary `-` and `< <= > >= == !=`, each on `T`; `x + 1` on a `T` is
-  refused (no int/float mix, Rust's rule).
-- An own `fn` that matches an embedded method name is an error. Two parents that require one method
-  with the same signature merge (`(Arithmetic, Add)` is fine); with different signatures it is an
-  error. A cyclic embed is an error.
-- The embed set applies at every use: through a protocol value and through a bounded type parameter,
-  an embedded method is callable, `in` uses an embedded `Contains`, `[]`/`[a..b]` an embedded
-  `Index`/`IndexSet`/`Slice`, unary `-` an embedded `Neg`.
-- A protocol value satisfies the protocols it embeds (a `Person` that embeds `Named` is accepted where
-  a `Named` is wanted). Type arguments stay invariant: a `Container[str]` never satisfies `Container[int]`.
-- An embed's type argument must name a real type. It may use the owner's type parameter, whole
-  (`protocol Bag[T](Contains[T])`) or nested (`Contains[List[T]]`).
+A protocol names the protocols that it builds on, its **parents**, in its header. A type satisfies it when it satisfies every
+parent, and their parents, and has every method of its own.
 
 ```chezzi
-import Arithmetic, Neg, Num from std.ops   # protocol Arithmetic(Add, Sub, Mul, Div) (std/ops.chz)
-
-protocol VectorSpace(Arithmetic, Neg) {   # two parents, and its own requirement
-    fn dot(self, o: Self) -> int
-}
-
-fn combine[T: Arithmetic](a: T, b: T) -> T {   # +, -, *, / all available on T
-    return (a + b) * (a - b) / b
-}
-
-fn twice[T: Num](x: T) -> T {   # int or float, never a mix
-    return x + x
-}
-
 protocol Named {
     fn name(self) -> str
 }
 
-protocol Person(Named) {     # Named is its parent; it adds its own requirement
+protocol Person(Named) {             # Named is the parent
     fn age(self) -> int
 }
 
-fn only_named(n: Named) -> str {
-    return n.name()
+struct User(Person, Named) {         # lists both
+    n: str
+    fn name(self) -> str { return self.n }
+    fn age(self) -> int { return 30 }
 }
 
-fn show(p: Person) -> str {       # an INTERFACE VALUE, not a bound
-    return p.name() + " " + only_named(p)   # embedded method; Person satisfies Named
+fn only_named(n: Named) -> str { return n.name() }
+fn show(p: Person) -> str {
+    return p.name() + " " + only_named(p)    # a method of the parent; a Person is a Named
 }
+print(show(User("Ann")))             # Ann Ann
 ```
 
-**A witness method may not be generic.** `fn show[U](self) -> str` cannot satisfy a requirement:
-*method '…' is generic and cannot witness a protocol requirement* (Rust: `E0049`). Put the parameter on
-the protocol (`protocol Show[U] { fn show(self) -> U }`); it is inferred from the witness.
+- **Listing a protocol does not list its parents.** `struct User(Person)` is `'User' lists Person, which needs Named: list
+  (Named)`. One exception: a type that lists `Hashable` or `Comparable` need not list `Eq`.
+- **A bundle** has parents and no method: `protocol Arithmetic(Add, Sub, Mul, Div)`. It cannot be listed (`Arithmetic is a
+  bundle; list its parts: (Add, Sub, Mul, Div)`). A type that lists the parts meets `[T: Arithmetic]`.
+- **`Num`** is the bundle `(Arithmetic, Mod, Neg, Comparable)`, and only `int` and `float` satisfy it. A `[T: Num]` body has
+  `+ - * / %`, unary `-`, the comparisons and `==` on two `T`s. `x + 1` is `cannot apply + to T and int`.
+- Everything of a parent works through a protocol value and a bound: its methods, `in` for `Contains`, `x[k]` and `x[a..b]`
+  for `Index`, `IndexSet` and `Slice`, unary `-` for `Neg`.
+- A type that fails a parent is reported under the protocol that you asked for: ``type N does not satisfy Ord2 (N does not
+  list Comparable; add it: `struct N(Comparable)`)``.
+- The parents are checked for each instantiation: an `S[Tag]` whose `next` needs `T: Comparable` does not fit a protocol
+  with the parent `Iterator[int]`.
+- A type argument of a parent names a real type or the protocol's own parameter: `protocol Bag[T](Contains[T])`,
+  `(Contains[List[T]])`. Type arguments must match exactly: a `Container[str]` is never a `Container[int]`.
 
-**Object safety: `Self` in a parameter.** A protocol value erases its witness, so two values of one
-protocol may hold different types. A method that takes `Self` is not usable where two witnesses could
-meet:
+Errors in a declaration:
 
-- calling it on a value (`a.add(b)` with `a, b: Vecish`) is rejected
-- the operator forms are rejected (every operator method is `(self, Self) -> Self`, so `+ - * / %` and `<`)
-- a protocol value cannot be the witness for a type parameter whose bound needs such a method
-  (`sum2[T: Vecish](a: T, b: T)`)
+| Declaration | Error |
+|---|---|
+| a protocol name in the body | ``a protocol body holds only `fn` signatures; name the protocols it builds on in its header`` |
+| an own method with the name of a parent's method | `method 'a' conflicts with embedded protocol requirement` |
+| two parents that require one name with different signatures (the same signature is fine) | `conflicting signature for method 'a' from embedded protocols` |
+| a protocol that is its own parent | `cyclic protocol embedding involving 'A'` |
 
-Bind the operands with a generic parameter over a concrete type:
-`fn plus[T: Vecish](a: T, b: T) -> T: a + b` called with two `V`s. The value still passes to a
-parameter of its protocol and satisfies its embeds, and `Self` in a **return** is fine, so
-`fn neg(self) -> Self` and unary `-` work. Rust has the same rule; Go bans `Self` from interfaces.
+**A method with its own type parameter cannot satisfy a requirement:** `method 'a' is generic and cannot witness a protocol
+requirement`. Put the parameter on the protocol, `protocol Show[U] { fn show(self) -> U }`. A bound `[T: Show[U], U]` finds
+`U` from the type.
+
+<a id="object-safety"></a>
+**Object safety: `Self` in a parameter.** Two values of one protocol can hold different types. So a method that takes a
+`Self` does not work on protocol values. For `protocol V(Add)` and `a: V`, `b: V`:
+
+- `a.add(b)` is `method 'add' is not callable through the protocol value V`, and `a + b` is `cannot apply + to V and V`. The
+  same holds for every binary operator and `<`. `==` works.
+- `sum2(a, b)` with `fn sum2[T: V](a: T, b: T)` is `cannot use the protocol value V as type parameter 'T'`.
+
+Use a type parameter for one concrete type: `fn plus[T: V](a: T, b: T) -> T: a + b`. A protocol value can still go where its
+protocol or a parent is expected, and a method that only **returns** `Self` works, such as unary `-`.
 
 ### Indexing, slicing and membership
 
-Indexing and slicing use the prebuilt **`Index[K, V]`** (`obj[k]` via `index(self, key: K) -> V`),
-**`IndexSet[K, V]`** (`obj[k] = v` via `set_index(self, key: K, val: V)`; it embeds `Index[K, V]`, as
-Rust's `IndexMut: Index`, because a compound `obj[k] += v` reads first) and **`Slice[R]`** (`obj[r]`
-for a `Range` via `slice(self, r: Range) -> R`; the parameter is named `r`). Built-in `list`/`map`/`str`
-satisfy them (`str` has `Index`/`Slice`, not `IndexSet`). A generic can be bounded by them; `K`/`V`/`R`
-are recovered at the call site.
-
-- `IndexSet[K, V]` requires `Index[K, V]` (as Rust's `IndexMut: Index`).
-- A compound `obj[k] += v` types `obj[k] OP v` from `index`'s return and stores it against
-  `set_index`'s `val` (§3); both key on the same `K`.
-- A plain `obj[k] = v` never reads, so an asymmetric pair (a safe-read `index -> V?`, a wider writer)
-  is legal there.
-- `index` alone is a read-only type; `set_index` alone is not index-assignable.
+| Syntax | Protocol | Method |
+|---|---|---|
+| `obj[k]` | `Index[K, V]` | `index(self, k: K) -> V` |
+| `obj[k] = v` | `IndexSet[K, V]`, with the parent `Index[K, V]` | `set_index(self, k: K, v: V)` |
+| `obj[a..b]` | `Slice[R]` | `slice(self, r: Range) -> R` |
+| `x in obj` | `Contains[Item]` | `contains(self, item: Item) -> bool` |
 
 ```chezzi
-import Index from std.ops
+import Contains, Index, IndexSet, Slice from std.ops
 
-struct Ring {
+struct Ring(Index[int, int], IndexSet[int, int], Slice[List[int]], Contains[int]) {
     data: List[int]
-    fn index(self, k: int) -> int {
-        return self.data[k % self.data.len()]
-    }
+    fn index(self, k: int) -> int: self.data[k % self.data.len()]
     fn set_index(self, k: int, v: int) {
         self.data[k % self.data.len()] = v
     }
-    fn slice(self, r: Range) -> List[int] {
-        return self.data[r]
-    }
+    fn slice(self, r: Range) -> List[int]: self.data[r]
+    fn contains(self, item: int) -> bool: item in self.data
 }
 
 r := Ring([10, 20, 30])
-print(r[3])            # 10   — wraps; `index` dispatched
-r[1] = 99              # `set_index` dispatched
-print(r[0..2])         # [10, 99]   — `slice` dispatched
+print(r[3])            # 10
+r[1] = 99
+r[1] += 1              # index, then set_index
+print(r[0..2])         # [10, 100]
+print(30 in r)         # true
 
-fn first[C: Index[int, V], V](c: C) -> V {   # works over a list OR a Ring
+fn first[C: Index[int, V], V](c: C) -> V {   # takes a List or a Ring, and finds V
     return c[0]
 }
 ```
 
-**Membership (`in`)** uses the prebuilt **`Contains[Item]`** (Python's `__contains__`): a type with
-`contains(self, item: Item) -> bool` makes `x in value` call it. Built-in `list`/`set`/`str` test
-element/substring membership, `map` tests key membership, and `bytes`/`bytearray` test a byte or a subsequence.
-
-```chezzi
-import Contains from std.ops
-
-struct Bag(Contains[int]) {
-    items: List[int]
-    fn contains(self, item: int) -> bool {
-        return item in self.items
-    }
-}
-
-b := Bag([1, 2, 3])
-print(2 in b)          # true   — `contains` dispatched
-print(9 in b)          # false
-```
+- **`IndexSet` needs `Index` with the same type arguments**, also when you never read: `Index[int, str], IndexSet[int, int]`
+  is `'S' lists IndexSet, which needs Index[int, int]: list (Index[int, int])`. With `V` = `int?` you store `?3`.
+- With `Index` alone the type is read-only: `cannot index-assign into S`.
+- `List`, `Map` and `bytearray` satisfy `Index` and `IndexSet`; `str` and `bytes` satisfy `Index` but
+  not `IndexSet`. `List`, `str`, `bytes` and `bytearray` satisfy `Slice`.
+- Built-in `in`: an element of a `List` or `Set`, a key of a `Map`, a substring of a `str`, a byte or a subsequence of
+  `bytes` and `bytearray`.

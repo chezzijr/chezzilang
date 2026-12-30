@@ -93,7 +93,7 @@ impl Checker {
                         e.span,
                         format!(
                             "expected return type {ret_s}, found {ty_s}{note}{}",
-                            self.slot_note(&ret, &ty)
+                            self.value_note(e, &ret, &ty)
                         ),
                     );
                 }
@@ -205,7 +205,7 @@ impl Checker {
                 e.span,
                 format!(
                     "expected yield type {elem_s}, found {ty_s}{note}{}",
-                    self.slot_note(&elem, &ty)
+                    self.value_note(e, &elem, &ty)
                 ),
             );
         }
@@ -758,7 +758,7 @@ impl Checker {
                         format!(
                             "default value for parameter '{}': expected {ty_s}, found {actual_s}{note}{}",
                             param.name,
-                            self.slot_note(&ty, &actual)
+                            self.value_note(def, &ty, &actual)
                         ),
                     );
                 }
@@ -802,7 +802,7 @@ impl Checker {
                     e.span,
                     format!(
                         "expected return type {ret_s}, found {ty_s}{note}{}",
-                        self.slot_note(&ret, &ty)
+                        self.value_note(e, &ret, &ty)
                     ),
                 );
             }

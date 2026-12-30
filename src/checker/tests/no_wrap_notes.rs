@@ -206,3 +206,59 @@ fn a_wrong_provider_default_reports_once() {
         .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// A closure's body stands at the slot's return, so the `?x` note reaches it at EVERY slot that
+/// takes a value, not only at an argument, a typed binding and an assignment.
+#[test]
+fn a_closure_body_gets_the_wrap_note_at_every_slot() {
+    let f = "fn(int?) -> int?";
+    for src in [
+        format!("fn g() -> {f}: fn(x): 3\n"),
+        format!("fn g() -> {f} {{\n    return fn(x): 3\n}}\n"),
+        format!("struct S {{\n    cb: {f} = fn(x): 3\n}}\n"),
+        format!("fn g(cb: {f} = fn(x): 3) {{}}\n"),
+        format!("xs: List[{f}] = [fn(x): 3]\n"),
+        format!("m: Map[str, {f}] = {{\"a\": fn(x): 3}}\n"),
+        format!(
+            "import Iterator from std.iter\nfn g() -> Iterator[{f}] {{\n    yield fn(x): 3\n}}\n"
+        ),
+        format!("cb: {f} = fn(x): 3\n"),
+        format!("xs: List[{f}] = []\nxs.push(fn(x): 3)\n"),
+    ] {
+        let errs = messages(&src);
+        assert!(errs.iter().any(|e| e.contains("write ?x")), "{src}{errs:?}");
+    }
+}
+
+/// `f([1])` at `List[T]?` needs a `?`, whether or not another argument has solved `T`. A list at
+/// `int?` is a wrong shape, which no `?` fixes.
+#[test]
+fn a_plain_value_at_an_unsolved_optional_slot_gets_the_wrap_note() {
+    let f = "fn f[T](xs: List[T]? = None) {}\n";
+    let g = "fn g[T](a: T, x: T? = None) {}\n";
+    for (src, note) in [
+        (format!("{f}f([1])\n"), true),
+        (format!("{f}f([])\n"), true),
+        (format!("{f}f[int]([])\n"), true),
+        (format!("{f}f(1)\n"), false),
+        (format!("{g}g(1, [])\n"), false),
+        // `?` would not fix these: one `T` cannot be int and str, and the closure gives a str.
+        ("fn p[T](p: (T, T)?) {}\np((1, \"a\"))\n".to_string(), false),
+        ("fn p[T](p: (T, T)?) {}\np((1, 2))\n".to_string(), true),
+        (
+            "fn c[T](cb: (fn(T) -> int)?) {}\nc(fn(x: int): \"s\")\n".to_string(),
+            false,
+        ),
+        // The caller's own `T` is a fixed type: a `List[int]` is no `List[U]?`.
+        (
+            format!(
+                "fn h[T](a: List[T]?) {{}}\nfn k[U](u: U, xs: List[int]) {{\n    h[U](xs)\n}}\n"
+            ),
+            false,
+        ),
+    ] {
+        let errs = messages(&src);
+        assert_eq!(errs.len(), 1, "{src}{errs:?}");
+        assert_eq!(errs[0].contains("write ?x"), note, "{src}{errs:?}");
+    }
+}

@@ -22,6 +22,14 @@ fn index_lists_every_embedded_module_once() {
     assert!(index.contains("- `std.signal` — "));
     assert!(!index.contains("std._"), "an internal module has no page");
     assert!(!index.contains("._names"), "an internal module has no page");
+    for name in page_names().into_iter().skip(1) {
+        let entry = index
+            .lines()
+            .find(|l| l.starts_with(&format!("- `{name}` — ")));
+        let about = entry.unwrap().rsplit_once(" (").unwrap().0;
+        assert!(about.ends_with('.'), "a cut summary: {about}");
+        assert!(!about.contains(" — std."), "the name twice: {about}");
+    }
     let signal = page("std.signal");
     assert!(signal.contains("enum Signal"), "{signal}");
     assert!(signal.contains("INT: const Signal"), "{signal}");

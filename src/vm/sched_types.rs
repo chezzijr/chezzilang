@@ -580,7 +580,7 @@ pub(super) struct EagerScope {
     /// private sched too, so wake is no longer the reason two nested eager nurseries on the same
     /// thread's chain must share one sched — the reason is the FAULT predicate. Giving each nursery
     /// its own sched reintroduced exactly the cross-nursery deadlock the flat scheduler was built to
-    /// kill — measured, `examples/parallel_cross_nursery_{circular,fanout}.chz` both faulted
+    /// kill — measured, `tests/golden/concurrency/parallel_cross_nursery_{circular,fanout}.chz` both faulted
     /// `deadlock: every task in this parallel block is blocked…`. One sched with one scope per
     /// nursery restores it: the inline owner drains the GLOBAL queue, so it runs a sibling scope's
     /// fiber, and the body stays counted awake until it parks.
@@ -678,7 +678,7 @@ pub(super) fn entry_settled(e: &ParkedEntry) -> bool {
     }
 }
 
-/// gaps.md W7-56 — every `MnSched` alive in this run, by `Weak` (see [`Vm::sched_registry`] for why
+/// W7-56 — every `MnSched` alive in this run, by `Weak` (see [`Vm::sched_registry`] for why
 /// it exists and why the handles are weak): the schedulers alive in this run.
 pub(super) type SchedRegistry = Arc<Mutex<Vec<std::sync::Weak<MnSched>>>>;
 
@@ -769,7 +769,7 @@ pub(super) struct MnSched {
     /// TICKET-208 — `Some` for a daemon group's sched: a scope with no body thread, whose starters
     /// are other parties. Its runners leave when no task is unfinished.
     pub(super) detached: Option<std::sync::Weak<DaemonCore>>,
-    /// gaps.md W7-58 — the run's [`quiesce::QuiesceState`]: its awake count, whose park or end to
+    /// W7-58 — the run's [`quiesce::QuiesceState`]: its awake count, whose park or end to
     /// 0 calls [`MnSched::on_deadlock`], and its `RunHalt` latch.
     ///
     /// Assigned AFTER construction (like `sched_registry`) rather than through

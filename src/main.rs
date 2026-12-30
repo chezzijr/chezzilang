@@ -2,10 +2,7 @@
 //!
 //! Design spec: docs/reference/spec/
 //!
-//! Pipeline (built incrementally — see roadmap in docs/reference/spec/):
-//!   source.chz → lexer → parser → checker → compiler → bytecode VM
-//!
-//! Status: pre-M1 scaffold. Subcommands below are stubs.
+//! Pipeline: source.chz → lexer → parser → desugar → checker → compiler → bytecode VM
 
 // `src/main.rs` is a thin CLI shim over the `chezzi` **library** crate (`src/lib.rs`): the front-end
 // modules live there as `pub mod`s and compile once, so this binary declares no modules of its own —
@@ -1135,7 +1132,7 @@ const DOC_TOPICS: &[(&str, &str)] = &[
         concat!(
             include_str!("../docs/reference/spec/01-overview-and-features.md"),
             "\n",
-            include_str!("../docs/reference/spec/02-imports-and-architecture.md"),
+            include_str!("../docs/reference/spec/02-imports.md"),
             "\n",
             include_str!("../docs/reference/spec/03-semantics-and-conversions.md"),
             "\n"
@@ -1516,7 +1513,7 @@ fn parse_file_and_flags(cmd: &str, args: &[String]) -> Option<(String, bool)> {
 /// values surfaced to Chezzi as `str` stay lossy (they select nothing); a path does not.
 ///
 /// ponytail: refusing is the v1 ceiling — running a genuinely non-UTF-8-named script needs `OsString`
-/// threaded through the resolver and module graph, its own milestone (docs/contributing/gaps.md W7-6).
+/// threaded through the resolver and module graph, its own milestone (W7-6).
 fn reject_lossy_path(path: &str) -> bool {
     if path.contains('\u{FFFD}') {
         chezzi::errln!(

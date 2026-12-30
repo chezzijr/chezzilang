@@ -1,0 +1,35 @@
+# Counts the words of a text in a map, then prints the three most frequent. Words with the same count
+# keep the order in which they first appear.
+#
+#   chezzi run examples/programs/word_freq.chz
+
+fn main() {
+    text := "the quick brown fox the lazy dog the fox jumps the dog"
+    counts: Map[str, int] = {}
+    for w in text.split(" ") {
+        if counts.contains(w) {
+            counts[w] = counts[w] + 1
+        } else {
+            counts[w] = 1
+        }
+    }
+
+    print("unique words: {counts.len()}")
+
+    # Build (word, count) pairs by iterating the map directly.
+    pairs: List[(str, int)] = []
+    for w, c in counts {
+        pairs.push((w, c))
+    }
+
+    # Rank by count, descending — a comparator over tuples.
+    pairs.sort_by(fn(a: (str, int), b: (str, int)) -> int: b.1 - a.1)
+
+    # Top 3.
+    for i in 0..3 {
+        p := pairs[i]
+        print("{p.0}: {p.1}")
+    }
+}
+
+main()
