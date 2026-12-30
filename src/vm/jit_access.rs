@@ -371,7 +371,7 @@ impl Lower<'_, '_> {
             self.bcx.ins().jump(done, &[barg(word), base]);
             self.bcx.switch_to_block(map);
             let layout = self.layout;
-            let (_, word) = self.find_int(addr, &layout.map, key, slow, slow);
+            let (_, word) = self.find_key(addr, &layout.map, key, slow, slow);
             self.bcx.ins().jump(done, &[barg(word), base]);
             self.bcx.switch_to_block(slow);
         }
@@ -411,7 +411,7 @@ impl Lower<'_, '_> {
             self.bcx.switch_to_block(map);
             // Only the value of an entry that is there: `Table::set_value`.
             let layout = self.layout;
-            let (entry, _) = self.find_int(addr, &layout.map, key, slow, slow);
+            let (entry, _) = self.find_key(addr, &layout.map, key, slow, slow);
             self.store(val, (entry, layout.map.last));
             self.bcx.ins().jump(done, &[barg(self.slot_base)]);
             self.bcx.switch_to_block(slow);

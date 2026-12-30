@@ -53,7 +53,7 @@ spread is under 10% of the median, but for `poly_method` and `small_fn` with the
 | `enum` | build an enum and `match` it | 918 | 4037 | 4517 | 0.20 |
 | `poly_method` | a method call on 4 types | 387 | 1790 | 599 | 0.65 |
 | `map` | int keys: 200k inserts, 1M reads | 89 | 276 | 147 | 0.61 |
-| `map_str` | str keys, 1M get and add | 233 | 469 | 143 | 1.63 |
+| `map_str` | str keys, 1M get and add (2026-12-30, load 1) | 60 | 401 | 125 | 0.48 |
 | `map_remove` | fill and empty a map of 200k | 528 | 837 | 293 | 1.80 |
 | `map_methods` | `insert`, `contains`, `get`, `remove` | 539 | 1536 | 465 | 1.16 |
 | `set` | set methods and `in` | 445 | 1066 | 498 | 0.89 |
@@ -144,7 +144,7 @@ Hand-made Cranelift twins of three loops, cycles per step, 2026-12-27. They say 
 | a type that lists `Schema` runs its members as Chezzi code | `json.decode[T]` 27.8 µs, against 4.2 µs for a plain struct |
 | a native `json.parse` has no safepoint | a 10 MB document holds its worker, and any collection, for 0.3 s |
 | `print(1)` with a std import | see "Startup cost of std imports" in [`PROGRESS.md`](../../PROGRESS.md) |
-| a new key in a map is searched twice, inline and by the helper | `many_map` +2.6% instructions, `map_str` +1.6% |
+| a new key in a map is searched twice, inline and by the helper | `many_map` +2.6% instructions, `map_str` +1.6%; a loop of `k in m` with `str` keys that are not there +7% (2026-12-30) |
 | a type with its own `index`, read as `r[i]` in a small body | the body leaves compiled code each time: +7% in a function, +22% in a method |
 | a position table on a non-ASCII string of 256 bytes or more | building one costs 17-19% more; `s[i]` is then constant time |
 | an `!x` whose `x` is a `str` that other code can hold (`!MSG`, `!s[0]`) copies it, so that each raise has its own `origin()` | 3M raises: +70% cycles, about 90 ns each. `!"text"` and `!"a {x}"` make no copy (2026-12-30) |

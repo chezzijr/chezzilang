@@ -147,6 +147,7 @@ pub(super) struct Helpers {
     body_index: FuncId,
     body_len: FuncId,
     contains: FuncId,
+    str_hash: FuncId,
     const_str: FuncId,
     to_str: FuncId,
     build_str: FuncId,
@@ -467,6 +468,10 @@ impl Cranelift {
             host_contains as *const () as *const u8,
         );
         builder.symbol(
+            "chezzi_jit_str_hash",
+            host_str_hash as *const () as *const u8,
+        );
+        builder.symbol(
             "chezzi_jit_const_str",
             host_const_str as *const () as *const u8,
         );
@@ -525,6 +530,7 @@ impl Cranelift {
             body_index: declare_helper(&mut module, "chezzi_jit_body_index", 4),
             body_len: declare_helper(&mut module, "chezzi_jit_body_len", 4),
             contains: declare_helper(&mut module, "chezzi_jit_contains", 5),
+            str_hash: declare_helper(&mut module, "chezzi_jit_str_hash", 2),
             const_str: declare_helper(&mut module, "chezzi_jit_const_str", 2),
             to_str: declare_helper(&mut module, "chezzi_jit_to_str", 4),
             build_str: declare_helper(&mut module, "chezzi_jit_build_str", 2),

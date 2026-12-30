@@ -929,6 +929,13 @@ pub(super) extern "C" fn host_body_len(vm: *mut Vm, recv: u64, method: u64, out:
     }
 }
 
+/// The hash of the string `word`, which keeps it from now on. It collects nothing.
+pub(super) extern "C" fn host_str_hash(vm: *mut Vm, word: u64) -> u64 {
+    let vm = unsafe { &mut *vm };
+    count_access(vm);
+    vm.scalar_hash(Value::from_bits(word))
+}
+
 /// End an op that popped the `pair` at `at` and pushed one value: move the value to `out`. After a
 /// fault, put the pair back, so the interpreter runs the op again and raises the fault.
 fn finish_pair(

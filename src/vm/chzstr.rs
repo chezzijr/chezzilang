@@ -8,8 +8,9 @@
 //! construction sites (incl. `"x".into()` in tests) untouched. `Clone` and `Hash` delegate to
 //! `as_str()`, and `Eq` gives the answer that comparing the two `as_str()` would.
 //!
-//! Each variant also carries a one-word cache of [`ChzStr::scalar_hash`]. `scalar_hash` is the
-//! map/set key hash, so a `str` key no longer re-hashes its bytes on every probe/store.
+//! Beside its text a string keeps a one-word cache of [`ChzStr::scalar_hash`]. `scalar_hash` is the
+//! map/set key hash, so a `str` key no longer re-hashes its bytes on every probe/store. The word is at
+//! one offset for every shape of text: compiled code reads it (`vm/jit_layout.rs`).
 
 use std::ops::Deref;
 use std::sync::OnceLock;
@@ -25,8 +26,8 @@ thread_local! {
 }
 
 /// Max UTF-8 byte length stored inline. Chosen so `size_of::<Obj>()` is unchanged (the `Str`
-/// variant stays far smaller than `Module`/`Closure`). 22 bytes + a 1-byte length tag + the 8-byte
-/// cached-hash word packs the inline arm into 32 bytes.
+/// variant stays far smaller than `Module`/`Closure`). 22 bytes + a 1-byte length + the 1-byte tag of
+/// [`Text`] is 24 bytes, and the cached-hash word makes 32.
 pub const INLINE_CAP: usize = 22;
 
 /// The byte length from which a non-ASCII string can hold a position table. The table's box is a
@@ -34,24 +35,31 @@ pub const INLINE_CAP: usize = 22;
 /// longer.
 const WIDE_MIN: usize = 256;
 
-/// Storage for a Chezzi string value: inline for short strings, heap-boxed for the rest.
+/// Storage for a Chezzi string value.
 #[derive(Clone)]
-pub enum ChzStr {
-    Inline {
-        len: u8,
-        bytes: [u8; INLINE_CAP],
-        /// [`ChzStr::scalar_hash`] as `hash + 1`; `0` means not yet computed. One atomic word, so
-        /// a racing reader sees either 0 or the complete hash — never a torn pair.
-        hash: RCell<u64>,
-    },
+pub struct ChzStr {
+    /// [`ChzStr::scalar_hash`] as `hash + 1`; `0` means not yet computed. One atomic word, so
+    /// a racing reader sees either 0 or the complete hash — never a torn pair.
+    hash: RCell<u64>,
+    text: Text,
+}
+
+/// The text: inline for short strings, heap-boxed for the rest. `repr(u8)` fixes the tag at byte 0, so
+/// the 24 bytes of two inline texts are the same exactly when the texts are: compiled code compares them
+/// as three words. Two boxed texts never have the same words, because each owns its box.
+#[derive(Clone)]
+#[repr(u8)]
+enum Text {
+    /// The bytes after `len` are 0.
+    Inline { len: u8, bytes: [u8; INLINE_CAP] },
     /// Not ASCII, longer than [`INLINE_CAP`] and shorter than [`WIDE_MIN`]: a letter position is
     /// found by a scan.
-    Heap { s: Box<str>, hash: RCell<u64> },
+    Heap(Box<str>),
     /// Not ASCII, [`WIDE_MIN`] bytes or more. Text and position table share one box: a second
     /// pointer here would grow every `Obj`.
-    HeapWide { s: Box<Wide>, hash: RCell<u64> },
+    HeapWide(Box<Wide>),
     /// Heap-boxed, every byte < 0x80, so a codepoint index IS a byte index (TICKET-072).
-    HeapAscii { s: Box<str>, hash: RCell<u64> },
+    HeapAscii(Box<str>),
 }
 
 /// The text of a long non-ASCII string, and where its letters start.
@@ -123,46 +131,52 @@ fn walk(text: &str, cp: usize) -> Option<usize> {
 }
 
 impl ChzStr {
+    /// The place of the cached hash and of the 24 bytes of the text, from the start of a string.
+    #[cfg(feature = "jit")]
+    pub(super) const HASH: usize = std::mem::offset_of!(ChzStr, hash);
+    #[cfg(feature = "jit")]
+    pub(super) const TEXT: usize = std::mem::offset_of!(ChzStr, text);
+    /// The number of words of the text.
+    #[cfg(feature = "jit")]
+    pub(super) const TEXT_WORDS: usize = size_of::<Text>() / 8;
+
+    fn new(text: Text) -> Self {
+        let hash = RCell::new(0);
+        ChzStr { hash, text }
+    }
+
     /// The shape of a text longer than [`INLINE_CAP`]. Every constructor picks it here.
     fn on_heap(s: Box<str>) -> Self {
-        let hash = RCell::new(0);
-        if s.is_ascii() {
-            ChzStr::HeapAscii { s, hash }
+        ChzStr::new(if s.is_ascii() {
+            Text::HeapAscii(s)
         } else if s.len() < WIDE_MIN {
-            ChzStr::Heap { s, hash }
+            Text::Heap(s)
         } else {
             let index = OnceLock::new();
-            let s = Box::new(Wide { text: s, index });
-            ChzStr::HeapWide { s, hash }
-        }
+            Text::HeapWide(Box::new(Wide { text: s, index }))
+        })
     }
 
     /// The string slice, regardless of storage.
     pub fn as_str(&self) -> &str {
-        match self {
-            ChzStr::Inline { len, bytes, .. } => {
+        match &self.text {
+            Text::Inline { len, bytes } => {
                 // SAFETY: `bytes[..len]` is written only by `From<&str>` (the sole inline writer;
                 // `From<String>`/`From<Box<str>>` delegate to it), which `copy_from_slice`s exactly
                 // `len` bytes from a validated `&str`. Any new constructor MUST preserve that.
                 unsafe { std::str::from_utf8_unchecked(&bytes[..*len as usize]) }
             }
-            ChzStr::Heap { s, .. } | ChzStr::HeapAscii { s, .. } => s,
-            ChzStr::HeapWide { s, .. } => &s.text,
+            Text::Heap(s) | Text::HeapAscii(s) => s,
+            Text::HeapWide(s) => &s.text,
         }
     }
 
     /// The pre-cache `Vm::scalar_hash` of the bytes — the same `DefaultHasher` over the same
-    /// `&[u8]` — computed at most once per string and then read from the variant's cached word.
+    /// `&[u8]` — computed at most once per string and then read from the cached word.
     /// The value is byte-identical to the uncached result, so every hash and map iteration order
     /// is unchanged.
     pub fn scalar_hash(&self) -> u64 {
-        let cell = match self {
-            ChzStr::Inline { hash, .. } => hash,
-            ChzStr::Heap { hash, .. } => hash,
-            ChzStr::HeapWide { hash, .. } => hash,
-            ChzStr::HeapAscii { hash, .. } => hash,
-        };
-        let cached = cell.get();
+        let cached = self.hash.get();
         if cached != 0 {
             return cached - 1;
         }
@@ -174,23 +188,23 @@ impl ChzStr {
         let hash = hr.finish();
         // `hash + 1` keeps `0` as "not computed"; `u64::MAX` wraps to 0 and is simply recomputed
         // (one value in 2^64) — the returned hash stays exact.
-        cell.set(hash.wrapping_add(1));
+        self.hash.set(hash.wrapping_add(1));
         hash
     }
 
     /// Whether the value is stored inline (no heap allocation). Test/diagnostic helper.
     #[cfg(test)]
     pub fn is_inline(&self) -> bool {
-        matches!(self, ChzStr::Inline { .. })
+        matches!(self.text, Text::Inline { .. })
     }
 
     /// The bytes of this string IF every byte is ASCII (< 0x80), in which case a byte index is
     /// also a codepoint index. `None` for any non-ASCII string, inline or heap.
     pub fn ascii_bytes(&self) -> Option<&[u8]> {
-        match self {
-            ChzStr::HeapAscii { s, .. } => Some(s.as_bytes()),
-            ChzStr::Heap { .. } | ChzStr::HeapWide { .. } => None,
-            ChzStr::Inline { .. } => {
+        match &self.text {
+            Text::HeapAscii(s) => Some(s.as_bytes()),
+            Text::Heap(_) | Text::HeapWide(_) => None,
+            Text::Inline { .. } => {
                 let b = self.as_str().as_bytes();
                 b.is_ascii().then_some(b)
             }
@@ -200,16 +214,16 @@ impl ChzStr {
     /// The position table, once [`ChzStr::build_index`] made one. Without it every lookup below gives
     /// the same answer by a scan.
     fn index(&self) -> Option<&CpIndex> {
-        match self {
-            ChzStr::HeapWide { s, .. } => s.index.get(),
-            ChzStr::Inline { .. } | ChzStr::Heap { .. } | ChzStr::HeapAscii { .. } => None,
+        match &self.text {
+            Text::HeapWide(s) => s.index.get(),
+            Text::Inline { .. } | Text::Heap(_) | Text::HeapAscii(_) => None,
         }
     }
 
     /// Build the position table if this string needs one and has none. Returns the bytes this call
     /// added, so exactly one caller charges them (`Heap::index_str`).
     pub fn build_index(&self) -> usize {
-        let ChzStr::HeapWide { s, .. } = self else {
+        let Text::HeapWide(s) = &self.text else {
             return 0;
         };
         let mut added = 0;
@@ -223,9 +237,9 @@ impl ChzStr {
 
     /// Heap bytes this string owns: its text, its position table and the box that holds the two.
     pub fn owned_bytes(&self) -> usize {
-        let holder = match self {
-            ChzStr::HeapWide { .. } => std::mem::size_of::<Wide>(),
-            ChzStr::Inline { .. } | ChzStr::Heap { .. } | ChzStr::HeapAscii { .. } => 0,
+        let holder = match self.text {
+            Text::HeapWide(_) => std::mem::size_of::<Wide>(),
+            Text::Inline { .. } | Text::Heap(_) | Text::HeapAscii(_) => 0,
         };
         self.len() + holder + self.index().map_or(0, CpIndex::bytes)
     }
@@ -275,11 +289,8 @@ impl From<&str> for ChzStr {
         if s.len() <= INLINE_CAP {
             let mut bytes = [0u8; INLINE_CAP];
             bytes[..s.len()].copy_from_slice(s.as_bytes());
-            ChzStr::Inline {
-                len: s.len() as u8,
-                bytes,
-                hash: RCell::new(0),
-            }
+            let len = s.len() as u8;
+            ChzStr::new(Text::Inline { len, bytes })
         } else {
             ChzStr::on_heap(s.into())
         }
@@ -336,13 +347,12 @@ impl PartialEq for ChzStr {
         // `From<&str>` zeroes the bytes after the text, so two short texts compare as whole arrays: a
         // compare of `len` bytes is a call into libc.
         if let (
-            ChzStr::Inline { len, bytes, .. },
-            ChzStr::Inline {
+            Text::Inline { len, bytes },
+            Text::Inline {
                 len: other_len,
                 bytes: other_bytes,
-                ..
             },
-        ) = (self, other)
+        ) = (&self.text, &other.text)
         {
             return len == other_len && bytes == other_bytes;
         }

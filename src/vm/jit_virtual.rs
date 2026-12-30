@@ -1213,7 +1213,7 @@ impl Lower<'_, '_> {
         let (slow, absent) = (self.cold_block(), self.bcx.create_block());
         let layout = self.layout;
         let addr = self.object(recv, layout.map.tag, slow);
-        let (_, value) = self.find_int(addr, &layout.map, key, absent, slow);
+        let (_, value) = self.find_key(addr, &layout.map, key, absent, slow);
         self.set_carrier(site, VID_SOME, Some(value));
         self.bcx.ins().jump(done, &[barg(self.slot_base)]);
 

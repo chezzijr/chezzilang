@@ -154,7 +154,8 @@ Numbers: [`benchmarks.md`](benchmarks.md). The JIT contract: [`jit-abi.md`](../d
 | Arena for short-lived objects (Go, V8) | for a program that makes many strings and drops them; no bench does (`str` keeps every string), so add one first. An arena per safepoint window removes the free of each object |
 | Inline get and set for a `List[()]` and for a packed list's side table | open: each item calls the helper, 2 to 6 times slower than a word list. Numbers: [value structs](../design/value-structs.md) |
 | Keep the line of an `!x` in its `Err`, and copy a shared `str` when a pattern takes it out | not measured: `!MSG` then costs nothing when the caller passes the error on or ignores it (about 90 ns per raise now). Each way to take an error out must move the line, or `origin()` is wrong. Only if a program raises shared strings in a hot loop |
-| Find a `str` map key inline | open: the string object has no fixed layout, so it calls the helper; its hash is cached |
+| Share the inline search of a map key between sites | open: a site whose key type is unknown emits the search for an `int` and for a `str`. 100 functions with one such site take 8% (`m[k]`) to 14% (`k in m`) more instructions than with the `int` search alone, and an `int` lookup about 4 more |
+| Compare a `str` map key over 22 bytes inline | open: a key that is not the stored object itself is searched twice, inline and by the helper: +8% instructions against the helper alone (2026-12-30) |
 | Loop optimizations: hoisting, unrolling | later. Writing a slot only on the way out of a loop would save about 8 points more on `loop` and 11 on `float`, with the risk of a stale slot |
 | Tiered recompilation (HotSpot, V8) | maybe; no measurement |
 | More superinstructions: `GetLocal+GetField`, compare + `AsBool`, load-store accumulator | candidates, interpreter only |

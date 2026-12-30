@@ -1,5 +1,5 @@
-//! JIT tests of `Map` and `Set`: the methods and `in` stay in compiled code, and an `int` key is found
-//! there (`jit_map.rs`). A child of `jit_tests.rs`, whose helpers it uses.
+//! JIT tests of `Map` and `Set`: the methods and `in` stay in compiled code, and an `int` or `str` key is
+//! found there (`jit_map.rs`). A child of `jit_tests.rs`, whose helpers it uses.
 
 use super::*;
 
@@ -356,6 +356,181 @@ main()
     ] {
         assert!(out.contains(line), "no `{line}` in:\n{out}");
     }
+}
+
+/// A read, an overwrite and a membership test of a `str` key that is there call no helper, for the very
+/// object that is stored and for another object with the same short text. A `Map[Any, int]` too.
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn a_str_key_lookup_calls_no_helper() {
+    for keys in ["stored", "equal"] {
+        for body in [
+            "t += m[k]",
+            "m[k] = i",
+            "m[k] += 1",
+            "m[k] = (m.get(k) ?? 0) + 1",
+            "if k in m { t += 1 }",
+            "if m.contains(k) { t += 1 }",
+            "if m.get(k) != no { t += 1 }",
+            "if k in s { t += 1 }",
+            "if s.contains(k) { t += 1 }",
+            "t += a[k]",
+        ] {
+            let src = |n: usize| {
+                format!(
+                    "\
+import Hashable from std.cmp
+
+fn f(n: int, m: Map[str, int], s: Set[str], a: Map[Hashable, int], ks: List[str], no: int?) -> int {{
+    t := 0
+    i := 0
+    while i < n {{
+        k := ks[i % 50]
+        {body}
+        i += 1
+    }}
+    return t + m.len() + s.len()
+}}
+
+fn main() {{
+    m: Map[str, int] = {{}}
+    s: Set[str] = Set()
+    a: Map[Hashable, int] = {{0: 0}}
+    stored: List[str] = []
+    equal: List[str] = []
+    for i in 0..50 {{
+        k := \"key é {{i}}\"
+        m[k] = i * 3
+        s.insert(k)
+        a[k] = i
+        stored.push(k)
+        equal.push(\"key é {{i}}\")
+    }}
+    # The first search of a key computes its hash.
+    for k in equal {{ assert k in s }}
+    print(f({n}, m, s, a, {keys}, None))
+}}
+
+main()
+"
+                )
+            };
+            assert_eq!(
+                access_calls(&src(100)),
+                access_calls(&src(1100)),
+                "{body} with {keys} keys calls a helper in the loop"
+            );
+        }
+    }
+}
+
+/// `str` keys at the edges of the compiled search answer as in the interpreter: the empty text, both sides
+/// of the inline limit, letters of two and four bytes, NUL bytes at the end, a removed key, a key added
+/// again, a table after a cleanup, enough keys that many share a tag, and `str` beside `int` keys.
+#[test]
+fn str_key_edge_cases_match_the_interpreter() {
+    let src = "\
+import Hashable from std.cmp
+
+fn probe[K: Hashable](m: Map[K, int], s: Set[K], k: K) -> str {
+    old := m.get(k)
+    seen := \"{k in m} {m.contains(k)} {old} {k in s} {s.contains(k)}\"
+    if k in m {
+        m[k] += 1
+        m[k] = m[k] * 2
+        return \"{seen} {m[k]}\"
+    }
+    return seen
+}
+
+fn keys() -> List[str] {
+    out := [\"\", \"a\", \"ab\", \"é\", \"😀\", \"\\0\", \"a\\0\", \"a\\0\\0\"]
+    for n in [21, 22, 23, 300] {
+        out.push(\"x\".repeat(n))
+        out.push(\"x\".repeat(n - 1) + \"y\")
+        out.push(\"é\".repeat(n / 2))
+    }
+    return out
+}
+
+fn main() {
+    m: Map[str, int] = {}
+    s: Set[str] = Set()
+    ks := keys()
+    for i in 0..ks.len() {
+        m[ks[i]] = i
+        s.insert(ks[i])
+        for j in 0..ks.len() {
+            print(\"{i} {j}: {probe(m, s, ks[j])}\")
+            print(\"{i} {j} equal: {probe(m, s, keys()[j])}\")
+        }
+    }
+    for i in 0..ks.len() {
+        if i % 2 == 0 {
+            _ := m.remove(ks[i])
+            s.remove(ks[i])
+        }
+    }
+    for k in keys() { print(\"removed {k.len()}: {probe(m, s, k)}\") }
+    for i in 0..3000 {
+        m[\"n{i}\"] = i
+        s.insert(\"n{i}\")
+    }
+    for i in 0..2990 {
+        _ := m.remove(\"n{i}\")
+        s.remove(\"n{i}\")
+    }
+    for i in 0..3000 { print(\"cleaned {i}: {probe(m, s, \"n{i}\")}\") }
+    for k in keys() {
+        m[k] = 7
+        s.insert(k)
+        print(\"again {k.len()}: {probe(m, s, k)}\")
+    }
+    print(m.len(), s.len(), m)
+
+    mixed: Map[Hashable, int] = {1: 1, \"1\": 2, true: 3, 0: 4, \"\": 5}
+    some: Set[Hashable] = {\"1\", 2}
+    ones: List[Hashable] = [1, \"1\", true, 0, \"\", \"2\", 2, false]
+    for k in ones { print(\"mixed {k}: {probe(mixed, some, k)}\") }
+}
+
+main()
+";
+    let (_, out) = both(src);
+    let out = String::from_utf8(out).unwrap();
+    for line in [
+        "0 0 equal: true true 2 true true 6",
+        "0 1: false false None false false",
+        "removed 0: false false None false false",
+        "removed 1: true true",
+        "cleaned 2989: false false None false false",
+        "cleaned 2999: true true 2999 true true 6000",
+        "again 300: true true 7 true true 16",
+    ] {
+        assert!(out.contains(line), "no `{line}` in:\n{out}");
+    }
+}
+
+/// A `str` key that is not there raises the interpreter's own error, with its line.
+#[test]
+fn a_missing_str_key_faults_as_in_the_interpreter() {
+    let src = "\
+fn f(m: Map[str, int], n: int) -> int {
+    t := 0
+    for i in 0..n {
+        t += m[\"key-{i % 10}\"]
+        if i == n - 1 { t += m[\"key-x\"] }
+    }
+    return t
+}
+
+m: Map[str, int] = {}
+for i in 0..10 { m[\"key-{i}\"] = i }
+print(f(m, 1000))
+";
+    let (interpreted, _) = run_err(src, false);
+    assert!(interpreted.is_some(), "a missing key must fault");
+    assert_eq!(run_err(src, true).0, interpreted);
 }
 
 /// A map that grows and shrinks inside the loop that reads it: no address of the old table is used.

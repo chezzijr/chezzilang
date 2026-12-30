@@ -1,16 +1,19 @@
-//! An inline-int key found in a map or a set, and the length of a list, by plain loads (`feature = "jit"`).
-//! A child of `jit.rs`: it lowers ops on [`Lower`].
+//! An inline-int or `str` key found in a map or a set, and the length of a list, by plain loads
+//! (`feature = "jit"`). A child of `jit.rs`: it lowers ops on [`Lower`].
 //!
-//! The search is `Table::candidates` (`vm/map_data.rs`) for one key: the hash of an int
-//! (`Vm::scalar_hash`), the first slot and tag (`map_data::place`), then a linear probe. It gives up, and
-//! the helper answers, for any other key, a key that is not there, and an entry with the same hash and
-//! another key word. So a new key, a growth and a fault keep one implementation, and no `eq` can run here.
-//! No address outlives its op (see `vm/jit_access.rs`).
+//! The search is `Table::candidates` (`vm/map_data.rs`) for one key: its hash (`Vm::scalar_hash`: the bits of
+//! an int's float, or the word that a string keeps), the first slot and tag (`map_data::place`), then a
+//! linear probe. A stored key is the key when it is the same word, or a string with the same text words
+//! (`vm/chzstr.rs`: two short strings with one text). The search gives up, and the helper answers, for any
+//! other key, a key that is not there, and an entry with the same hash and another key, so also for a long
+//! string that is another object. So a new key, a growth and a fault keep one implementation, and no `eq`
+//! can run here. No address outlives its op (see `vm/jit_access.rs`).
 
 use super::*;
 use crate::base::builtin_method::{ListMethod, MapMethod, SetMethod};
 use crate::base::method_table::{MethodEntry, MethodId, MethodRow, NativeArm};
 use crate::base::op::{Origin, VID_SOME};
+use crate::vm::chzstr::ChzStr;
 use crate::vm::items::Items;
 use crate::vm::jit_layout::TableLayout;
 use crate::vm::map_data::{IndexSlot, POS_BITS, POS_MASK, SPREAD, TAG_BITS};
@@ -58,9 +61,77 @@ pub(super) fn is_len(program: &Program, op: &Op) -> bool {
 }
 
 impl Lower<'_, '_> {
-    /// The entry of the inline int `key` in the table at `addr`: its address and its last word (a map's
-    /// value). `absent` when no entry has the key, `slow` when the search gives up.
-    pub(super) fn find_int(
+    /// The hash of `key`, as `Vm::scalar_hash` gives it, and the address of its object when it is a string:
+    /// 0 for an inline int, none when every key here is an int. `slow` for any other key.
+    fn key_hash(&mut self, key: Word, slow: Block) -> (Word, Option<Word>) {
+        let (n, not_int) = self.int_operand(key);
+        let Some(not_int) = not_int else {
+            return (self.int_hash(n), None);
+        };
+        let (int, other) = (self.bcx.create_block(), self.bcx.create_block());
+        let hashed = self.bcx.create_block();
+        let hash = self.bcx.append_block_param(hashed, types::I64);
+        let string = self.bcx.append_block_param(hashed, types::I64);
+        self.bcx.ins().brif(not_int, other, &[], int, &[]);
+
+        self.bcx.switch_to_block(int);
+        let int_hash = self.int_hash(n);
+        let none = self.bcx.ins().iconst(types::I64, 0);
+        self.bcx.ins().jump(hashed, &[barg(int_hash), barg(none)]);
+
+        self.bcx.switch_to_block(other);
+        let layout = self.layout;
+        let addr = self.object(key, layout.str.tag, slow);
+        let kept = self.load(types::I64, (addr, layout.str.hash));
+        let new = self.cold_block();
+        let unset = self.bcx.ins().icmp_imm_s(IntCC::Equal, kept, 0);
+        self.slow_if(unset, new);
+        let kept = self.bcx.ins().iadd_imm_s(kept, -1);
+        self.bcx.ins().jump(hashed, &[barg(kept), barg(addr)]);
+
+        self.bcx.switch_to_block(new);
+        let f = declare(self.module, self.bcx, self.helpers.str_hash);
+        let call = self.bcx.ins().call(f, &[self.vm, key]);
+        let computed = self.bcx.inst_results(call)[0];
+        self.bcx.ins().jump(hashed, &[barg(computed), barg(addr)]);
+
+        self.bcx.switch_to_block(hashed);
+        (hash, Some(string))
+    }
+
+    fn int_hash(&mut self, n: Word) -> Word {
+        let float = self.bcx.ins().fcvt_from_sint(types::F64, n);
+        (self.bcx.ins()).bitcast(types::I64, MemFlagsData::new(), float)
+    }
+
+    /// Go to `slow` unless `stored` is a string with the text words of the string at `string` (0: the key is
+    /// an int, which only its own word equals).
+    fn same_text(&mut self, stored: Word, string: Word, slow: Block) {
+        let int = self.bcx.ins().icmp_imm_s(IntCC::Equal, string, 0);
+        self.slow_if(int, slow);
+        let layout = self.layout;
+        let stored = self.object(stored, layout.str.tag, slow);
+        let mut differ = None;
+        for word in 0..ChzStr::TEXT_WORDS as i32 {
+            let at = layout.str.text + 8 * word;
+            let (a, b) = (
+                self.load(types::I64, (stored, at)),
+                self.load(types::I64, (string, at)),
+            );
+            let bits = self.bcx.ins().bxor(a, b);
+            differ = Some(match differ {
+                Some(before) => self.bcx.ins().bor(before, bits),
+                None => bits,
+            });
+        }
+        let differ = differ.expect("a text has words");
+        let differ = self.bcx.ins().icmp_imm_s(IntCC::NotEqual, differ, 0);
+        self.slow_if(differ, slow);
+    }
+
+    /// The entry of `key` in the table at `addr`: its address and its last word (a map's value). `absent`
+    /// when no entry has the key, `slow` when the search gives up.
+    pub(super) fn find_key(
         &mut self,
         addr: Word,
         t: &TableLayout,
@@ -68,12 +139,7 @@ impl Lower<'_, '_> {
         absent: Block,
         slow: Block,
     ) -> (Word, Word) {
-        let (n, not_int) = self.int_operand(key);
-        if let Some(not_int) = not_int {
-            self.slow_if(not_int, slow);
-        }
-        let float = self.bcx.ins().fcvt_from_sint(types::F64, n);
-        let hash = (self.bcx.ins()).bitcast(types::I64, MemFlagsData::new(), float);
+        let (hash, string) = self.key_hash(key, slow);
         // The entries first, as `Table::candidates` reads them.
         let (entries, len) = self.block_and_len((addr, t.entries), slow);
         let (index, cap) = self.block_and_len((addr, t.index), slow);
@@ -122,15 +188,26 @@ impl Lower<'_, '_> {
         let stored = self.load(types::I64, (entry, t.hash));
         let other = self.bcx.ins().icmp(IntCC::NotEqual, stored, hash);
         self.slow_if(other, next);
-        // Two big ints can share a hash, so another key word asks the helper. The last word is read
-        // before the mark, as `Numbered`'s load does.
+        // The last word is read before the mark, as `Numbered`'s load does, and the mark before the stored
+        // key is followed: a collection does not trace a removed key.
         let stored = self.load(types::I64, (entry, t.key));
-        let other = self.bcx.ins().icmp(IntCC::NotEqual, stored, key);
-        self.slow_if(other, slow);
         let last = self.load(types::I64, (entry, t.last));
         let num = self.load(types::I64, (entry, t.num));
         let removed = self.bcx.ins().icmp_imm_s(IntCC::SignedLessThan, num, 0);
         self.slow_if(removed, slow);
+        // Two big ints can share a hash, so another key word asks the helper.
+        let Some(string) = string else {
+            let other = self.bcx.ins().icmp(IntCC::NotEqual, stored, key);
+            self.slow_if(other, slow);
+            return (entry, last);
+        };
+        let (hit, another) = (self.bcx.create_block(), self.bcx.create_block());
+        let same = self.bcx.ins().icmp(IntCC::Equal, stored, key);
+        self.bcx.ins().brif(same, hit, &[], another, &[]);
+        self.bcx.switch_to_block(another);
+        self.same_text(stored, string, slow);
+        self.bcx.ins().jump(hit, &[]);
+        self.bcx.switch_to_block(hit);
         (entry, last)
     }
 
@@ -151,7 +228,7 @@ impl Lower<'_, '_> {
         let layout = self.layout;
         for t in [&layout.map, &layout.set] {
             let other = self.split_kind(tag, t.tag);
-            self.find_int(addr, t, key, slow, slow);
+            self.find_key(addr, t, key, slow, slow);
             let yes = self
                 .bcx
                 .ins()
@@ -229,7 +306,7 @@ impl Lower<'_, '_> {
             Lookup::Get => {
                 let layout = self.layout;
                 let addr = self.object(recv, layout.map.tag, slow);
-                let (_, value) = self.find_int(addr, &layout.map, operands[1], slow, slow);
+                let (_, value) = self.find_key(addr, &layout.map, operands[1], slow, slow);
                 self.vst.push(value);
                 self.lower_new_enum(("Some", VID_SOME), 1, Origin::None, ip, span);
                 let some = self.pop();

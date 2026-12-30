@@ -1,0 +1,93 @@
+# tests/chz/spec/str_key_test.chz — `str` keys of a Map and a Set in hot loops: each key gives its own
+# value, for the object that is stored and for another object with the same text.
+
+import Hashable from std.cmp
+
+# Texts on both sides of the inline limit of 22 bytes, with letters of one, two and four bytes.
+fn texts() -> List[str] {
+    out := ["", "a", "é", "😀", "\0", "a\0"]
+    for n in [21, 22, 23, 300] {
+        out.push("x".repeat(n))
+        out.push("x".repeat(n - 1) + "y")
+        out.push("é".repeat(n / 2) + "x".repeat(n % 2))
+    }
+    return out
+}
+
+test "keys of every length give their own value" {
+    stored := texts()
+    equal := texts()
+    m: Map[str, int] = {}
+    for i in 0..stored.len() {
+        m[stored[i]] = i
+    }
+    assert m.len() == stored.len()
+    for step in 0..10000 {
+        i := step % stored.len()
+        assert m[stored[i]] == m[equal[i]]
+        m[equal[i]] += 1
+        assert (m.get(stored[i]) ?? -1) == m[equal[i]]
+    }
+    total := 0
+    for i in 0..stored.len() {
+        total += m[stored[i]] - i
+    }
+    assert total == 10000
+}
+
+test "a key built at run time finds one stored from a literal" {
+    m := {"key-1": 10, "key-2": 20}
+    for step in 0..3000 {
+        i := step % 2 + 1
+        assert m["key-{i}"] == i * 10
+        assert m.get("key-{i + 2}") == None
+        assert not ("key-{i + 2}" in m)
+    }
+}
+
+test "a missing key faults after many hits" {
+    m := {"key-1": 1}
+    t := 0
+    err := recover {
+        for i in 0..3000 {
+            t += m["key-{i / 2999 + 1}"]
+        }
+    }
+    assert "key-2" in "{err}"
+    assert t == 2999
+}
+
+test "a key removed and added again in a loop" {
+    m := {"stay": 0, "move": 0}
+    for i in 0..5000 {
+        assert m.remove("move") != None
+        assert not ("move" in m)
+        assert m.get("move") == None
+        assert m.len() == 1
+        m["move"] = i
+        assert "move" in m
+        assert (m.get("move") ?? -1) == i
+        assert m["stay"] == 0
+        assert m.len() == 2
+    }
+}
+
+test "a str key is no other kind of key" {
+    m: Map[Hashable, int] = {1: 10, "1": 20, true: 30, "": 40}
+    ks: List[Hashable] = [1, "1", true, ""]
+    for i in 0..4000 {
+        assert m[ks[i % 4]] == (i % 4 + 1) * 10
+    }
+    assert not ("true" in m)
+    assert not (0 in m)
+}
+
+test "a set of str" {
+    s := {"red", "green", "a text with more than 22 bytes"}
+    asks := ["red", "blue", "gre" + "en", "", "a text with more than " + "22 bytes"]
+    want := [true, false, true, false, true]
+    for i in 0..5000 {
+        assert (asks[i % 5] in s) == want[i % 5]
+        assert s.contains(asks[i % 5]) == want[i % 5]
+    }
+}

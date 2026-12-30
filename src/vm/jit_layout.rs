@@ -3,6 +3,7 @@
 //! `Obj` and `Fields` are `repr(u8)`: the tag is byte 0, and the offsets of a variant's fields are fixed.
 //! `offset_of!` cannot name an enum variant, so [`ObjLayout::probe`] reads each offset from a built value.
 
+use super::chzstr::ChzStr;
 use super::heap::{Fields, Obj};
 use super::items::Items;
 use super::map_data::{MapData, SetData, Table};
@@ -31,6 +32,16 @@ pub(super) struct ObjLayout {
     pub(super) map: TableLayout,
     pub(super) set: TableLayout,
     pub(super) iter: IterLayout,
+    pub(super) str: StrLayout,
+}
+
+/// Where a string keeps its cached hash and its text (`vm/chzstr.rs`).
+pub(super) struct StrLayout {
+    pub(super) tag: u8,
+    /// The hash + 1, or 0 when it is not computed.
+    pub(super) hash: i32,
+    /// The [`ChzStr::TEXT_WORDS`] words of the text: the same words are the same text.
+    pub(super) text: i32,
 }
 
 /// Where a cursor (`Obj::Iter`) keeps its fields.
@@ -109,6 +120,7 @@ impl ObjLayout {
             last: RCell::new(0),
             limit: 0,
         };
+        let string = Obj::Str("".into());
         let module = Obj::Module(Box::new(ModuleData::new(
             "".into(),
             RVec::new(),
@@ -141,8 +153,9 @@ impl ObjLayout {
                 last,
                 limit,
             },
+            Obj::Str(text),
         ) = (
-            &inline, &spill, &list, &module, &small, &big, &map, &set, &cursor,
+            &inline, &spill, &list, &module, &small, &big, &map, &set, &cursor, &string,
         )
         else {
             unreachable!("each value was built as its variant")
@@ -167,6 +180,11 @@ impl ObjLayout {
                 pos: offset(&cursor, pos),
                 last: offset(&cursor, last),
                 limit: offset(&cursor, limit),
+            },
+            str: StrLayout {
+                tag: tag(&string),
+                hash: offset(&string, text) + ChzStr::HASH as i32,
+                text: offset(&string, text) + ChzStr::TEXT as i32,
             },
         }
     }
@@ -323,11 +341,55 @@ mod tests {
             l.map.tag,
             l.set.tag,
             l.iter.tag,
+            l.str.tag,
             empty,
         ];
         assert_eq!(
             tags.iter().collect::<std::collections::HashSet<_>>().len(),
-            7
+            8
         );
+    }
+
+    /// For each shape of text (`vm/chzstr.rs`): the hash is at one offset, and two short strings have the
+    /// same text words exactly when they are equal.
+    #[test]
+    fn a_string_keeps_its_hash_in_one_place() {
+        let l = ObjLayout::probe().str;
+        assert_eq!(ChzStr::TEXT_WORDS, 3);
+        let texts = [
+            "".into(),
+            "\0".into(),
+            "a".into(),
+            "é".into(),
+            "a".repeat(22),
+            "a".repeat(23),
+            "é".repeat(12),
+            "a".repeat(300),
+            "é".repeat(150),
+        ];
+        let words = |s: &Slot| -> [u64; 3] {
+            std::array::from_fn(|i| read::<u64>(s, l.text + 8 * i as i32))
+        };
+        for text in &texts {
+            let s = Slot {
+                obj: Some(Obj::Str(text.as_str().into())),
+            };
+            assert_eq!(read::<u8>(&s, 0), l.tag);
+            assert_eq!(read::<u64>(&s, l.hash), 0, "not computed yet");
+            let Some(Obj::Str(string)) = &s.obj else {
+                unreachable!("built as a string")
+            };
+            let hash = string.scalar_hash();
+            assert_eq!(read::<u64>(&s, l.hash), hash.wrapping_add(1), "{text:?}");
+            if text.len() > 22 {
+                continue;
+            }
+            for other in texts.iter().filter(|t| t.len() <= 22) {
+                let slot = Slot {
+                    obj: Some(Obj::Str(other.as_str().into())),
+                };
+                assert_eq!(words(&s) == words(&slot), text == other);
+            }
+        }
     }
 }
