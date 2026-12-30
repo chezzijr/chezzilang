@@ -304,21 +304,6 @@ Gates stop new disagreement. The unifying rules above repair what exists.
 
 Do these before the JIT: a JIT adds one more copy of each by-name dispatch.
 
-### The agent pipeline
-
-The pipeline amplifies the shape of the ticket: a symptom ticket produces a point patch, a family ticket
-produces a structural fix (TICKET-247 to 250 each named a single source and landed a grid of 400 to
-3,800 cells). A prompt tells; a gate enforces. Pipeline-side fixes proposed:
-
-| Fix | Kind |
-|---|---|
-| review and plan-validation stages may run the `chezzi` binary under `timeout` | stage allow-list plus one prompt line |
-| triage answers "which other sites decide this fact", by grep, before planning | prompt; stronger with a gate |
-| a post-merge neighbour probe on the release binary (same shape, other token, type, position) | a new stage |
-| the family test is written by a stage that has not seen the fix | a new stage and stage order |
-
-Owner direction (2026-10-11): fixes are done outside the pipeline for now.
-
 ## Documented as deliberate (class A), for the owner to reconfirm
 
 - A tuple is not iterable, indexable or sized; only `.N` and destructuring.

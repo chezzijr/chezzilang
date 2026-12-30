@@ -32,19 +32,3 @@ Rules that govern this file:
 | **W25-2** | P2 | seam | A protocol declaration silently accepts two methods with the same name. `protocol_method_sigs` partitions the methods into requirements (body-less) and defaults (a body) with no duplicate check (`src/checker/proto.rs:375-404`, `protocol_defaults_of` at `:396`), so `protocol P` with `fn f(self) -> int` and then `fn f(self) -> int: 1` checks with no error and the default is dead. The same shape fails from the conformance side: `struct S(P) {}` is `'S' lists P but does not satisfy it (missing method 'f')`, because the requirement row is consulted before the default. Repro (release, 2026-12-05): the duplicate declaration checks OK; `struct S(P)` with `fn f(self) -> int: 2`, then `S().f()` prints `2`; the empty struct is rejected. Prescription: reject a duplicate method name in one protocol declaration (rustc: `duplicate definitions with name`), so one name has one signature and the requirement/default ambiguity cannot arise; no runtime change. | 2026-12-05, release | — |
 | **W25-4** | P3 | docs | Three reference claims are stale, all reproduced on release 2026-12-05. (1) `03-semantics-and-conversions.md:56` says `a.add(b)` has the `+` int↔float promotion; `(5).add(1.5)` is `argument 1 of 'add': expected int, found float` (the intrinsic method is typed on `Self`, while `+` promotes). (2) `03-semantics-and-conversions.md:29` calls a generic `T` left operand of `x / 0` legal; `fn f[T](x: T): x / 0` is `cannot apply / to T and int` (an unconstrained `T` has no `/`). (3) `10-errors.md:239` lists `print(1 + recover: 1)` as legal; `recover: 1` has type `int!`, so it is `cannot apply + to int and int!`. Prescription: fix the three sentences/examples in their owning chapters; giving `.add` a generic signature that promotes is a code change for the owner, not a doc fix. | 2026-12-05, release | — |
 | **W25-5** | P3 | lexer | `-0x8000000000000000` is a lex error (`invalid hexadecimal literal: number too large to fit in target type`) while `-9223372036854775808` checks and runs, because the decimal path accepts the 2^63 magnitude under unary minus and the hex/octal/binary path does not. Repro (release, 2026-12-05): `print(-0x8000000000000000)` is a resolve error; `print(-9223372036854775808)` prints `-9223372036854775808`. Prescription: one integer-literal lexer for all four bases, accepting the 2^63 magnitude so the negated minimum is spellable in every base; a positive 2^63 stays an error. | 2026-12-05, release | — |
-
----
-
-## Deferred tickets — 0 open, in `.project/tickets-deferred/`
-
-Filed, triaged, parked. Closed 2026-09-21: **082** (tuple Map key, TICKET-161), **084** (TICKET-160 — the need is met by `m.copy()` and `Map(m.items())`; `Map(m)` itself stays a type error by decision, because a `Map` is `Iterable[K]` like CPython's dict and Go's one-variable `range`; TICKET-257, owner rule U9, reverses this: a `Map` iterates `(key, value)` pairs, so `Map(m)` now checks and copies the pairs), and **087** (sub-second wall clock, TICKET-163 — `time.now_ms()`, `DateTime.milli`); **086** closed 2026-09-22 (TICKET-086 — `regex.find_all_text`); **083** closed 2026-09-22 — its nested-field half landed in TICKET-162 (`"{s:<{w}}"`, `"{x:.{p}f}"`) and `str.pad_right` / `string.pad_right` (CPython `str.ljust`) landed in place.
-
-`.project/tickets-deferred/` also holds three `*.merged-into-*` stubs (078, 080, 088) — not work items.
-
----
-
-## Pipeline
-
-`.project/tickets/`: 156 done, 3 rejected (031, 127, 133), **0 in flight**. The wave-14 redesigns all
-landed: **D1** a deadlock is fatal (TICKET-135), **D2** a received closure reads the running task's
-module globals (TICKET-137), **D3** an int never widens into a float slot (TICKET-138).

@@ -135,8 +135,8 @@ Target dir on `/home` (not tmpfs); `.cargo/config.toml` caps `jobs = 4`. Box: 28
 | `lexer/mod.rs` | 4.6 s | 9.6 s | | |
 
 - A `touch` with no content change gives about the same dev numbers (4.1–4.2 s): dev incremental
-  is already cheap. **The release build is the cost**: the pipeline gate and every `tests/chz`
-  run build `--release --bin chezzi`, and release has no incremental cache.
+  is already cheap. **The release build is the cost**: every `tests/chz`
+  run builds `--release --bin chezzi`, and release has no incremental cache.
 ## 2026-10-15 stage 1: `chezzi-syntax` crate (lexer, ast, parser, fmtspec, printable, slice)
 
 | Edited file | `cargo build --release` |

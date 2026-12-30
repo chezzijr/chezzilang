@@ -84,10 +84,9 @@ fn judge_samples_pass() {
     );
 }
 
-/// The gate must test the binary cargo just built. `.project/run-test.sh` builds into
-/// `~/.cache/chezzi-target-pipeline/<key>`, so the harness's default
-/// `./target/release/chezzi` is a stale, unrelated binary there - and in a fresh ticket
-/// worktree it is absent entirely. A non-zero exit and the string `exit 127` are therefore
+/// The harness must test the binary cargo just built. With another `CARGO_TARGET_DIR` its default
+/// `./target/release/chezzi` is a stale, unrelated binary - and in a fresh worktree it is
+/// absent entirely. A non-zero exit and the string `exit 127` are therefore
 /// facts BOTH branches produce, so neither can falsify this. The falsifying evidence is the
 /// PATH: `judge_case` builds its FAULT detail as `exit {r.code}: {first_line(r.stderr)}`
 /// and `main` prints that detail to stdout, so a harness that read CHEZZI_BIN names

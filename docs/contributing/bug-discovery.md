@@ -163,7 +163,7 @@ Use this list as the "what am I hunting" checklist:
    past tickets patched the same class. Method: [`lessons.md` §1](lessons.md). Worked example:
    wave 16 (12 P0/P1 findings -> 5 families; 34 of 51 earlier fixes were point patches). Show the write-up to the owner before you file.
 5. **File one structural ticket per family**: delete the duplicated decision, add the single source,
-   land one whole-grid test. The pipeline's planning stages reject a point patch in a systemic family.
+   land one whole-grid test.
    Fix directly only an isolated defect with no sibling copies (a one-site arithmetic guard, a stdlib
    edge). Order the tickets by file seam, so that two tickets that edit the same code never run at the
    same time.
