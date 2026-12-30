@@ -57,7 +57,7 @@ struct Marker(Eq) {
     }
 }
 
-struct Emptyish(Sized) {
+struct Emptyish(Sized, Eq) {
     n: int
     fn len(self) -> int {
         return self.n
@@ -120,15 +120,15 @@ test "a written ne wins" {
     assert AlwaysNe(1).ne(AlwaysNe(1))
 }
 
-# ---- The bound side: `[T: Eq]` must serve the default for every free witness ----
+# ---- The bound side: `[T: Eq]` must serve the default for every witness with no `eq` of its own ----
 
-# These list no protocol, so `Eq` is the free structural grant: the checker's bound lookup serves
+# These write no `eq`, so the walk over the members answers: the checker's bound lookup serves
 # `ne`, and the runtime row must too (W25 V2: it used to fault "has no method 'ne'").
-struct Free {
+struct Free(Eq) {
     x: int
 }
 
-enum FreeE {
+enum FreeE(Eq) {
     A(int)
     B
 }
@@ -147,7 +147,7 @@ fn ne_bound[T: Eq](a: T, b: T) -> bool {
     return a.ne(b)
 }
 
-test "a bound serves ne for every free eq witness" {
+test "a bound serves ne for every witness with no eq of its own" {
     assert ne_bound(Free(1), Free(2))
     assert not ne_bound(Free(1), Free(1))
     assert ne_bound(FreeE.A(1), FreeE.B)

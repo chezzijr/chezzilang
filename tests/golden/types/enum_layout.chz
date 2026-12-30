@@ -7,13 +7,15 @@
 # spawn+Channel (the receiver reads the sender's enum). Byte-identical on the VM, interp, and
 # --parallel — variant_id is behavior-preserving, so any divergence turns the golden RED.
 
-enum Color {
+import Eq from std.cmp
+
+enum Color(Eq) {
     Red
     Green
     Blue
 }
 
-enum Shape {
+enum Shape(Eq) {
     Circle(int)
     Rect(int, int)
     Dot

@@ -1,5 +1,8 @@
 # TICKET-300: `Self` is a keyword that names the enclosing type; the compiler's temps are private
 # `$` names, so a user binder spelled like an old temp (`__opt0`) is an ordinary name.
+
+import Eq from std.cmp
+
 struct NstP {
     x: int
     fn mk() -> Self {
@@ -10,7 +13,7 @@ struct NstP {
     }
 }
 
-enum NstE {
+enum NstE(Eq) {
     A
     B
     fn other(self) -> NstE {

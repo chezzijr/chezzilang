@@ -11,6 +11,7 @@ import std.os
 import std.fs
 import std.math
 import std.ffi
+import Eq from std.cmp
 
 # A handle carries a `T!E`; these tests read a job that did not fault.
 fn must[T](r: T!) -> T {
@@ -74,11 +75,11 @@ test "atomic of a channel cas with its own load succeeds" {
 # The ops are one function per kind because a handle type does not satisfy `Eq`, so a `T`-generic
 # body cannot spell `a == b`; the routes and the driver are generic.
 
-struct HBox[T] {
+struct HBox[T](Eq) {
     v: T
 }
 
-enum HOne[T] {
+enum HOne[T](Eq) {
     One(T)
 }
 

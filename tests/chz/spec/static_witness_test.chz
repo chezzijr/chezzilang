@@ -16,7 +16,7 @@
 
 import From from std.convert
 import Iterator from std.iter
-import Comparable from std.cmp
+import Comparable, Eq from std.cmp
 import Shared from std.concurrency
 # a module bind a PARAMETER can shadow — see the M24-2 section at the bottom of this file
 import std.math
@@ -57,7 +57,7 @@ fn greet(a: int, b: int) -> str {
     return "{a}-{b}"
 }
 
-enum Col(Default) {
+enum Col(Default, Eq) {
     Red
     Blue
     fn default() -> Col {

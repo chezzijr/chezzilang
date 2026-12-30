@@ -49,7 +49,7 @@ fn fill(ch: Channel[int], n: int, m: int) {
     ch.close()
 }
 
-struct Flags(BitOr) {
+struct Flags(BitOr, Stringable) {
     n: int
     fn bitor(self, other: Self) -> Self {
         return Flags(self.n + other.n)

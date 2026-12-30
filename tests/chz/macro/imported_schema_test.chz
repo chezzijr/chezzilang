@@ -7,26 +7,27 @@ import Schema, Decoder, Encoder from std.codec
 import User, Color, Celsius, four, nine, Counter from imported_schema_lib
 import User as Person, Color as Paint, Celsius as Heat from imported_schema_lib
 import imported_schema_lib
+import Eq from std.cmp
 
-struct Bare(Schema) {
+struct Bare(Schema, Eq) {
     users: List[User]
     color: Color
     heat: Celsius
 }
 
-struct Dotted(Schema) {
+struct Dotted(Schema, Eq) {
     users: List[imported_schema_lib.User]
     color: imported_schema_lib.Color
     heat: imported_schema_lib.Celsius
 }
 
-struct Aliased(Schema) {
+struct Aliased(Schema, Eq) {
     users: List[Person]
     color: Paint
     heat: Heat
 }
 
-struct Point(Schema) {
+struct Point(Schema, Eq) {
     y: str
 }
 

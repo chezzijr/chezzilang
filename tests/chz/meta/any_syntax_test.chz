@@ -9,6 +9,7 @@ import Item from std.meta
 import Iterator from std.iter
 import Schema, Decoder, Encoder from std.codec
 import std.json
+import Eq from std.cmp
 
 # The code the macros receive and return runs in this module.
 BASE := 10
@@ -651,7 +652,7 @@ test "a defaults text is the text as written" {
 }
 
 # `std.codec` copies a default into the `read` it generates: any code, a macro call too.
-struct Stored(Schema) {
+struct Stored(Schema, Eq) {
     squares: List[int] = [x * x for x in 0..3]
     label: str = "n{BASE}"
     twice: int = @same((fn(n: int) -> int: n * 2)(BASE))

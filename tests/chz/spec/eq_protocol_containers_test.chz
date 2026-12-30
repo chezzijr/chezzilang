@@ -148,7 +148,7 @@ test "a user eq recurses through containers" {
     assert ({"k": K(1, "x")} == {"k": K(2, "x")}) == false
 }
 
-struct Wrap {
+struct Wrap(Eq) {
     inner: K
 }
 
@@ -420,7 +420,7 @@ struct DeepLeaf(Eq) {
     }
 }
 
-struct DeepNode {
+struct DeepNode(Eq) {
     next: DeepNode?
     leaf: DeepLeaf?
 }
@@ -444,7 +444,7 @@ test "nested eq hooks share one structural depth budget" {
     assert true, "still alive"
 }
 
-struct PlainNode {
+struct PlainNode(Eq) {
     next: PlainNode?
 }
 
@@ -513,11 +513,11 @@ struct KeyProbe(Eq) {
     }
 }
 
-struct KeyBox {
+struct KeyBox(Eq) {
     inner: KeyProbe
 }
 
-struct KeyLink {
+struct KeyLink(Eq) {
     next: KeyLink?
     leaf: KeyBox
 }
@@ -590,7 +590,7 @@ test "an eq that empties the list mid walk compares the snapshot" {
     assert shrink.len() == 0
 }
 
-enum Chain {
+enum Chain(Eq) {
     End
     Link(Chain)
 }
@@ -610,7 +610,7 @@ struct Rewalks(Eq) {
     }
 }
 
-enum Tower {
+enum Tower(Eq) {
     Top(Rewalks)
     Floor(Tower)
 }

@@ -17,6 +17,7 @@ import Item from std.meta
 import std.json
 import Shape, ShapeField from std.codec
 import Value, value_of, json_of_value from value_lib
+import Eq from std.cmp
 
 protocol Schema {
     @generated_by(derive_generic)
@@ -32,12 +33,12 @@ struct User(Schema) {
     name: str
 }
 
-struct Point(Schema) {
+struct Point(Schema, Eq) {
     x: int
     y: int
 }
 
-struct Pair(Schema) {
+struct Pair(Schema, Eq) {
     a: Point
     b: Point
 }

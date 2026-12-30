@@ -3,7 +3,9 @@
 # struct == (equal, unequal-by-value, unequal-by-type), Display/interpolation, nested structs,
 # a generic struct with two monomorphs sharing one layout, and a named-field constructor.
 
-struct Point {
+import Eq from std.cmp
+
+struct Point(Eq) {
     x: int
     y: int
 }

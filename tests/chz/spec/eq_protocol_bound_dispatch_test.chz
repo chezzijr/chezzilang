@@ -20,9 +20,15 @@
 # ---- the escape hatch: a method named `eq` that is NOT the `Eq` hook (its operand is a type
 # parameter, not `Self`), so `==` leaves it alone and falls back to structural equality ----
 
-import Comparable, Eq from std.cmp
-struct Key {
+import Comparable, Eq, Hashable from std.cmp
+
+# It has the `==` over its fields through `Hashable`: a type that lists `Eq` itself may not write an
+# `eq` of another shape.
+struct Key(Hashable) {
     n: int
+    fn hash(self) -> int {
+        return self.n
+    }
     fn eq[U](self, o: U) -> bool {
         return true          # the OPPOSITE of structural equality for two different `n`s
     }

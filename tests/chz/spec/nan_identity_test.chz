@@ -6,13 +6,14 @@
 # containers keeps the same box, while two independently-computed nans keep distinct boxes.
 
 import std.math
+import Eq from std.cmp
 
 fn make_nan() -> float {
     big := 1.0e308
     return (big * 10.0) - (big * 10.0)
 }
 
-struct Box {
+struct Box(Eq) {
     v: float
 }
 

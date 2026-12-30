@@ -1,6 +1,8 @@
 # TICKET-172 fixture for `type_alias_expr_pattern_test.chz`: nominal types and the aliases an
 # importer reaches them through (named, qualified, chained, pinned generic).
 
+import Eq from std.cmp
+
 struct Point {
     x: int = 1
     y: int = 2
@@ -9,7 +11,7 @@ struct Point {
     }
 }
 
-enum Shade {
+enum Shade(Eq) {
     Light
     Dark(int)
     fn level(self) -> int {

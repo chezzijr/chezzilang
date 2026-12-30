@@ -205,8 +205,13 @@ test "a method returns a set of its own type" {
 
 # ---- an `eq` of another shape (the wrong parameter type) leaves `==` and `cas` structural ----
 
-struct WrongType {
+# It has the `==` over its fields through `Hashable`: a type that lists `Eq` itself may not write an
+# `eq` of another shape.
+struct WrongType(Hashable) {
     v: int
+    fn hash(self) -> int {
+        return self.v
+    }
     fn eq(self, o: int) -> bool {
         return self.v == o
     }

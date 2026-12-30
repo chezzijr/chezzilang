@@ -2,6 +2,7 @@
 
 import std.meta
 import Item from std.meta
+import Eq from std.cmp
 
 protocol Defaulted {
     @generated_by(derive_defaults)
@@ -18,7 +19,7 @@ fn twice(n: int) -> int {
     return n * 2
 }
 
-struct Config(Defaulted) {
+struct Config(Defaulted, Eq) {
     id: int
     n: int = 40 + 2
     name: str = "a\"b"

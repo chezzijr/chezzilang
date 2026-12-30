@@ -4,6 +4,7 @@ import std.meta
 import std.path
 import Eq from std.cmp
 import Iterator from std.iter
+import Stringable from std.string
 
 calls: List[str] = []
 
@@ -89,7 +90,7 @@ struct User {
 }
 
 # Its `str` hook faults.
-struct Broken {
+struct Broken(Stringable) {
     n: int
 
     fn str(self) -> str {
@@ -98,7 +99,7 @@ struct Broken {
 }
 
 # Its `str` hook parks.
-struct Slow {
+struct Slow(Stringable) {
     n: int
 
     fn str(self) -> str {

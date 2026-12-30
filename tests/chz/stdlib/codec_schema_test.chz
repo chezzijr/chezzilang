@@ -3,8 +3,9 @@
 
 import std.json
 import Schema, Decoder, Encoder, Source, Sink, json_decoder, rename from std.codec
+import Eq from std.cmp
 
-struct User(Schema) {
+struct User(Schema, Eq) {
     id: int
     name: str
 }
@@ -16,7 +17,7 @@ fn untitled() -> str {
     return "untitled"
 }
 
-struct Team(Schema) {
+struct Team(Schema, Eq) {
     users: List[User]
     grid: List[List[int]]
     lead: User?
@@ -24,13 +25,13 @@ struct Team(Schema) {
     title: str = untitled()
 }
 
-struct Node(Schema) {
+struct Node(Schema, Eq) {
     v: int
     kids: List[Node]
     next: Node? = None
 }
 
-enum Event(Schema) {
+enum Event(Schema, Eq) {
     Started
     Stopped(int)
     Moved(List[int], User?)
@@ -38,7 +39,7 @@ enum Event(Schema) {
     Halted(Map[str, Node])
 }
 
-struct Scalars(Schema) {
+struct Scalars(Schema, Eq) {
     i: int = -7
     f: float = 0.5
     s: str = "s"
@@ -210,7 +211,7 @@ test "an enum error names the path" {
 # ----- a hand-written member ---------------------------------------------------------------------
 
 # A pair is a tuple, which the derive refuses, so both members are written by hand.
-struct Pair(Schema) {
+struct Pair(Schema, Eq) {
     at: (int, int)
 
     fn read(decoder: Decoder) -> Pair! {
@@ -225,7 +226,7 @@ struct Pair(Schema) {
     }
 }
 
-struct Line(Schema) {
+struct Line(Schema, Eq) {
     ends: List[Pair]
 }
 
@@ -387,7 +388,7 @@ test "a custom format reads and writes the same type" {
 d := 5
 e := 6
 
-struct Globals(Schema) {
+struct Globals(Schema, Eq) {
     x: int = d
     y: int = e + d
 }
@@ -404,7 +405,7 @@ struct Cfg {
 decoder := Cfg("utf-8")
 encoder := Cfg("gzip")
 
-struct Named(Schema) {
+struct Named(Schema, Eq) {
     codec: str = decoder.name
     packed: str? = ?encoder.name
 }
@@ -418,7 +419,7 @@ test "a default may name a global called like a generated parameter" {
 
 # ----- a wire name is the literal's value ----------------------------------------------------------
 
-struct Odd(Schema) {
+struct Odd(Schema, Eq) {
     @rename("a\"b")
     quote: int
     @rename("a\tb\nc\\d")
@@ -427,7 +428,7 @@ struct Odd(Schema) {
     brace: int
 }
 
-enum OddTag(Schema) {
+enum OddTag(Schema, Eq) {
     @rename("x\"y{{")
     Unit
     @rename("p\tq")

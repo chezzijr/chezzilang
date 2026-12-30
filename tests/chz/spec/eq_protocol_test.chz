@@ -67,7 +67,7 @@ enum Tag(Eq) {
     }
 }
 
-enum Plain {
+enum Plain(Eq) {
     A
     B(int)
 }
@@ -76,16 +76,16 @@ test "enum eq dispatches across variants" {
     assert (Tag.Num(1) == Tag.Num(2)) == true, "same variant, different payload"
     assert (Tag.Num(1) == Tag.Word("x")) == true, "DIFFERENT variants still ask the user `eq`"
     assert (Tag.Word("a") != Tag.Num(9)) == false
-    # control: an enum with no `eq` keeps structural equality
+    # control: an enum that lists `Eq` and writes no `eq` has structural equality
     assert (Plain.A == Plain.A) == true
     assert (Plain.A == Plain.B(1)) == false
     assert (Plain.B(1) == Plain.B(1)) == true
     assert (Plain.B(1) == Plain.B(2)) == false
 }
 
-# ---- controls: a type with no `eq` is untouched ----
+# ---- controls: a type that lists `Eq` and writes no `eq` ----
 
-struct Pt {
+struct Pt(Eq) {
     x: int
     y: int
 }
@@ -139,16 +139,24 @@ test "two different types behind one protocol stay structural" {
 # doing so handed the body an operand of a type it never declared, and answered with whatever came
 # back. Only `fn eq(self, other: Self) -> bool` is the hook.
 
-enum Opt2[T] {
+# It has the `==` over its fields through `Hashable`: a type that lists `Eq` itself may not write an
+# `eq` of another shape.
+enum Opt2[T](Hashable) {
     Some(T)
     Nothing
+    fn hash(self) -> int {
+        return 1
+    }
     fn eq(self, x: T) -> bool {
         return true
     }
 }
 
-struct Holder[T] {
+struct Holder[T](Hashable) {
     v: T
+    fn hash(self) -> int {
+        return 1
+    }
     fn eq[U](self, o: U) -> bool {
         return true
     }
@@ -357,12 +365,12 @@ test "a cross instantiation eq faults recoverably" {
 # was the ONE of six with no `intrinsic_proto_method` fallback — so this pins the VM arm, not the
 # checker. The `.eq()` spelling is the point: `==` would never reach the method-dispatch path.
 
-enum En {
+enum En(Eq) {
     A
     B
 }
 
-struct D1Pt {
+struct D1Pt(Eq) {
     x: int
 }
 
