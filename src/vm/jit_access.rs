@@ -242,11 +242,11 @@ impl Lower<'_, '_> {
         self.load(types::I64, (base, at + RVec::<Value>::BLOCK as i32))
     }
 
-    /// The block of the `RVec` at `place` and its length; `slow` for a vec with no block.
-    pub(super) fn block_and_len(&mut self, place: Place, slow: Block) -> (Word, Word) {
+    /// The block of the `RVec` at `place` and its length; `none` for a vec with no block.
+    pub(super) fn block_and_len(&mut self, place: Place, none: Block) -> (Word, Word) {
         let block = self.rvec_block(place);
-        let none = self.bcx.ins().icmp_imm_s(IntCC::Equal, block, 0);
-        self.slow_if(none, slow);
+        let null = self.bcx.ins().icmp_imm_s(IntCC::Equal, block, 0);
+        self.slow_if(null, none);
         let len = self.load(types::I64, (block, RVec::<Value>::LEN as i32));
         (block, len)
     }

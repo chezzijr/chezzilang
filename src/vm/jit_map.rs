@@ -5,9 +5,10 @@
 //! an int's float, or the word that a string keeps), the first slot and tag (`map_data::place`), then a
 //! linear probe. A stored key is the key when it is the same word, or a string with the same text words
 //! (`vm/chzstr.rs`: two short strings with one text). The search gives up, and the helper answers, for any
-//! other key, a key that is not there, and an entry with the same hash and another key, so also for a long
-//! string that is another object. So a new key, a growth and a fault keep one implementation, and no `eq`
-//! can run here. No address outlives its op (see `vm/jit_access.rs`).
+//! other key, and an entry with the same hash and another key, so also for a long string that is another
+//! object. A key that is not there is `False` for `in` and `contains` and `None` for a virtual `get`; every
+//! other op asks the helper. So a new key, a growth and a fault keep one implementation, and no `eq` can run
+//! here. No address outlives its op (see `vm/jit_access.rs`).
 
 use super::*;
 use crate::base::builtin_method::{ListMethod, MapMethod, SetMethod};
@@ -139,10 +140,22 @@ impl Lower<'_, '_> {
         absent: Block,
         slow: Block,
     ) -> (Word, Word) {
-        let (hash, string) = self.key_hash(key, slow);
-        // The entries first, as `Table::candidates` reads them.
-        let (entries, len) = self.block_and_len((addr, t.entries), slow);
-        let (index, cap) = self.block_and_len((addr, t.index), slow);
+        let hashed = self.key_hash(key, slow);
+        self.find_hashed(addr, t, (key, hashed), absent, slow)
+    }
+
+    /// [`find_key`](Lower::find_key) for a key with its [`key_hash`](Lower::key_hash).
+    fn find_hashed(
+        &mut self,
+        addr: Word,
+        t: &TableLayout,
+        (key, (hash, string)): (Word, (Word, Option<Word>)),
+        absent: Block,
+        slow: Block,
+    ) -> (Word, Word) {
+        // The entries first, as `Table::candidates` reads them. A table with no block has no key.
+        let (entries, len) = self.block_and_len((addr, t.entries), absent);
+        let (index, cap) = self.block_and_len((addr, t.index), absent);
         // `map_data::place`: `cap` is a power of two, and a shift takes its count mod 64.
         let spread = self.bcx.ins().iconst(types::I64, SPREAD as i64);
         let x = self.bcx.ins().imul(hash, spread);
@@ -221,23 +234,39 @@ impl Lower<'_, '_> {
         other
     }
 
-    /// Search `table` for `key`: a hit jumps to `done` with `True`. The builder is left in the block of a
-    /// value that is neither a map nor a set, which goes to `slow`.
+    /// Search `table` for `key` and jump to `done` with the answer; `slow` when the search gives up, and for a
+    /// value that is neither a map nor a set, before its key is hashed.
     fn contains_arms(&mut self, table: Word, key: Word, done: Block, slow: Block) {
         let (addr, tag) = self.any_object(table, slow);
         let layout = self.layout;
-        for t in [&layout.map, &layout.set] {
-            let other = self.split_kind(tag, t.tag);
-            self.find_key(addr, t, key, slow, slow);
-            let yes = self
-                .bcx
-                .ins()
-                .iconst(types::I64, Value::bool(true).to_bits() as i64);
-            let base = barg(self.slot_base);
-            self.bcx.ins().jump(done, &[barg(yes), base]);
-            self.bcx.switch_to_block(other);
+        let map = i64::from(layout.map.tag);
+        let is_map = self.bcx.ins().icmp_imm_u(IntCC::Equal, tag, map);
+        let (table, other) = (self.bcx.create_block(), self.bcx.create_block());
+        self.bcx.ins().brif(is_map, table, &[], other, &[]);
+        self.bcx.switch_to_block(other);
+        let set = i64::from(layout.set.tag);
+        let is_set = self.bcx.ins().icmp_imm_u(IntCC::Equal, tag, set);
+        self.bcx.ins().brif(is_set, table, &[], slow, &[]);
+        self.bcx.switch_to_block(table);
+        let hashed = self.key_hash(key, slow);
+        let absent = self.bcx.create_block();
+        let (in_map, in_set) = (self.bcx.create_block(), self.bcx.create_block());
+        self.bcx.ins().brif(is_map, in_map, &[], in_set, &[]);
+        for (block, t) in [(in_map, &layout.map), (in_set, &layout.set)] {
+            self.bcx.switch_to_block(block);
+            self.find_hashed(addr, t, (key, hashed), absent, slow);
+            self.answer(true, done);
         }
-        self.bcx.ins().jump(slow, &[]);
+        self.bcx.switch_to_block(absent);
+        self.answer(false, done);
+    }
+
+    /// Jump to `done` with a bool.
+    fn answer(&mut self, yes: bool, done: Block) {
+        let word = Value::bool(yes).to_bits() as i64;
+        let word = self.bcx.ins().iconst(types::I64, word);
+        let base = barg(self.slot_base);
+        self.bcx.ins().jump(done, &[barg(word), base]);
     }
 
     /// `x in c`.

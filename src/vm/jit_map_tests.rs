@@ -231,6 +231,70 @@ main()
     }
 }
 
+/// A membership test of a key that is not there, because it was removed, calls no helper: an `int`, a short
+/// `str` and a `str` over the inline limit. An empty map or set too.
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn a_missing_key_lookup_calls_no_helper() {
+    for (ty, key) in [
+        ("int", "i"),
+        ("str", "\"key {i}\""),
+        ("str", "\"a key with more than 22 bytes {i}\""),
+    ] {
+        for body in [
+            "if k in m { t += 1 }",
+            "if m.contains(k) { t += 1 }",
+            "if k in s { t += 1 }",
+            "if s.contains(k) { t += 1 }",
+            "if k in no_m { t += 1 }",
+            "if k in no_s { t += 1 }",
+            "t += no_m.get(k) ?? 0",
+        ] {
+            let src = |n: usize| {
+                format!(
+                    "\
+fn f(n: int, m: Map[{ty}, int], s: Set[{ty}], no_m: Map[{ty}, int], no_s: Set[{ty}], ks: List[{ty}]) -> int {{
+    t := 0
+    i := 0
+    while i < n {{
+        k := ks[i % 50]
+        {body}
+        i += 1
+    }}
+    return t
+}}
+
+fn main() {{
+    m: Map[{ty}, int] = {{}}
+    s: Set[{ty}] = Set()
+    ks: List[{ty}] = []
+    for i in 0..100 {{
+        m[{key}] = i
+        s.insert({key})
+        if i >= 50 {{ ks.push({key}) }}
+    }}
+    for k in ks {{
+        _ := m.remove(k)
+        s.remove(k)
+    }}
+    print(f({n}, m, s, {{}}, Set(), ks))
+}}
+
+main()
+"
+                )
+            };
+            let (_, out) = both(&src(100));
+            assert_eq!(out, b"0\n", "{body} with {key}");
+            assert_eq!(
+                access_calls(&src(100)),
+                access_calls(&src(1100)),
+                "{body} with {key} calls a helper in the loop"
+            );
+        }
+    }
+}
+
 /// The compiled hash is `Vm::scalar_hash` for ints of every size: a key it hashed another way would go to
 /// the helper.
 #[test]

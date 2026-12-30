@@ -136,7 +136,7 @@ Standing owner decision (2026-12-30): the packed list layouts may cost more than
 +3.9%, `map_remove` +1.4%, `defer` +1.3%, `hof` and `str` +1.2%.
 
 Standing owner decision (2026-12-30): finding a `str` map key inline may cost `virtual_obj` +2.9% instructions, a loop over
-a map with `int` keys of unknown type +4.9%, and the compile of 100 functions with such a key +8% (`m[k]`) to +14% (`k in m`).
+a map with `int` keys of unknown type +4.9%, and the compile of 100 functions with such a key +8% (`m[k]`) to +11% (`k in m`).
 
 ## Lessons from past bug hunts
 

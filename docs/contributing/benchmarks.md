@@ -144,7 +144,7 @@ Hand-made Cranelift twins of three loops, cycles per step, 2026-12-27. They say 
 | a type that lists `Schema` runs its members as Chezzi code | `json.decode[T]` 27.8 µs, against 4.2 µs for a plain struct |
 | a native `json.parse` has no safepoint | a 10 MB document holds its worker, and any collection, for 0.3 s |
 | `print(1)` with a std import | see "Startup cost of std imports" in [`PROGRESS.md`](../../PROGRESS.md) |
-| a new key in a map is searched twice, inline and by the helper | `many_map` +2.6% instructions, `map_str` +1.6%; a loop of `k in m` with `str` keys that are not there +7% (2026-12-30) |
+| a new key in a map is searched twice, inline and by the helper | `many_map` +2.6% instructions, `map_str` +1.6% |
 | a type with its own `index`, read as `r[i]` in a small body | the body leaves compiled code each time: +7% in a function, +22% in a method |
 | a position table on a non-ASCII string of 256 bytes or more | building one costs 17-19% more; `s[i]` is then constant time |
 | an `!x` whose `x` is a `str` that other code can hold (`!MSG`, `!s[0]`) copies it, so that each raise has its own `origin()` | 3M raises: +70% cycles, about 90 ns each. `!"text"` and `!"a {x}"` make no copy (2026-12-30) |
