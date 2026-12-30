@@ -47,9 +47,10 @@ import std.cmp
 import std.io
 import std.path
 import std.time
+import Eq from std.cmp
 
 # A TCP or Unix-domain stream socket.
-struct Socket(Stringable, io.Reader, io.Writer) {
+struct Socket(Stringable, io.Reader, io.Writer, Eq) {
     _fd: Fd
     # what a text read took and did not give out
     _carry: Atomic[bytes] = Atomic(b"")
@@ -196,7 +197,7 @@ fn _why(fd: Fd, closed: str, e: Error) -> str {
 }
 
 # A bound listening socket.
-struct Listener(Stringable) {
+struct Listener(Stringable, Eq) {
     _fd: Fd
 
     # the next connection (`!e` on a socket error or timeout)
@@ -239,7 +240,7 @@ struct Listener(Stringable) {
 # `recv_from` truncates the payload to `n` and reports the peer as `host:port`. `timeout_ms`
 # follows the stream ops (`0` polls once, `n > 0` waits, `None` waits). `close` swallows any
 # error, like `Socket.close`.
-struct UdpSocket(Stringable) {
+struct UdpSocket(Stringable, Eq) {
     _fd: Fd
 
     # send one datagram to `addr`, returning the byte count (`!e` on a socket error). A hostname is

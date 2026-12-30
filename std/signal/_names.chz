@@ -3,8 +3,10 @@
 # A file apart, so that `std.process`, which names `Signal` in `Child.signal`, does not load `std.net`
 # with the rest of `std.signal` (measured: 1.5 ms of startup, not 7).
 
+import Eq from std.cmp
+
 # An OS signal. Each value has a short name too: `signal.INT` is `signal.Signal.INT`.
-enum Signal {
+enum Signal(Eq) {
     # the terminal is gone
     HUP
     # Ctrl-C

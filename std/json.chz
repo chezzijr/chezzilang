@@ -11,8 +11,10 @@
 # types, which `json.decode` refuses otherwise. An error in a `read` names the whole path:
 # `expected int, found string at $.users[1].id`.
 
+import Eq from std.cmp
+
 # A JSON value: one of null, bool, int, float, str, array or object.
-enum Json(Index[str, Json]) {
+enum Json(Index[str, Json], Eq) {
     # JSON null.
     Null
     # JSON boolean.

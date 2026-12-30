@@ -24,6 +24,8 @@
 # (faults on a non-empty dir); `append` creates-if-absent + never truncates.
 
 import std.path
+import Eq from std.cmp
+import Stringable from std.string
 
 # Internal layout note: this decl is the one layout for the runtime; the build reads its field
 # names in order (`NATIVE_STRUCT_LAYOUTS`), the `native/fs.rs` stat builder names each field (its
@@ -34,7 +36,7 @@ import std.path
 # `mode` is the raw unix mode (permission and file-type bits; 0 on non-unix); `mtime`, `atime` and
 # `ctime` are UNIX-epoch seconds (0 if pre-epoch or unsupported); `uid`, `gid`, `ino`, `dev` and
 # `nlink` are the unix identity fields (0 on non-unix).
-native struct FileInfo {
+native struct FileInfo(Eq, Stringable) {
     # total size in bytes
     size: int
     # last modification time, UNIX-epoch seconds

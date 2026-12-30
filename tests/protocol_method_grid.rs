@@ -570,6 +570,12 @@ fn receiver(ty: &str) -> Option<Receiver> {
         "Atomic" => handle(CONC, "", "Atomic(3)"),
         "AtomicInt" => handle(CONC, "", "AtomicInt(3)"),
         "Fd" => handle("import std._fd\n", "", "_fd.console(1)"),
+        "Match" => handle(
+            "import std.regex\n",
+            "    m := regex.find(\"b\", \"abc\").unwrap().unwrap()\n",
+            "m",
+        ),
+        "FileInfo" => handle("import std.fs\n", "    i := fs.stat(\"/\").unwrap()\n", "i"),
         _ => return None,
     };
     Some(Receiver {

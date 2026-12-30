@@ -3,6 +3,7 @@
 #
 # A file apart, so that `std.request` does not load the server.
 
+import Eq from std.cmp
 import Contains from std.ops
 import Iterable, Iterator from std.iter
 import Stringable from std.string
@@ -10,7 +11,7 @@ import Stringable from std.string
 # HTTP headers. A name is found in any spelling (`"Set-Cookie"`, `"set-cookie"`) and is kept in lower
 # case. A name can have more than one value; the order is kept. `for name, value in headers` gives each
 # value, and `"x-id" in headers` looks for a name.
-struct Headers(Stringable, Contains[str], Iterable[(str, str)]) {
+struct Headers(Stringable, Contains[str], Iterable[(str, str)], Eq) {
     _pairs: List[(str, str)] = []
 
     # The headers of a map: `Headers.of({"content-type": "text/css"})`.

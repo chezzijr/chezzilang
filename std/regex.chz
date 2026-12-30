@@ -18,8 +18,11 @@
 # (`NATIVE_STRUCT_LAYOUTS`) for the runtime; `native/regex.rs` match_to_ret names each field
 # (`native_layout_is_the_std_decl` checks the set), and the checker harvests their types.
 
+import Eq from std.cmp
+import Stringable from std.string
+
 # One regex match: the matched text and its capture groups.
-native struct Match {
+native struct Match(Eq, Stringable) {
     # The matched text.
     text: str
     # Start character index of the match.

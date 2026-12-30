@@ -23,6 +23,7 @@ import std.time as time
 import std.io as io
 import std.os as os
 import std.duration
+import Eq from std.cmp
 
 # ---- floor-division helpers (Chezzi /,% truncate toward zero; we need floor for negative epochs) ----
 
@@ -328,7 +329,7 @@ _ZONEINFO := "/usr/share/zoneinfo/"
 # `kind` 0 = `Mm.w.d` (month, week of month 1..5 with 5 = last, weekday 0=Sunday),
 # `kind` 1 = `Jn` (Julian day 1..365, February 29 never counted),
 # `kind` 2 = `n` (zero-based day 0..365, February 29 counted).
-struct TzRule {
+struct TzRule(Eq) {
     # Rule kind: 0 = `Mm.w.d`, 1 = `Jn`, 2 = `n`.
     kind: int
     # Month, 1..12 (kind 0).
@@ -344,7 +345,7 @@ struct TzRule {
 }
 
 # The POSIX TZ footer: standard/DST offsets (east-positive) and the two transition rules.
-struct PosixTz {
+struct PosixTz(Eq) {
     # Standard-time offset in seconds east of UTC.
     std_offset: int
     # Standard-time abbreviation.
@@ -365,7 +366,7 @@ struct PosixTz {
 # transition values, and the footer rule that governs instants after the last transition (and ALL
 # instants when the file has no transitions). `None` when the file has no footer or only a v1 block;
 # then the last transition's type (or the initial type) holds.
-struct Zone {
+struct Zone(Eq) {
     # Zone name as passed to `zone(name)`.
     name: str
     # Ascending transition times in Unix epoch seconds.
@@ -441,7 +442,7 @@ fn _zone_at(z: Zone, epoch: int) -> (int, str) {
 
 # A local-time view of one instant: the wall-clock fields, the zone's UTC offset and abbreviation.
 # It is separate from `DateTime`, so `dt.to_iso8601()` keeps rendering `DateTime` values as UTC.
-struct Zoned(Stringable) {
+struct Zoned(Stringable, Eq) {
     # The instant as a UTC `DateTime`.
     dt: DateTime
     # Zone offset in seconds east of UTC (New York in July: -14400).

@@ -12,9 +12,10 @@
 
 import std.concurrency
 import std.cancel
+import Eq from std.cmp
 
 # `t.get()`'s error when the job was dropped before it started (`t.cancel()` or `ex.cancel()`).
-struct TaskCancelled(Error, Stringable) {
+struct TaskCancelled(Error, Stringable, Eq) {
     # The error text for a cancelled task.
     fn error(self) -> str {
         return "task cancelled"
@@ -120,7 +121,7 @@ struct Task[T] {
 }
 
 # An explicitly-owned work queue: `n` daemon workers reading one unbounded channel of jobs.
-struct Executor {
+struct Executor(Eq) {
     _q: Channel[_Job]
     _done: Channel[bool]
     _joined: Channel[bool]

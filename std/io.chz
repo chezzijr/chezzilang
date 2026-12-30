@@ -20,6 +20,7 @@
 import std._fd
 import Fd from std._fd
 import std.cmp
+import Eq from std.cmp
 
 # write `s` and a newline to stdout
 native fn print(s: str)
@@ -192,7 +193,7 @@ fn stdin() -> Stdin {
 # Reads lines and raw bytes from one stream: `io.BufReader(src)`. It keeps what it has read ahead,
 # so a `break` out of lines() or a read_bytes() after a read_line() loses nothing. One task at a
 # time may use it.
-struct BufReader(Reader) {
+struct BufReader(Reader, Eq) {
     _src: Reader
     # The last chunk of `_src`, given out up to `_pos`.
     _buf: bytes = b""
@@ -489,7 +490,7 @@ struct _FdReader(Reader) {
 # once and lands where the program has read up to; wrap a file with buffered() to batch
 # writes. Two are equal when they are the same open file. One task at a time may read lines;
 # without them, any number of tasks may use read_bytes() and write_bytes().
-struct File(Stringable, Reader, Writer) {
+struct File(Stringable, Reader, Writer, Eq) {
     _fd: Fd
     # The text reads, with what they took ahead.
     _in: BufReader
