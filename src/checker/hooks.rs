@@ -101,6 +101,15 @@ impl Checker {
     /// protocol's type arguments are not part of a hook's identity (`Iterable[int]` lists
     /// `Iterable` for the `iter` hook), so the parent walk ignores them.
     pub(super) fn lists_protocol(&self, ty: &Ty, protocol: &str) -> bool {
+        // A native struct dispatches no hook.
+        let native = matches!(ty, Ty::Struct(k, _)
+            if self.struct_shape(k).is_none_or(|info| info.field_slots.is_none()));
+        !native && self.declares_protocol(ty, protocol)
+    }
+
+    /// [`Self::lists_protocol`], for a native struct (`Match`) too: its fields have the `==` and the
+    /// display that its declaration lists.
+    pub(super) fn declares_protocol(&self, ty: &Ty, protocol: &str) -> bool {
         let want = self.protocol_key(protocol);
         // A hook's protocol ARGUMENTS are not part of its identity, so the parent walk treats them
         // as open. The closure is the one `protocol_provides` satisfaction uses.
@@ -120,12 +129,7 @@ impl Checker {
                 bs.iter()
                     .any(|b| self.protocol_provides(&b.name, &b.args, protocol, &[]))
             }),
-            Ty::Struct(k, _) => {
-                let Some(info) = self.struct_shape(k) else {
-                    return false;
-                };
-                info.field_slots.is_some() && has(&info.listed)
-            }
+            Ty::Struct(k, _) => self.struct_shape(k).is_some_and(|info| has(&info.listed)),
             Ty::Enum(k, _) => self.enum_listed_of(k).is_some_and(|listed| has(listed)),
             Ty::Int
             | Ty::Float
@@ -490,11 +494,9 @@ impl Checker {
         hook: Hook,
     ) -> Result<(FnSig, HashMap<String, Ty>), HookMiss> {
         let (protocol, method) = (hook.protocol(), hook.method());
-        // Eq and Stringable are FREE grants: a type is `Eq`/`Stringable` with nothing listed, so an
-        // exact-shape `eq`/`str` method is the hook without a listing. Every other hook needs its
-        // protocol on the declaration. An unlisted method of another hook's name stays ordinary.
-        let free_hook = matches!(hook, Hook::Eq | Hook::Str);
-        if !free_hook && !self.lists_protocol(ty, protocol) {
+        // Every hook needs its protocol on the declaration. An unlisted method of a hook's name stays
+        // ordinary.
+        if !self.lists_protocol(ty, protocol) {
             return Err(HookMiss::Absent);
         }
         if let Some(decl) = self.declaration_of(ty) {
@@ -608,6 +610,7 @@ impl Checker {
                     Err(HookMiss::Absent | HookMiss::Static | HookMiss::Shape(_)) => {}
                 }
             }
+            self.warn_unlisted_str(&ty, name, methods);
             if self.range_key_conflict(&ty) {
                 let span = methods
                     .iter()
@@ -619,6 +622,41 @@ impl Checker {
             if let Ty::Struct(key, _) | Ty::Enum(key, _) = ty {
                 self.hook_table.insert((self.graph_module_idx, key), set);
             }
+        }
+    }
+
+    /// A `str(self) -> str` of a type that does not list `Stringable`: `print` and `"{x}"` show the
+    /// fields and never call it. Silent when a protocol that the type lists asks for the method.
+    fn warn_unlisted_str(&mut self, ty: &Ty, name: &str, methods: &[FnDecl]) {
+        let (protocol, method) = (Hook::Str.protocol(), Hook::Str.method());
+        if self.lists_protocol(ty, protocol) {
+            return;
+        }
+        let Some(decl) = methods.iter().find(|m| m.name == method) else {
+            return;
+        };
+        let asked = self.listed_of(ty).iter().any(|b| {
+            self.protocol_shape(&b.name)
+                .is_some_and(|p| p.methods.iter().any(|(m, _)| m == method))
+        });
+        let (Some(pinfo), Some(table)) =
+            (self.protocol_shape(protocol), self.nominal_method_table(ty))
+        else {
+            return;
+        };
+        let is_hook_shape = matches!(
+            self.requirement_matches(ty, protocol, &[], pinfo, method, table),
+            Ok(()) | Err(ReqMiss::Bound { .. })
+        );
+        if is_hook_shape && !asked {
+            self.warn(
+                decl.name_span,
+                format!(
+                    "'{name}' writes `str` but does not list Stringable, so print and \"{{x}}\" do \
+                     not use it: list Stringable{}",
+                    self.bound_hint(protocol)
+                ),
+            );
         }
     }
 
@@ -772,8 +810,8 @@ impl Checker {
     ) -> Result<(), ReqMiss> {
         // TICKET-027: `protocol` may carry a module-qualified KEY — render the BARE name in messages.
         let protocol_display = crate::base::words::bare_display(protocol);
-        // A free Eq/Stringable hook matches the requirement's TYPES; a parameter name is
-        // surface-only (labels). The rule belongs to the protocol, so EVERY reader — the free hook,
+        // An Eq/Stringable hook matches the requirement's TYPES; a parameter name is
+        // surface-only (labels). The rule belongs to the protocol, so EVERY reader — the hook,
         // a listing (`struct P(Eq)`) and a bound — agrees; a user protocol of the same name keeps
         // the exact-name rule.
         let required = pinfo.methods.iter().find(|(n, _)| n == mname);
@@ -901,7 +939,7 @@ impl Checker {
             });
             match actual_owned.as_ref() {
                 Some(actual) if self.method_matches(msig, actual, ty) => {
-                    // A free Eq/Stringable hook matches the requirement's TYPES; a parameter name
+                    // An Eq/Stringable hook matches the requirement's TYPES; a parameter name
                     // is surface-only (labels), so `fn eq(self, o: P)` is the hook of `Eq.eq`.
                     if !names_ignored && let Some(mm) = param_name_mismatch(msig, actual) {
                         return Err(ReqMiss::Names(format!(

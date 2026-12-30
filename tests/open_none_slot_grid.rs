@@ -1385,13 +1385,13 @@ fn f() {
 "#,
         [
             R(
-                r#"set element type must implement Hashable (int, str, bool, a tuple of Hashable elements, or a struct/enum defining hash(self) -> int and eq(self, other: Self) -> bool), found None"#,
+                r#"set element type must implement Hashable (int, str, bool, a tuple of Hashable elements, or a struct/enum that lists Hashable), found None"#,
             ),
             R(
-                r#"set element type must implement Hashable (int, str, bool, a tuple of Hashable elements, or a struct/enum defining hash(self) -> int and eq(self, other: Self) -> bool), found None"#,
+                r#"set element type must implement Hashable (int, str, bool, a tuple of Hashable elements, or a struct/enum that lists Hashable), found None"#,
             ),
             R(
-                r#"set element type must implement Hashable (int, str, bool, a tuple of Hashable elements, or a struct/enum defining hash(self) -> int and eq(self, other: Self) -> bool), found None"#,
+                r#"set element type must implement Hashable (int, str, bool, a tuple of Hashable elements, or a struct/enum that lists Hashable), found None"#,
             ),
         ],
     ),
@@ -1406,13 +1406,13 @@ fn f() {
 "#,
         [
             R(
-                r#"set element type must implement Hashable (int, str, bool, a tuple of Hashable elements, or a struct/enum defining hash(self) -> int and eq(self, other: Self) -> bool), found None"#,
+                r#"set element type must implement Hashable (int, str, bool, a tuple of Hashable elements, or a struct/enum that lists Hashable), found None"#,
             ),
             R(
-                r#"set element type must implement Hashable (int, str, bool, a tuple of Hashable elements, or a struct/enum defining hash(self) -> int and eq(self, other: Self) -> bool), found None"#,
+                r#"set element type must implement Hashable (int, str, bool, a tuple of Hashable elements, or a struct/enum that lists Hashable), found None"#,
             ),
             R(
-                r#"set element type must implement Hashable (int, str, bool, a tuple of Hashable elements, or a struct/enum defining hash(self) -> int and eq(self, other: Self) -> bool), found None"#,
+                r#"set element type must implement Hashable (int, str, bool, a tuple of Hashable elements, or a struct/enum that lists Hashable), found None"#,
             ),
         ],
     ),

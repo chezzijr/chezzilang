@@ -1966,7 +1966,8 @@ fn the_edges_of_the_simple_ops_match_the_interpreter() {
 #[test]
 fn a_printing_eq_hook_runs_once_per_compare() {
     let src = "\
-struct P {
+import Eq from std.cmp
+struct P(Eq) {
     x: int
 
     fn eq(self, o: P) -> bool {

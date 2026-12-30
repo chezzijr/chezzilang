@@ -757,11 +757,14 @@ fn an_atomic_payload_with_a_non_hook_eq_is_legal() {
             "    fn eq(a: int, b: int) -> bool {\n        return true\n    }\n",
             "    fn eq(self, other: P) -> int {\n        return 1\n    }\n",
         ] {
+            // `Hashable` brings the `==` over the fields; a listed `Eq` would refuse the shape.
+            let owner = owner.replacen(" {", "(Hashable) {", 1);
+            let hash = "    fn hash(self) -> int {\n        return 1\n    }\n";
             entry_ok(&format!(
-                "import Atomic from std.concurrency\n{owner}{eq}}}\na := Atomic({mk})\nprint(a.load() == {mk})\n"
+                "import Atomic from std.concurrency\nimport Hashable from std.cmp\n{owner}{hash}{eq}}}\na := Atomic({mk})\nprint(a.load() == {mk})\n"
             ));
         }
-        // The hook itself is refused — listed or not (an exact-shape `eq` is free).
+        // The hook itself is refused. Unlisted, the same `eq` is an ordinary method.
         entry_rejects(
             &format!(
                 "import Atomic from std.concurrency\nimport Eq from std.cmp\n{}    fn eq(self, other: P) -> bool {{\n        return true\n    }}\n}}\na := Atomic({mk})\nprint(a.load() == {mk})\n",
@@ -769,12 +772,9 @@ fn an_atomic_payload_with_a_non_hook_eq_is_legal() {
             ),
             "payload defines its own 'eq'",
         );
-        entry_rejects(
-            &format!(
-                "import Atomic from std.concurrency\n{owner}    fn eq(self, o: P) -> bool {{\n        return true\n    }}\n}}\na := Atomic({mk})\nprint(a.load() == {mk})\n"
-            ),
-            "payload defines its own 'eq'",
-        );
+        entry_ok(&format!(
+            "import Atomic from std.concurrency\n{owner}    fn eq(self, o: P) -> bool {{\n        return true\n    }}\n}}\na := Atomic({mk})\nprint(a.load())\n"
+        ));
     }
 }
 
@@ -969,13 +969,10 @@ fn an_atomic_payload_parameter_must_carry_structural_eq() {
             ));
         }
     }
-    // An UNLISTED exact-shape `eq` is the hook too, so it breaks the structural bound.
-    entry_rejects(
-        &format!(
-            "import Atomic, StructuralEq from std.concurrency\nstruct P {{\n    n: int\n    fn eq(self, o: P) -> bool {{\n        return true\n    }}\n}}\nfn mk[T: StructuralEq]{MK}x := mk(P(1))\n"
-        ),
-        "does not satisfy StructuralEq",
-    );
+    // An UNLISTED `eq` is an ordinary method, so the payload stays structural.
+    entry_ok(&format!(
+        "import Atomic, StructuralEq from std.concurrency\nstruct P {{\n    n: int\n    fn eq(self, o: P) -> bool {{\n        return true\n    }}\n}}\nfn mk[T: StructuralEq]{MK}x := mk(P(1))\n"
+    ));
     // Must still fail: the direct spelling of a hooked payload.
     entry_rejects(
         &format!("import Atomic from std.concurrency\n{HOOKED}a := Atomic(P(1))\n"),

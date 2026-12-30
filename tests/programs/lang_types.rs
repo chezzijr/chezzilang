@@ -21,6 +21,8 @@ mod conversion_pick_grid;
 mod derive_cmp_grid;
 #[path = "../derive_hash_grid.rs"]
 mod derive_hash_grid;
+#[path = "../eq_stringable_opt_in_grid.rs"]
+mod eq_stringable_opt_in_grid;
 #[path = "../expected_type_grid.rs"]
 mod expected_type_grid;
 #[path = "../fn_value_call_grid.rs"]

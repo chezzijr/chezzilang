@@ -76,6 +76,7 @@ impl Checker {
             protocols: HashMap::new(),
             loaded_std_modules: None,
             type_params: HashMap::new(),
+            checking_eq_listing: false,
             enums: HashMap::new(),
             enum_type_params: HashMap::new(),
             enum_methods: HashMap::new(),

@@ -1127,11 +1127,8 @@ impl Checker {
             };
             // `Eq` and `Stringable`, listed with no method of its name: the VM's own walk over the
             // members answers, so there is no body to write and no signature to install.
-            if pinfo.is_std
-                && matches!(shown.as_str(), "Eq" | "Stringable")
-                && pinfo.methods.iter().all(|(m, _)| !methods.contains_key(m))
-            {
-                self.check_walked_members(s, &shown, &top);
+            if let Some(walked) = self.walked_protocol(&top.name, &methods) {
+                self.check_walked_members(s, walked, &top);
                 continue;
             }
             let written = derive.is_some_and(|m| methods.contains_key(m.name()));
@@ -1268,11 +1265,11 @@ impl Checker {
                 {
                     continue;
                 }
-                // `Hashable`/`Comparable` bring `Eq`, answered over the members as for a listed
-                // `Eq`. A derived `hash`/`compare` has checked each member already.
-                if derive.is_some() && !methods.contains_key("eq") {
-                    if written {
-                        self.check_walked_members(s, &parent.name, &top);
+                // A parent that asks no method (`Hashable` brings `Eq`) is answered over the members,
+                // as when it is listed. A derived `hash`/`compare` has checked each one already.
+                if let Some(walked) = self.walked_protocol(&parent.name, &methods) {
+                    if derive.is_none() || written {
+                        self.check_walked_members(s, walked, &top);
                     }
                     continue;
                 }
@@ -1293,7 +1290,7 @@ impl Checker {
     }
 
     /// Which own methods of the declared type `ty` override a default of a protocol it lists, or of
-    /// the free `Eq`: the one owner of what a default call through the protocol runs. A type has one
+    /// the `Eq` that a listed one brings: the one owner of what a default call through the protocol runs. A type has one
     /// answer per default, so an override has the default's signature for EVERY listing of the
     /// protocol (`P[int], P[str]`) and for every instantiation: a `where` bound that the type's own
     /// parameters do not already meet makes it an ordinary method (Rust E0276). One that differs in a
@@ -1309,12 +1306,13 @@ impl Checker {
         let Some(methods) = methods else {
             return;
         };
-        let free = TyBound {
+        // `Eq` through a listed `Hashable` or `Comparable`.
+        let brought = self.lists_protocol(ty, "Eq").then(|| TyBound {
             name: "Eq".to_string(),
             args: Vec::new(),
-        };
+        });
         let mut found: BTreeMap<(String, String), Result<bool, String>> = BTreeMap::new();
-        for b in listed.into_iter().flatten().chain([&free]) {
+        for b in listed.into_iter().flatten().chain(&brought) {
             let Some(pinfo) = self.protocol_shape(&b.name) else {
                 continue;
             };
@@ -1356,6 +1354,20 @@ impl Checker {
         }
     }
 
+    /// `Eq` or `Stringable`, when `protocol` is that std protocol and `methods` has no method of it:
+    /// the VM's walk over the members then answers `==` or `str`.
+    fn walked_protocol(
+        &self,
+        protocol: &str,
+        methods: &HashMap<String, FnSig>,
+    ) -> Option<&'static str> {
+        let pinfo = self.protocol_shape(protocol).filter(|p| p.is_std)?;
+        let shown = crate::base::words::bare_display(protocol);
+        let walked = ["Eq", "Stringable"].into_iter().find(|p| *p == shown)?;
+        let written = pinfo.methods.iter().any(|(m, _)| methods.contains_key(m));
+        (!written).then_some(walked)
+    }
+
     /// Reports each member of `s` that does not satisfy `walked` (`Eq` or `Stringable`), which `s`
     /// has through its list entry `listed` with no method of its own. A type parameter is taken to
     /// satisfy `listed`: `Box[X]` has it when `X` does.
@@ -1380,6 +1392,7 @@ impl Checker {
                 "payloads"
             },
         );
+        self.checking_eq_listing = walked == "Eq";
         for (label, member, span) in self.derive_members(s) {
             if let Err(why) = self.satisfies_args(&member, walked, &[]) {
                 self.error(
@@ -1391,6 +1404,7 @@ impl Checker {
                 );
             }
         }
+        self.checking_eq_listing = false;
         self.type_params = carried;
     }
 
@@ -1515,8 +1529,8 @@ impl Checker {
         // advice instead of an override that cannot satisfy both.
         let mut inherited: HashMap<String, Vec<(String, String)>> = HashMap::new();
         for protocol in protocols {
-            // Gate on the declaration's list, not on `satisfies`: a free `Eq`/`Stringable` grant
-            // must not make an unlisted type subject to a protocol's member rule.
+            // Gate on the declaration's list, not on `satisfies`: only a listing makes a type subject
+            // to a protocol's member rule.
             if !self.lists_protocol(&ty, &protocol) {
                 continue;
             }

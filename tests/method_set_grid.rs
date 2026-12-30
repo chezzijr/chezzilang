@@ -54,7 +54,7 @@ protocol Up {
 protocol Dup {
     fn copy(self) -> Self
 }
-struct P {
+struct P(Eq, Stringable) {
     x: int
 }
 struct U(Show, Stringable) {
@@ -192,8 +192,14 @@ const ACCEPT: &[(&str, &str)] = &[
         "0 1",
     ),
     // A field named like an intrinsic method stays a field; the call still reaches the method.
-    ("struct F {\n    str: int\n}\nprint(F(3).str)", "3"),
-    ("struct F {\n    str: int\n}\nprint(F(3).str())", "F(str=3)"),
+    (
+        "struct F(Stringable) {\n    str: int\n}\nprint(F(3).str)",
+        "3",
+    ),
+    (
+        "struct F(Stringable) {\n    str: int\n}\nprint(F(3).str())",
+        "F(str=3)",
+    ),
     // Function values compare by identity everywhere.
     ("f := fn(x: int) -> int: x\ng := f\nprint(f == g)", "true"),
     ("f := fn(x: int) -> int: x\nprint([f].contains(f))", "true"),

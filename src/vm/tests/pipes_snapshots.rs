@@ -408,7 +408,7 @@ fn intrinsic_grants_all_have_vm_arms() {
         ),
         r(
             RecvKind::Struct,
-            "import Iterator from std.iter\nstruct Cur(Iterator[int]) {\n    fn next(self) -> int? {\n        return None\n    }\n}\n",
+            "import Eq from std.cmp\nimport Iterator from std.iter\nimport Stringable from std.string\nstruct Cur(Iterator[int], Eq, Stringable) {\n    fn next(self) -> int? {\n        return None\n    }\n}\n",
             "Cur()",
             "-",
             "-",
@@ -422,7 +422,7 @@ fn intrinsic_grants_all_have_vm_arms() {
         r(RecvKind::Tuple, "", "(1, 2)", "-", "-", "-", "-", "-", "-"),
         r(
             RecvKind::Enum,
-            "enum En {\n    A\n    B\n}\n",
+            "import Eq from std.cmp\nimport Stringable from std.string\nenum En(Eq, Stringable) {\n    A\n    B\n}\n",
             "En.A",
             "-",
             "-",

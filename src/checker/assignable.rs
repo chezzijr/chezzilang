@@ -48,14 +48,12 @@ impl Checker {
     /// text, because the `Hashable` bound brings the `Eq` half.
     pub(super) fn key_ty_reject(&self, t: &Ty) -> Option<String> {
         if self.satisfies(t, "Hashable").is_err() {
-            // A type parameter has no `Eq` half of its own: its advice is the `Hashable` bound.
-            if !matches!(t, Ty::Param(_))
-                && let Some(why) = self.eq_bounds_unsatisfied(t)
-            {
+            // Only a failed `where` of an `eq`: a type with no listing gets the `Hashable` advice.
+            if let Some(why) = self.eq_where_bounds_unsatisfied(t) {
                 return Some(why);
             }
             let mut msg = format!(
-                "must implement Hashable (int, str, bool, a tuple of Hashable elements, or a struct/enum defining hash(self) -> int and eq(self, other: Self) -> bool), found {t}"
+                "must implement Hashable (int, str, bool, a tuple of Hashable elements, or a struct/enum that lists Hashable), found {t}"
             );
             if let Some(bad) = self.unhashable_tuple_elem(t) {
                 msg.push_str(&format!(": element {bad} is not Hashable"));

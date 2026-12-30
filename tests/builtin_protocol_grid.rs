@@ -344,7 +344,7 @@ fn sample(kind: RecvKind) -> Sample {
             ..plain
         },
         RecvKind::Struct => Sample {
-            prelude: "import Iterable, Iterator from std.iter\nstruct Cur(Iterable[int], Iterator[int]) {\n    fn next(self) -> int? {\n        return None\n    }\n    fn iter(self) -> Iterator[int] {\n        return [].iter()\n    }\n}\n",
+            prelude: "import std.cmp\nimport std.string\nimport Iterable, Iterator from std.iter\nstruct Cur(Iterable[int], Iterator[int], cmp.Eq, string.Stringable) {\n    fn next(self) -> int? {\n        return None\n    }\n    fn iter(self) -> Iterator[int] {\n        return [].iter()\n    }\n}\n",
             value: "Cur()",
             ..plain
         },
@@ -353,7 +353,7 @@ fn sample(kind: RecvKind) -> Sample {
             ..plain
         },
         RecvKind::Enum => Sample {
-            prelude: "enum En {\n    A\n    B\n}\n",
+            prelude: "import std.cmp\nimport std.string\nenum En(cmp.Eq, string.Stringable) {\n    A\n    B\n}\n",
             value: "En.A",
             ..plain
         },

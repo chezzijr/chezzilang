@@ -3,8 +3,9 @@
 # Text helpers are methods of `str` and need no import: `s.split(",", 1)`, `s.partition("=")`,
 # `s.capitalize()`, `s.is_digit()`, `s.center(20)`.
 
-# `Stringable` -- anything with `str(self) -> str`. A bound needs `import Stringable from std.string`;
-# interpolation (`"{x}"`) needs no import.
+# `Stringable` -- anything with `str(self) -> str`. A struct or enum lists it (`struct P(Stringable)`)
+# and needs no `str`: without one, `x.str()` is `"{x}"`. `print` and `"{x}"` show every value, listed or
+# not. A list or a bound needs `import Stringable from std.string`; interpolation needs no import.
 protocol Stringable {
     # Render the value as a string.
     fn str(self) -> str

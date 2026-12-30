@@ -1679,7 +1679,7 @@ fn generic_fn_value_pinned_by_sibling_at_coalesce_join() {
 /// without a call and must still reject. Every set cell rejects `Hashable` first (no fn is Hashable).
 #[test]
 fn generic_value_join_grid() {
-    let prelude = "import Add from std.ops\nstruct Bx[T](Add) {\n    v: T\n    fn add(self, other: Bx[T]) -> Bx[T] {\n        return other\n    }\n}\nfn g[T](x: T) -> T {\n    return x\n}\nfn h[T](x: T) -> T {\n    return x\n}\nfn inc(x: int) -> int {\n    return x + 1\n}\nfn main() {\n    o: (fn(int) -> int)? = ?inc\n    c := true\n    d := false\n    k := 1\n";
+    let prelude = "import Eq from std.cmp\nimport Add from std.ops\nstruct Bx[T](Add, Eq) {\n    v: T\n    fn add(self, other: Bx[T]) -> Bx[T] {\n        return other\n    }\n}\nfn g[T](x: T) -> T {\n    return x\n}\nfn h[T](x: T) -> T {\n    return x\n}\nfn inc(x: int) -> int {\n    return x + 1\n}\nfn main() {\n    o: (fn(int) -> int)? = ?inc\n    c := true\n    d := false\n    k := 1\n";
     // `{P}` is `(5)` in a pinning cell and empty in an `h` cell. `set` marks the Hashable cells.
     let joins: &[(&str, &str, bool)] = &[
         ("if", "f := if c: {A} else: {B}\n    print(f{P})\n", false),

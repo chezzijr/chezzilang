@@ -50,7 +50,8 @@ fn grid_programs(protocol: &str, s: &GridSample) -> Vec<(String, String, String,
         )],
         "Stringable" => vec![one(
             "Stringable",
-            "r := \"{a}\"",
+            // Not `"{a}"`, which shows every value.
+            "r := a.str()",
             "import Stringable from std.string\nfn f[T: Stringable](x: T) -> str {\n    return x.str()\n}\n",
             "f(a)",
             None,

@@ -1938,7 +1938,7 @@ fn a_schema_field_the_derive_cannot_handle_is_refused_at_the_field() {
 /// The variant names of `enum <name>` in `std/meta.chz`. A variant is a non-comment line inside the
 /// declaration's four-space indent; the declaration ends at the first line that is not indented.
 fn enum_variants(src: &str, name: &str) -> Vec<String> {
-    let header = format!("enum {name} {{");
+    let header = format!("enum {name}(Eq) {{");
     let mut out = Vec::new();
     let mut inside = false;
     for line in src.lines() {

@@ -171,11 +171,11 @@ const CELLS: &[(&str, &str, &str)] = &[
     ),
     // Syntax and operators mean the BUILTIN, whatever the module declares: the user's `Eq`,
     // `Range`, `Error`, `Hashable`, `Comparable` or `Stringable` shadows the name, never `==`,
-    // `a..b`, `!e`, a map key, `sort` or `print`. `==` still uses the exact-shape `eq` hook, which
-    // needs no listing.
+    // `a..b`, `!e`, a map key, `sort` or `print`. `==` still reads the std `Eq`,
+    // which the type lists by its module name.
     (
         "op-eq-under-user-Eq",
-        "protocol Eq {\n    fn zap(self) -> int\n}\nstruct P {\n    a: int\n    fn eq(self, other: P) -> bool {\n        return true\n    }\n}\nprint(P(1) == P(2))\n",
+        "import std.cmp\nprotocol Eq {\n    fn zap(self) -> int\n}\nstruct P(cmp.Eq) {\n    a: int\n    fn eq(self, other: P) -> bool {\n        return true\n    }\n}\nprint(P(1) == P(2))\n",
         "true\n",
     ),
     (

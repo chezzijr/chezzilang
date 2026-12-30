@@ -452,7 +452,7 @@ fn struct_copy_does_not_witness_a_user_protocol() {
 #[test]
 fn an_intrinsic_method_is_suggested_on_a_near_miss() {
     rejects_help(
-        "struct P {\n    x: int\n}\n\nfn main() {\n    p := P(1)\n    print(p.sttr())\n}\n",
+        "import Stringable from std.string\nstruct P(Stringable) {\n    x: int\n}\n\nfn main() {\n    p := P(1)\n    print(p.sttr())\n}\n",
         "type P has no method 'sttr'",
         "did you mean 'str'?",
     );

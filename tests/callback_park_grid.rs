@@ -517,7 +517,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "assert_text",
         fix: Fix::Walk,
-        prelude: "struct T(Stringable) {\n    n: int\n    fn str(self) -> str { return \"s{w()}\" }\n}",
+        prelude: "struct T(Eq, Stringable) {\n    n: int\n    fn str(self) -> str { return \"s{w()}\" }\n}",
         act: "assert [T(1)] == [T(2)]",
         out: "",
         fault: Some("assertion failed: [s7] == [s7]"),

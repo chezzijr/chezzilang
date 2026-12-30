@@ -1215,7 +1215,7 @@ fn self_keyword_cells() -> Vec<Cell> {
         ),
         (
             "value_enum",
-            "enum E {\n    A\n    B\n    fn other(self) -> E {\n        return Self.B\n    }\n}\nprint(E.A.other() == E.B)\n",
+            "import Eq from std.cmp\nenum E(Eq) {\n    A\n    B\n    fn other(self) -> E {\n        return Self.B\n    }\n}\nprint(E.A.other() == E.B)\n",
             "true",
         ),
         (

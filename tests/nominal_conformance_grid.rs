@@ -152,7 +152,7 @@ fn user_protocol_is_satisfied_only_when_listed() {
 }
 
 #[test]
-fn stringable_hook_needs_no_listing() {
+fn stringable_needs_the_list_and_the_hook_needs_it_too() {
     let mut bad = Vec::new();
     let import = "import Stringable from std.string\n";
     for kind in OWNERS {
@@ -160,25 +160,34 @@ fn stringable_hook_needs_no_listing() {
             let list = listed.then_some("Stringable");
             let decl = owner(kind, list, STRINGABLE_METHOD);
             let tag = format!("stringable_{kind}_listed{listed}");
-            // Every struct/enum is Stringable with nothing listed; an exact-shape `str` is the
-            // display hook whether or not the type also lists the protocol.
+            let want_bound = if listed {
+                Want::Ok("")
+            } else {
+                Want::Err("does not satisfy Stringable")
+            };
             run_cell(
                 &mut bad,
                 &format!("{tag}_bound"),
                 &bound_use(import, &decl, "Stringable", value(kind)),
-                Want::Ok(""),
+                want_bound,
             );
             run_cell(
                 &mut bad,
                 &format!("{tag}_value"),
                 &value_use(import, &decl, "Stringable", value(kind)),
-                Want::Ok(""),
+                want_bound,
             );
+            // `print` shows every value, by the hook only when the type lists the protocol.
+            let want_hook = if listed {
+                "HOOK\n"
+            } else {
+                default_display(kind)
+            };
             run_cell(
                 &mut bad,
                 &format!("{tag}_print"),
                 &hook_use(import, &decl, &bindings(kind), "print(x)\n"),
-                Want::Ok("HOOK\n"),
+                Want::Ok(want_hook),
             );
         }
     }
@@ -186,7 +195,7 @@ fn stringable_hook_needs_no_listing() {
 }
 
 #[test]
-fn eq_hook_needs_no_listing() {
+fn eq_needs_the_list_and_the_hook_needs_it_too() {
     let mut bad = Vec::new();
     let import = "import Eq from std.cmp\n";
     for kind in OWNERS {
@@ -194,25 +203,34 @@ fn eq_hook_needs_no_listing() {
             let list = listed.then_some("Eq");
             let decl = owner(kind, list, EQ_METHOD);
             let tag = format!("eq_{kind}_listed{listed}");
+            let want_bound = if listed {
+                Want::Ok("")
+            } else {
+                Want::Err("does not satisfy Eq")
+            };
             run_cell(
                 &mut bad,
                 &format!("{tag}_bound"),
                 &bound_use(import, &decl, "Eq", value(kind)),
-                Want::Ok(""),
+                want_bound,
             );
             run_cell(
                 &mut bad,
                 &format!("{tag}_value"),
                 &value_use(import, &decl, "Eq", value(kind)),
-                Want::Ok(""),
+                want_bound,
             );
-            // `x` and `y` carry different fields, so structural `==` is false; an exact-shape `eq`
-            // is the hook with nothing listed, prints and answers true.
+            // `x` and `y` carry different fields; the `eq` of a listing type prints and answers true.
+            let want_hook = if listed {
+                Want::Ok("EQHOOK\ntrue\n")
+            } else {
+                Want::Err("does not list Eq")
+            };
             run_cell(
                 &mut bad,
                 &format!("{tag}_eq"),
                 &hook_use(import, &decl, &bindings(kind), "print(x == y)\n"),
-                Want::Ok("EQHOOK\ntrue\n"),
+                want_hook,
             );
         }
     }

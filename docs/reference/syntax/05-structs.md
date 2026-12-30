@@ -59,8 +59,8 @@ struct P(Stringable) {
 - A method may have a `where` bound of its own. `struct Box[T](Comparable)` with
   `fn compare(self, other: Box[T]) -> int where T: Comparable` is legal, and `Box[X]` is `Comparable` only when `X` is
   ([conditional methods](06-generics.md#conditional-methods-and-conformance)).
-- **`Eq` and `Stringable` are free:** without a list, every struct and enum has `==` by fields and a default display. An
-  `eq(self, other: Self) -> bool` or a `str(self) -> str` that you write replaces it, listed or not.
+- **`Eq`, `Stringable`, `Hashable` and `Comparable` need no method:** the type gets it from its fields. A method that you write
+  replaces it. A type that does not list `Eq` has no `==`. `print(p)` and `"{p}"` work for every type.
 
 ### A struct is a reference
 
@@ -98,12 +98,13 @@ print(p, q)               # P(x=1, tag='hi') P(x=99, tag='hi')
 
 ### Methods that a type has without writing them
 
-A type also has the methods of the std protocols that it satisfies: `(5).str()` is `"5"`, `P(1).eq(P(1))` is `true`.
+A type also has the methods of the std protocols that it satisfies: `(5).str()` is `"5"`, `P(1).eq(P(1))` is `true` for a
+`struct P(Eq)`.
 
 - These are `str`, `eq`, `hash`, `compare`, the operator methods (`add`, `neg`, `index`, `set_index`, `slice`, `contains`, …),
   `iter`, `as_path` (`PathLike`) and `as_bytes` (`BytesLike`).
-- Every struct and enum has `str` and `eq`. `hash()` and `compare()` exist only on a type that lists `Hashable` or
-  `Comparable`. A struct that lists one and writes no method gets it from its fields.
+- A struct or enum has `eq`, `str`, `hash` and `compare` only when it lists `Eq`, `Stringable`, `Hashable` and `Comparable`.
+  With no method written, it gets it from its fields or payloads.
 - A built-in type has the methods in [this table](../spec/03-semantics-and-conversions.md#built-in-types-have-the-protocol-methods),
   and never satisfies a protocol of yours.
 - With a data field `str: int`, `p.str` reads the field and `p.str()` still calls the method. A field that holds a function

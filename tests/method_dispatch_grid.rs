@@ -12,7 +12,7 @@ use chezzi::vm::heap::Obj;
 
 const CONC: &str =
     "import std.concurrency\nimport Atomic, AtomicInt, RwShared, Shared from std.concurrency\n";
-const DECLS: &str = "import Eq from std.cmp\nimport Sized from std.collections\nstruct P {\n    x: int\n    f: fn(int) -> int\n    fn get(self) -> int {\n        return self.x\n    }\n}\nenum E {\n    A\n    B\n    fn name(self) -> str {\n        return \"e\"\n    }\n}\nfn dbl(x: int) -> int {\n    return x * 2\n}\nfn noop() {}\nfn ho() -> int? {\n    return ?1\n}\nfn hr() -> int!str {\n    return ?1\n}\nimport Iterator from std.iter\nfn gen() -> Iterator[int] {\n    yield 1\n    yield 2\n}\nfn probe_origin() -> Location? {\n    return \"x\".origin()\n}\nfn probe_defaults() -> bool {\n    return (1).ne(2) and \"\".is_empty()\n}\n";
+const DECLS: &str = "import Eq from std.cmp\nimport Sized from std.collections\nstruct P(Eq) {\n    x: int\n    f: fn(int) -> int\n    fn get(self) -> int {\n        return self.x\n    }\n}\nenum E(Eq) {\n    A\n    B\n    fn name(self) -> str {\n        return \"e\"\n    }\n}\nfn dbl(x: int) -> int {\n    return x * 2\n}\nfn noop() {}\nfn ho() -> int? {\n    return ?1\n}\nfn hr() -> int!str {\n    return ?1\n}\nimport Iterator from std.iter\nfn gen() -> Iterator[int] {\n    yield 1\n    yield 2\n}\nfn probe_origin() -> Location? {\n    return \"x\".origin()\n}\nfn probe_defaults() -> bool {\n    return (1).ne(2) and \"\".is_empty()\n}\n";
 
 /// The kind of an `Obj`, by the name its cells use. Every variant is named; the inline scalars
 /// (`int`, `float`, `bool`, `None`) have no `Obj` and are listed in [`KINDS`] beside these.

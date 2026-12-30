@@ -717,16 +717,8 @@ fn iter_call_failures() -> Vec<String> {
 fn eq_failures() -> Vec<String> {
     let mut bad = Vec::new();
     let user = |operand: &str| {
-        // `Eq` is listed only when the operand is named `other`: a wrong name is a declaration
-        // error for `Eq`, while `MyEq` declares `operand` itself.
-        let eq = if operand == "other" { ", Eq" } else { "" };
-        let import = if operand == "other" {
-            "import Eq from std.cmp\n"
-        } else {
-            ""
-        };
         format!(
-            "{import}protocol MyEq {{\n    fn eq(self, {operand}: Self) -> bool\n}}\nstruct P(MyEq{eq}) {{\n    v: int\n    fn eq(self, {operand}: P) -> bool {{\n        return true\n    }}\n}}\nfn f[T: MyEq](a: T, b: T) -> bool {{\n    return a.eq(b)\n}}\nprint(f(P(1), P(2)), P(1) == P(2))\n"
+            "import Eq from std.cmp\nprotocol MyEq {{\n    fn eq(self, {operand}: Self) -> bool\n}}\nstruct P(MyEq, Eq) {{\n    v: int\n    fn eq(self, {operand}: P) -> bool {{\n        return true\n    }}\n}}\nfn f[T: MyEq](a: T, b: T) -> bool {{\n    return a.eq(b)\n}}\nprint(f(P(1), P(2)), P(1) == P(2))\n"
         )
     };
     for (row, src, want) in [
@@ -751,14 +743,14 @@ fn eq_failures() -> Vec<String> {
     }
     // `StructuralEq` (D5): a payload reaches a generic `Atomic[T]` only through the sealed bound.
     // A type with the `eq` hook does not satisfy it. A type whose `eq` is not the hook does, and
-    // then `==` and `cas` give the same answer.
+    // then `==` (which its `Hashable` brings) and `cas` give the same answer.
     for (kind, decl, one, two) in [
         ("struct", "struct P{LIST} {\n    v: int\n", "P(1)", "P(2)"),
         ("enum", "enum P{LIST} {\n    A(int)\n", "P.A(1)", "P.A(2)"),
     ] {
         for (shape, sig, hook, listed) in [
             ("conforming", "fn eq(self, other: P) -> bool", true, true),
-            // A listing is optional: the exact-shape method is the hook without `(Eq)`.
+            // `Hashable` brings `Eq`, so the exact-shape method is the hook through it too.
             (
                 "conforming_unlisted",
                 "fn eq(self, other: P) -> bool",
@@ -776,15 +768,16 @@ fn eq_failures() -> Vec<String> {
             ("wrongtype", "fn eq(self, o: int) -> bool", false, false),
             ("generic", "fn eq[U](self, other: U) -> bool", false, false),
         ] {
-            // `eq` is the hook when its parameter TYPES match `Eq.eq` (a listing is optional); the
-            // other shapes leave it an ordinary method and stay structurally equal.
-            let list = if listed { "(Eq)" } else { "" };
-            let head = decl.replace("{LIST}", list);
-            let eq_import = if listed {
-                "import Eq from std.cmp\n"
-            } else {
-                ""
-            };
+            // `eq` is the hook when its parameter TYPES match `Eq.eq`; the other shapes leave it an
+            // ordinary method and stay structurally equal.
+            let list = if listed { "(Eq)" } else { "(Hashable)" };
+            let head = decl.replace("{LIST}", list)
+                + if listed {
+                    ""
+                } else {
+                    "    fn hash(self) -> int {\n        return 1\n    }\n"
+                };
+            let eq_import = "import Eq, Hashable from std.cmp\n";
             let src = format!(
                 "import Atomic, StructuralEq from std.concurrency\n{eq_import}{head}    {sig} {{\n        return true\n    }}\n}}\nfn mk[T: StructuralEq](v: T) -> Atomic[T] {{\n    return Atomic(v)\n}}\na := mk({one})\nprint(a.load() == {two}, a.cas({two}, {two}))\n"
             );
@@ -821,7 +814,7 @@ fn conditional_hook_failures(hook: &Hook) -> Vec<String> {
             .sum();
         let (imports, rest) = src.split_at(imports_len);
         format!(
-            "{imports}struct N {{\n    w: int\n}}\n{}",
+            "{imports}import std.cmp\nstruct N(cmp.Eq) {{\n    w: int\n}}\n{}",
             rest.replace("X(1)", "X(N(1))")
                 .replace("X(2)", "X(N(2))")
                 .replace("X.A(1)", "X.A(N(1))")

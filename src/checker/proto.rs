@@ -186,7 +186,7 @@ impl Checker {
         let kind = Self::intrinsic_recv_kind(ty).filter(|k| *k != RecvKind::Protocol)?;
         let row = INTRINSIC_PROTO_METHODS
             .iter()
-            .filter(|(_, k)| *k == kind)
+            .filter(|(protocol, k)| *k == kind && self.has_row_listing(ty, protocol))
             .find_map(|(protocol, _)| {
                 let pinfo = self.protocol_shape(protocol)?;
                 let (_, sig) = pinfo.methods.iter().find(|(n, _)| n == method)?;
@@ -198,10 +198,22 @@ impl Checker {
         self.default_method(ty, method).or(row)
     }
 
+    /// Whether `ty` may use its kind's row for `protocol`. The `Eq` and `Stringable` rows of the kinds
+    /// `Struct` and `Enum` are for the types that list the protocol; every other row needs no list.
+    fn has_row_listing(&self, ty: &Ty, protocol: &str) -> bool {
+        let declared = matches!(
+            Self::intrinsic_recv_kind(ty),
+            Some(RecvKind::Struct | RecvKind::Enum)
+        );
+        !declared
+            || !matches!(protocol, "Eq" | "Stringable")
+            || self.declares_protocol(ty, protocol)
+    }
+
     /// The DEFAULT named `method` that `ty` inherits, if any: a bodied protocol method. Gated on
-    /// the declaration's LIST (`Self` through its bound, a builtin through its std list), never on
-    /// a free `Eq`/`Stringable` grant. A parameterized protocol's default is spelled in the
-    /// listing's arguments (`struct IB(Box[int])` ⇒ `describe` returns `int`).
+    /// the declaration's LIST (`Self` through its bound, a builtin through its std list). A
+    /// parameterized protocol's default is spelled in the listing's arguments (`struct IB(Box[int])`
+    /// ⇒ `describe` returns `int`).
     pub(super) fn default_method(&self, ty: &Ty, method: &str) -> Option<FnSig> {
         self.inherited_default(ty, method)
             .find_map(|(protocol, pinfo, sig)| {
@@ -243,8 +255,7 @@ impl Checker {
 
     /// Does `ty` INHERIT `protocol`'s defaults: does it list the protocol (a user struct/enum by
     /// name, a type param through its bound, a protocol value through an embed), or is it a builtin
-    /// whose std declaration lists it? A free `Eq`/`Stringable` grant is NOT a listing, so it never
-    /// brings a default (plan 2's rule: only a listing type inherits).
+    /// whose std declaration lists it? Only a listing type inherits (plan 2's rule).
     pub(super) fn inherits_default(&self, ty: &Ty, protocol: &str) -> bool {
         let is_user_decl = match ty {
             Ty::Struct(k, _) => self

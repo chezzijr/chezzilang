@@ -618,7 +618,7 @@ fn iter_idempotent_on_generator_and_cursor() {
 /// An `Iterator[T]` slot takes a type that lists `Iterator[T]`, and nothing else.
 #[test]
 fn an_iterator_slot_takes_only_a_type_that_lists_it() {
-    let up = "import Iterable, Iterator from std.iter\nstruct Up(Iterator[int]) {\n    n: int\n    fn next(self) -> int? {\n        return None\n    }\n}\nstruct Bare {\n    n: int\n    fn next(self) -> int? {\n        return None\n    }\n}\nstruct Two(Iterable[str], Iterator[int]) {\n    n: int\n    fn next(self) -> int? {\n        return None\n    }\n    fn iter(self) -> Iterator[str] {\n        return [\"a\"].iter()\n    }\n}\nfn g[S: Iterator[int]](s: S) {}\n";
+    let up = "import Eq from std.cmp\nimport Iterable, Iterator from std.iter\nstruct Up(Iterator[int], Eq) {\n    n: int\n    fn next(self) -> int? {\n        return None\n    }\n}\nstruct Bare(Eq) {\n    n: int\n    fn next(self) -> int? {\n        return None\n    }\n}\nstruct Two(Iterable[str], Iterator[int], Eq) {\n    n: int\n    fn next(self) -> int? {\n        return None\n    }\n    fn iter(self) -> Iterator[str] {\n        return [\"a\"].iter()\n    }\n}\nfn g[S: Iterator[int]](s: S) {}\n";
     ok(&format!(
         "{up}x: Iterator[int] = Up(0)\nprint(x == Up(0))\ng(Up(0))\n"
     ));
@@ -1752,7 +1752,7 @@ fn enum_method_missing_rejected() {
 #[test]
 fn enum_method_returns_new_variant_ok() {
     ok(
-        "enum Sw {\n    On\n    Off\n    fn flip(self) -> Sw {\n        match self {\n            Sw.On { return Sw.Off }\n            Sw.Off { return Sw.On }\n        }\n    }\n}\nfn main() {\n    s := Sw.On\n    print(s.flip().flip() == s)\n}\nmain()\n",
+        "import Eq from std.cmp\nenum Sw(Eq) {\n    On\n    Off\n    fn flip(self) -> Sw {\n        match self {\n            Sw.On { return Sw.Off }\n            Sw.Off { return Sw.On }\n        }\n    }\n}\nfn main() {\n    s := Sw.On\n    print(s.flip().flip() == s)\n}\nmain()\n",
     );
 }
 
@@ -1773,7 +1773,7 @@ fn enum_str_satisfies_stringable_ok() {
 #[test]
 fn enum_add_bound_into_generic_fn_ok() {
     ok(
-        "import Add from std.ops\nenum Money(Add) {\n    Cents(int)\n    fn add(self, other: Money) -> Money {\n        match self {\n            Money.Cents(a) {\n                match other {\n                    Money.Cents(b) { return Money.Cents(a + b) }\n                }\n            }\n        }\n    }\n}\nfn twice[T: Add](x: T) -> T {\n    return x + x\n}\nfn main() {\n    m := twice(Money.Cents(3))\n    print(m.add(m) == Money.Cents(12))\n}\nmain()\n",
+        "import Eq from std.cmp\nimport Add from std.ops\nenum Money(Add, Eq) {\n    Cents(int)\n    fn add(self, other: Money) -> Money {\n        match self {\n            Money.Cents(a) {\n                match other {\n                    Money.Cents(b) { return Money.Cents(a + b) }\n                }\n            }\n        }\n    }\n}\nfn twice[T: Add](x: T) -> T {\n    return x + x\n}\nfn main() {\n    m := twice(Money.Cents(3))\n    print(m.add(m) == Money.Cents(12))\n}\nmain()\n",
     );
 }
 
