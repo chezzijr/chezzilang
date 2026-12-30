@@ -1,0 +1,11 @@
+# A C variadic function. Stable Rust can call one but cannot define one, so Rust is not in this part.
+import std.ffi
+
+extern "demo" {
+    fn sum_variadic(kinds: str, ...) -> float
+}
+
+p := ffi.alloc(1)
+print(sum_variadic("ldbsp", 1, 2.5, true, "four", p))
+print(sum_variadic(""))
+ffi.free(p)

@@ -1,0 +1,218 @@
+# Uses every function of `std.ffi` and every type that crosses to C, against one library.
+# `tests/ffi_languages_grid.rs` builds the library (`demo` in chezzi.toml) from each language in turn.
+import std.ffi
+import ptr, owned_str, float32 from std.ffi
+import int8, int16, int32, int64, uint8, uint16, uint32, uint64 from std.ffi
+import std.time
+
+struct Vec2 {
+    x: float32
+    y: float32
+}
+
+struct Mixed {
+    id: int32
+    w: float
+}
+
+struct Big {
+    a: Vec2
+    b: Vec2
+    m: Mixed
+    tag: int8
+}
+
+extern "demo" {
+    fn id_int8(x: int8) -> int8
+    fn id_int16(x: int16) -> int16
+    fn id_int32(x: int32) -> int32
+    fn id_int64(x: int64) -> int64
+    fn id_uint8(x: uint8) -> uint8
+    fn id_uint16(x: uint16) -> uint16
+    fn id_uint32(x: uint32) -> uint32
+    fn id_uint64(x: uint64) -> uint64
+    fn id_float32(x: float32) -> float32
+    fn id_float(x: float) -> float
+    fn not_bool(x: bool) -> bool
+    fn id_int(x: int) -> int
+    fn many(a: int8, b: float32, c: int64, d: float, e: int16, f: int32, g: int64, h: int64, i: int64, j: float32) -> float
+
+    fn all_new() -> ptr
+    fn all_free(a: ptr)
+    fn all_field(a: ptr, i: int32) -> ptr
+    fn all_eq(a: ptr, b: ptr) -> bool
+
+    fn vec2_add(a: Vec2, b: Vec2) -> Vec2
+    fn mixed_twice(m: Mixed) -> Mixed
+    fn big_swap(b: Big) -> Big
+
+    fn str_static() -> str
+    fn str_null() -> str?
+    fn str_owned(s: str) -> owned_str
+    fn str_owned_null() -> owned_str?
+    fn str_len(s: str) -> int
+
+    fn fill(p: ptr, n: int)
+    fn sum_bytes(p: ptr, n: int) -> int
+
+    fn apply(x: int, f: fn(int) -> int) -> int
+    fn apply_mixed(f: fn(int8, float32, bool, str, ptr) -> float, p: ptr) -> float
+    fn sort_int32(p: ptr, n: int, cmp: fn(int32, int32) -> int32)
+    fn store_callback(f: fn(int) -> int)
+    fn fire(x: int) -> int
+
+    fn fail_with(e: int32) -> int32
+    fn pipe_open(fds: ptr) -> int32
+    fn pipe_send(fd: int32, byte: uint8) -> int32
+    fn pipe_take(fd: int32) -> int32
+    fn pipe_close(fd: int32)
+
+    fn list_new() -> ptr
+    fn list_push(l: ptr, x: int64)
+    fn list_sum(l: ptr) -> int64
+    fn list_free(l: ptr)
+}
+
+print("scalars")
+print(id_int8(ffi.INT8_MIN), id_int8(ffi.INT8_MAX), id_uint8(ffi.UINT8_MAX))
+print(id_int16(ffi.INT16_MIN), id_int16(ffi.INT16_MAX), id_uint16(ffi.UINT16_MAX))
+print(id_int32(ffi.INT32_MIN), id_int32(ffi.INT32_MAX), id_uint32(ffi.UINT32_MAX))
+print(id_int64(ffi.INT64_MIN), id_int64(ffi.INT64_MAX), id_uint64(ffi.UINT64_MAX))
+print(id_float32(ffi.FLT_MAX) == ffi.FLT_MAX, id_float32(0.1), id_float(0.1))
+print(not_bool(true), not_bool(false), id_int(-9))
+print(many(1, 2.0, 3, 4.0, 5, 6, 7, 8, 9, 10.0))
+
+print("casts")
+print(id_int8(ffi.cast_int8(300)), id_int16(ffi.cast_int16(40000)), id_int32(ffi.cast_int32(1 << 31)))
+print(id_uint8(ffi.cast_uint8(-1)), id_uint16(ffi.cast_uint16(-1)), id_uint32(ffi.cast_uint32(-1)))
+print(id_int64(ffi.cast_int64(-1)), id_uint64(ffi.cast_uint64(-1)), id_float32(ffi.cast_float32(1e39)))
+wide := [300][0]
+print(recover: id_int8(wide))
+
+print("load at an offset")
+a := all_new()
+print(ffi.load_int8_at(a, 0), ffi.load_int16_at(a, 2), ffi.load_int32_at(a, 4), ffi.load_int64_at(a, 8))
+print(ffi.load_uint8_at(a, 16), ffi.load_uint16_at(a, 18), ffi.load_uint32_at(a, 20), ffi.load_uint64_at(a, 24))
+print(ffi.load_float32_at(a, 32), ffi.load_float_at(a, 40), ffi.load_bool_at(a, 48), ffi.load_ptr_at(a, 56) == a)
+print(ffi.load_str_at(ffi.load_ptr_at(a, 64), 1), ffi.load_int_at(a, 72))
+
+print("load")
+print(ffi.load_int8(all_field(a, 0)), ffi.load_int16(all_field(a, 1)))
+print(ffi.load_int32(all_field(a, 2)), ffi.load_int64(all_field(a, 3)))
+print(ffi.load_uint8(all_field(a, 4)), ffi.load_uint16(all_field(a, 5)))
+print(ffi.load_uint32(all_field(a, 6)), ffi.load_uint64(all_field(a, 7)))
+print(ffi.load_float32(all_field(a, 8)), ffi.load_float(all_field(a, 9)), ffi.load_bool(all_field(a, 10)))
+print(ffi.load_ptr(all_field(a, 11)) == a, ffi.load_str(ffi.load_ptr(all_field(a, 12))), ffi.load_int(all_field(a, 13)))
+
+print("store at an offset")
+b := ffi.alloc_zeroed(80)
+print(all_eq(a, b))
+ffi.store_int8_at(b, 0, ffi.INT8_MIN)
+ffi.store_int16_at(b, 2, ffi.INT16_MIN)
+ffi.store_int32_at(b, 4, ffi.INT32_MIN)
+ffi.store_int64_at(b, 8, ffi.INT64_MIN)
+ffi.store_uint8_at(b, 16, ffi.UINT8_MAX)
+ffi.store_uint16_at(b, 18, ffi.UINT16_MAX)
+ffi.store_uint32_at(b, 20, ffi.UINT32_MAX)
+ffi.store_uint64_at(b, 24, ffi.UINT64_MAX)
+ffi.store_float32_at(b, 32, 0.5)
+ffi.store_float_at(b, 40, 0.1)
+ffi.store_bool_at(b, 48, true)
+ffi.store_ptr_at(b, 56, a)
+ffi.store_ptr_at(b, 64, ffi.load_ptr_at(a, 64))
+print(all_eq(a, b))
+ffi.store_int_at(b, 72, -7)
+print(all_eq(a, b))
+
+print("store")
+c := ffi.alloc_zeroed(80)
+ffi.store_int8(all_field(c, 0), ffi.INT8_MIN)
+ffi.store_int16(all_field(c, 1), ffi.INT16_MIN)
+ffi.store_int32(all_field(c, 2), ffi.INT32_MIN)
+ffi.store_int64(all_field(c, 3), ffi.INT64_MIN)
+ffi.store_uint8(all_field(c, 4), ffi.UINT8_MAX)
+ffi.store_uint16(all_field(c, 5), ffi.UINT16_MAX)
+ffi.store_uint32(all_field(c, 6), ffi.UINT32_MAX)
+ffi.store_uint64(all_field(c, 7), ffi.UINT64_MAX)
+ffi.store_float32(all_field(c, 8), 0.5)
+ffi.store_float(all_field(c, 9), 0.1)
+ffi.store_bool(all_field(c, 10), true)
+ffi.store_ptr(all_field(c, 11), a)
+ffi.store_ptr(all_field(c, 12), ffi.load_ptr(all_field(a, 12)))
+print(all_eq(a, c))
+ffi.store_int(all_field(c, 13), -7)
+print(all_eq(a, c))
+ffi.free(b)
+ffi.free(c)
+all_free(a)
+
+print("bytes")
+buf := ffi.alloc(4)
+fill(buf, 4)
+print(ffi.load_bytes(buf, 4), ffi.load_bytes_at(buf, 2, 2))
+ffi.store_bytes(buf, b"\x01\x00\x02\x03")
+ffi.store_bytes_at(buf, 2, b"\xff\xfe")
+print(sum_bytes(buf, 4))
+ffi.free(buf)
+print(recover: ffi.load_int(ffi.null()))
+
+print("structs by value")
+print(vec2_add(Vec2(1.5, 2.0), Vec2(0.25, -1.0)))
+print(mixed_twice(Mixed(-21, 0.5)))
+print(big_swap(Big(Vec2(1.0, 2.0), Vec2(3.0, 4.0), Mixed(5, 6.5), 7)))
+
+print("strings")
+print(str_static(), str_null(), str_owned("çopy"), str_owned_null(), str_len("héllo"))
+
+print("callbacks")
+base := 100
+print(apply(5, fn(x: int) -> int: x * x + base))
+probe := ffi.alloc(1)
+print(apply_mixed(fn(i: int, f: float, t: bool, s: str, p: ptr) -> float {
+    print(i, f, t, s, p == probe)
+    return 2.5
+}, probe))
+ffi.free(probe)
+nums := ffi.alloc(16)
+unsorted := [3, -1, 4, 1]
+for i in 0..4 { ffi.store_int32_at(nums, i * 4, unsorted[i]) }
+sort_int32(nums, 4, fn(x: int, y: int) -> int: x - y)
+print([ffi.load_int32_at(nums, i * 4) for i in 0..4])
+ffi.free(nums)
+print(recover: apply(1, fn(x: int) -> int: x / (x - 1)))
+h := ffi.pin(fn(x: int) -> int: x + base)
+store_callback(h)
+print(fire(1), fire(2))
+ffi.unpin(h)
+
+print("errno")
+print(fail_with(9), ffi.errno())
+_ := id_int(1)
+print(ffi.errno())
+
+print("fd")
+fds := ffi.alloc(8)
+print(pipe_open(fds))
+r, w := (ffi.load_int32(fds), ffi.load_int32_at(fds, 4))
+ffi.free(fds)
+print(ffi.wait_writable(w), ffi.wait_readable(r, ?10))
+parallel {
+    spawn {
+        ffi.wait_readable(r, ?5000).unwrap()
+        print("took", pipe_take(r))
+    }
+    spawn {
+        time.sleep_ms(10)
+        print("send")
+        _ := pipe_send(w, 200)
+    }
+}
+pipe_close(r)
+pipe_close(w)
+
+print("a value of the library behind a handle")
+l := list_new()
+print(l == ffi.null(), ffi.is_null(l), ffi.is_null(ffi.null()))
+for i in 1..=1000 { list_push(l, i) }
+print(list_sum(l))
+list_free(l)

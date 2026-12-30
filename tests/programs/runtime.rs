@@ -23,6 +23,8 @@ mod extern_watch_grid;
 mod fd_primitive_grid;
 #[path = "../ffi_c_types_grid.rs"]
 mod ffi_c_types_grid;
+#[path = "../ffi_languages_grid.rs"]
+mod ffi_languages_grid;
 #[path = "../ffi_stored_callback.rs"]
 mod ffi_stored_callback;
 #[path = "../ffi_width_range_grid.rs"]

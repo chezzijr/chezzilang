@@ -1,0 +1,5 @@
+[project]
+name = "ffi_languages"
+
+[libraries]
+demo = "libdemo.so"

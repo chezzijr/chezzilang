@@ -42,6 +42,24 @@ greet.macos = "native/libgreet.dylib"
   listed goes to `dlopen` as written.
 - Only the `extern` blocks of this package see the mapping. Another package calls your Chezzi functions, not your `.so`.
 
+**A library in another language.** Any language that can export C functions works the same way; C++ and Rust are tested
+(`tests/ffi_languages_grid.rs`). Its own types (`std::vector`, `Vec`, `String`) do not cross: export functions that take and
+return the C types below, and pass such a value as a [`ptr`](#opaque-handles-ptr).
+
+| | C++ | Rust |
+|---|---|---|
+| Export a function | `extern "C"` | `#[unsafe(no_mangle)] pub extern "C" fn` |
+| A struct that crosses, or whose memory you load | plain fields | `#[repr(C)]` |
+| Build | `c++ -shared -fPIC` | `crate-type = ["cdylib"]` |
+| An error inside the function | catch every exception | catch a panic (`catch_unwind`) |
+| An `owned_str` result | `strdup` | `strdup`, not `CString::into_raw` |
+
+- Without `extern "C"` in C++, or without `no_mangle` in Rust, the name is not there: `symbol 'f' not found in '…'`. Rust with
+  `no_mangle` but without `extern "C"` loads, and a call is undefined behaviour.
+- An exception or a panic that leaves the function ends the process with SIGABRT. `recover` does not catch it.
+- Free a value with a function of the library that made it.
+- Stable Rust cannot define a variadic (`...`) function.
+
 ### Marshalling
 
 | Chezzi | C | Notes |
