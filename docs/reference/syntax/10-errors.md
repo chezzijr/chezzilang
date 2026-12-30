@@ -98,8 +98,10 @@ match e.origin() {
 }
 ```
 
-- For a value it is the place of the first `!x`. A `?`, a later `!e` of the same value and a `recover` keep it, so a value
-  that is made once and returned as an error from two places names the first.
+- For a value it is the place of the first `!x`. A `?`, a later `!e` of the same error and a `recover` keep it. A struct or
+  an enum value that is made once and returned as an error from two places names the first.
+- Each `!x` of a `str` that is not an error yet makes a new error: with `MSG := "bad"`, each `return !MSG` has its own place,
+  and `MSG` itself has none.
 - For a caught fault it is the place that an uncaught fault prints. A fault inside a standard library function, such as an
   overflow in `AtomicInt.add`, has the place of your call.
 - It is `None` for a value that never became an error, and for an `!x` or a `panic` inside the standard library, also the one

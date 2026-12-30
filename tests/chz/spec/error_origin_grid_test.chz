@@ -338,3 +338,77 @@ test "one error value with no data raised twice keeps its first line" {
     # Another value of the type has no line of its own yet.
     assert Gone().origin() == None and CodeErr.A.origin() == None
 }
+
+# A `str` has no identity: each `!x` of one that has no origin yet is a new error with its own line,
+# however the two raises came by the same text.
+shared_msg := "bad input"
+
+fn global_a() -> int! {
+    return !shared_msg
+}
+
+fn global_b() -> int! {
+    return !shared_msg
+}
+
+fn char_a(s: str) -> int! {
+    return !s[0]
+}
+
+fn char_b(s: str) -> int! {
+    return !s[0]
+}
+
+fn text() -> str {
+    return "boom"
+}
+
+fn call_a() -> int! {
+    return !text()
+}
+
+fn call_b() -> int! {
+    return !text()
+}
+
+fn literal_a() -> int! {
+    return !"boom"
+}
+
+fn literal_b() -> int! {
+    return !"boom"
+}
+
+fn reraise(r: int!) -> int! {
+    match r {
+        ?v { return ?v }
+        !e { return !e }
+    }
+}
+
+test "each raise of one global str names its own line" {
+    assert [raised_at(global_a()), raised_at(global_b())] == [?347, ?351]
+}
+
+test "each raise of one character names its own line" {
+    assert [raised_at(char_a("xyz")), raised_at(char_b("xyz"))] == [?355, ?359]
+}
+
+test "each raise of one returned str names its own line" {
+    assert [raised_at(call_a()), raised_at(call_b())] == [?367, ?371]
+}
+
+test "a raise leaves the str it was given without an origin" {
+    _ := global_a()
+    e: Error = shared_msg
+    assert e.origin() == None, "never raised: {e.origin()}"
+}
+
+test "each raise of an equal literal names its own line" {
+    assert [raised_at(literal_a()), raised_at(literal_b())] == [?375, ?379]
+}
+
+test "a second raise of a caught str keeps the first line" {
+    assert raised_at(reraise(global_a())) == ?347
+    assert raised_at(reraise(reraise(char_b("xyz")))) == ?359
+}

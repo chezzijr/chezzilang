@@ -3,6 +3,7 @@
 
 use super::block::Cut;
 use super::*;
+use crate::base::op::Origin;
 
 /// TICKET-246 — one of the three boxes that render what they hold, borrowed from a heap object.
 /// [`Vm::display_box`] is its only renderer.
@@ -551,7 +552,7 @@ impl Vm {
         variant: &str,
         variant_id: u32,
         argc: usize,
-        origin: bool,
+        origin: Origin,
         span: Span,
     ) -> Result<(), RuntimeError> {
         let at = self.stack.len() - argc;
@@ -568,7 +569,7 @@ impl Vm {
         variant: &str,
         variant_id: u32,
         payload: Fields,
-        origin: bool,
+        origin: Origin,
         span: Span,
     ) -> Result<Value, RuntimeError> {
         if let Some(def) = self.program.variants_by_id.get(variant_id as usize)
@@ -583,8 +584,11 @@ impl Vm {
                 span,
             ));
         }
-        if origin && let Some(first) = payload.get(0) {
-            self.stamp_err_span(first, span);
+        if origin != Origin::None
+            && let Some(first) = payload.get(0)
+        {
+            let raised = Fields::from_slice(&[self.raised_payload(first, origin, span)]);
+            return self.build_enum(variant, variant_id, raised, Origin::None, span);
         }
         Ok(Value::obj(self.heap.alloc_shared(
             Obj::Enum {

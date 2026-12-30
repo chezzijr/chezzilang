@@ -6,6 +6,7 @@ use super::*;
 use crate::base::builtin::Builtin;
 use crate::base::builtin_method::NativeStatic;
 use crate::base::hooks::Hook;
+use crate::base::op::{Literal, Origin};
 
 /// What a drain's source steps by ([`Vm::drain_source`]).
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -106,6 +107,30 @@ impl Vm {
         {
             self.heap.set_err_span(mh, sp);
         }
+    }
+
+    /// The payload of an `!v` at `sp`, stamped. A `str` has no identity and one object serves many sites
+    /// (a literal, a character), so a shared `str` with no stamp is copied and the copy gets it. A `str`
+    /// that has one is a raised error already and stays, as does any other value.
+    pub(super) fn raised_payload(&mut self, v: Value, origin: Origin, sp: Span) -> Value {
+        let stamped = |vm: &mut Self, v| {
+            vm.stamp_err_span(v, sp);
+            v
+        };
+        match origin {
+            Origin::None => return v,
+            Origin::Own => return stamped(self, v),
+            Origin::Shared => {}
+        }
+        let raised = v.as_obj().is_some_and(|h| self.heap.err_span(h).is_some());
+        if raised || self.program.file_is_std(sp.source_file()) {
+            return v;
+        }
+        let v = match self.str_of(v).map(super::chzstr::ChzStr::from) {
+            Some(copy) => Value::obj(self.heap.alloc(Obj::Str(copy))),
+            None => v,
+        };
+        stamped(self, v)
     }
 
     /// The origin a `panic(msg)` re-raise should use: the stamp `msg` carries, if any, else `span`
@@ -220,22 +245,26 @@ impl Vm {
         }
     }
 
-    /// `Op::ConstStr`: the literal's interned heap value. One `Obj::Str` per site, reused on every
-    /// later push (strings are immutable and have no identity operator); the cached handle is
-    /// GC-rooted. The key is the literal's own `String` (one per op site, stable in the
-    /// `Arc<Program>`), not its data pointer: every empty `String` shares one dangling pointer, and
-    /// a handle shared across sites would share its stamped error origin too.
-    pub(super) fn const_str(&mut self, s: &String) -> Value {
-        let key = std::ptr::from_ref(s) as usize;
-        let h = match self.str_intern.get(&key) {
-            Some(&h) => h,
-            None => {
-                let h = self.heap.alloc(Obj::Str(s.as_str().into()));
-                self.str_intern.insert(key, h);
-                h
-            }
+    /// `Op::ConstStr`: the run's one string of literal `n` (`Program::literals`), made at its first push. A
+    /// literal of one ASCII character is that character's shared string, but a raised literal has a string of
+    /// its own, stamped here. No other code may stamp or change a string that came from here
+    /// ([`Vm::raised_payload`] copies it).
+    pub(super) fn const_str(&mut self, n: u32) -> Value {
+        let n = n as usize;
+        if let Some(h) = self.literals.get(n) {
+            return Value::obj(h);
+        }
+        let program = Arc::clone(&self.program);
+        let Literal { text, raised_at } = &program.literals[n];
+        let h = match (raised_at, text.as_bytes()) {
+            (None, &[b]) => self.alloc_char(b as char).as_gcref(),
+            _ => self.heap.alloc(Obj::Str((&**text).into())),
         };
-        Value::obj(h)
+        // Before the fill: another worker reads the string as soon as the slot has it.
+        if let Some(at) = raised_at {
+            self.stamp_err_span(Value::obj(h), *at);
+        }
+        Value::obj(self.literals.fill(n, h))
     }
 
     /// The items a cursor or a built-in collection gives, by stepping a cursor to its end: the
