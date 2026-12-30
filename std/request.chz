@@ -48,6 +48,7 @@ import Fd from std._fd
 import std._fdio
 import std._request
 import std.cmp
+import Eq from std.cmp
 import std.crypto
 import std.encoding
 import std.io
@@ -58,7 +59,7 @@ import std.time
 _MAX_BODY: const int = 67108864
 
 # The response to an HTTP request.
-struct ClientResponse {
+struct ClientResponse(Eq) {
     # HTTP status code
     status: int
     # raw response body bytes
