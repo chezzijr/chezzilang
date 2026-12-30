@@ -1,0 +1,415 @@
+# tests/chz/spec/packed_list_test.chz — a list of `bool` or of `()` acts as a list of any other type, and
+# goes on doing so after an item of another type goes in.
+
+import Iterable from std.iter
+import std.json
+
+# One row per operation, one column per list. Each operation gets a fresh list.
+KINDS := ["bool", "unit", "bool then int", "bool then str"]
+
+fn make(kind: str) -> List[Any] {
+    xs: List[Any] = []
+    if kind == "unit" {
+        for _ in 0..3 { xs.push(()) }
+        return xs
+    }
+    xs.push(true)
+    xs.push(false)
+    match kind {
+        "bool then int" { xs.push(3) }
+        "bool then str" { xs.push("s") }
+        _ { xs.push(true) }
+    }
+    return xs
+}
+
+# An item that keeps the list as it is: of the type it began with.
+fn same(kind: str) -> Any {
+    if kind == "unit" { return () }
+    return false
+}
+
+fn row(op: fn(List[Any], Any) -> str) -> List[str] {
+    return [op(make(k), same(k)) for k in KINDS]
+}
+
+test "push" {
+    got := row(fn(xs: List[Any], v: Any) -> str {
+        xs.push(v)
+        return "{xs} {xs.len()}"
+    })
+    assert got == ["[true, false, true, false] 4", "[(), (), (), ()] 4", "[true, false, 3, false] 4", "[true, false, 's', false] 4"]
+}
+
+test "push of another type" {
+    got := row(fn(xs: List[Any], v: Any) -> str {
+        xs.push(1.5)
+        xs.push(v)
+        return "{xs} {xs.len()}"
+    })
+    assert got == ["[true, false, true, 1.5, false] 5", "[(), (), (), 1.5, ()] 5", "[true, false, 3, 1.5, false] 5", "[true, false, 's', 1.5, false] 5"]
+}
+
+test "insert" {
+    got := row(fn(xs: List[Any], v: Any) -> str {
+        xs.insert(0, v)
+        xs.insert(-1, v)
+        xs.insert(99, v)
+        return "{xs}"
+    })
+    assert got == ["[false, true, false, false, true, false]", "[(), (), (), (), (), ()]", "[false, true, false, false, 3, false]", "[false, true, false, false, 's', false]"]
+}
+
+test "insert of another type" {
+    got := row(fn(xs: List[Any], _v: Any) -> str {
+        xs.insert(1, 7)
+        return "{xs}"
+    })
+    assert got == ["[true, 7, false, true]", "[(), 7, (), ()]", "[true, 7, false, 3]", "[true, 7, false, 's']"]
+}
+
+test "pop" {
+    got := row(fn(xs: List[Any], _v: Any) -> str {
+        a := xs.pop()
+        return "{a} {xs} {xs.pop()} {xs.pop()} {xs.pop()} {xs}"
+    })
+    assert got == [
+        "true [true, false] false true None []",
+        "() [(), ()] () () None []",
+        "3 [true, false] false true None []",
+        "s [true, false] false true None []",
+    ]
+}
+
+test "remove" {
+    got := row(fn(xs: List[Any], _v: Any) -> str {
+        a := xs.remove(0)
+        b := xs.remove(-1)
+        return "{a} {b} {xs} {xs.try_remove(5)} {xs.try_remove(0)} {xs}"
+    })
+    assert got == ["true true [false] None false []", "() () [()] None () []", "true 3 [false] None false []", "true s [false] None false []"]
+}
+
+test "index" {
+    got := row(fn(xs: List[Any], _v: Any) -> str { return "{xs[0]} {xs[1]} {xs[2]} {xs[-1]} {xs[-3]} {xs.get(2)} {xs.get(3)} {xs.first()} {xs.last()}" })
+    assert got == ["true false true true true true None true true", "() () () () () () None () ()", "true false 3 3 true 3 None true 3", "true false s s true s None true s"]
+}
+
+test "index past the end" {
+    for kind in KINDS {
+        xs := make(kind)
+        for i in [3, 10, -4] {
+            r := recover { xs[i] }
+            assert "{r}" == "!index {i} out of bounds (len 3)"
+            s := recover { xs[i] = same(kind) }
+            assert "{s}" == "!index {i} out of bounds (len 3)"
+            assert not xs.set(i, same(kind))
+        }
+    }
+}
+
+test "set" {
+    got := row(fn(xs: List[Any], v: Any) -> str {
+        xs[0] = v
+        xs[-1] = v
+        assert xs.set(1, v)
+        return "{xs}"
+    })
+    assert got == ["[false, false, false]", "[(), (), ()]", "[false, false, false]", "[false, false, false]"]
+}
+
+test "set of another type" {
+    got := row(fn(xs: List[Any], _v: Any) -> str {
+        xs[1] = 9
+        assert xs.set(-1, "z")
+        return "{xs}"
+    })
+    assert got == ["[true, 9, 'z']", "[(), 9, 'z']", "[true, 9, 'z']", "[true, 9, 'z']"]
+}
+
+test "slice" {
+    got := row(fn(xs: List[Any], v: Any) -> str {
+        s := xs[1..]
+        s.push(v)
+        return "{s} {xs[..-1]} {xs[5..]} {xs}"
+    })
+    assert got == [
+        "[false, true, false] [true, false] [] [true, false, true]",
+        "[(), (), ()] [(), ()] [] [(), (), ()]",
+        "[false, 3, false] [true, false] [] [true, false, 3]",
+        "[false, 's', false] [true, false] [] [true, false, 's']",
+    ]
+}
+
+test "concat and extend" {
+    got := row(fn(xs: List[Any], v: Any) -> str {
+        tail: List[Any] = [v, 4]
+        both := xs + tail
+        xs.extend(xs)
+        return "{both} {xs.concat([v])}"
+    })
+    assert got == [
+        "[true, false, true, false, 4] [true, false, true, true, false, true, false]",
+        "[(), (), (), (), 4] [(), (), (), (), (), (), ()]",
+        "[true, false, 3, false, 4] [true, false, 3, true, false, 3, false]",
+        "[true, false, 's', false, 4] [true, false, 's', true, false, 's', false]",
+    ]
+}
+
+test "repeat, copy, reverse" {
+    got := row(fn(xs: List[Any], v: Any) -> str {
+        twice := xs.repeat(2)
+        twice.push(v)
+        c := xs.copy()
+        c.reverse()
+        c.push(0)
+        return "{twice} {c} {xs.reversed()} {xs} {xs.repeat(0)}"
+    })
+    assert got == [
+        "[true, false, true, true, false, true, false] [true, false, true, 0] [true, false, true] [true, false, true] []",
+        "[(), (), (), (), (), (), ()] [(), (), (), 0] [(), (), ()] [(), (), ()] []",
+        "[true, false, 3, true, false, 3, false] [3, false, true, 0] [3, false, true] [true, false, 3] []",
+        "[true, false, 's', true, false, 's', false] ['s', false, true, 0] ['s', false, true] [true, false, 's'] []",
+    ]
+}
+
+test "for" {
+    got := row(fn(xs: List[Any], _v: Any) -> str {
+        out := ""
+        for x in xs { out += "{x};" }
+        return out
+    })
+    assert got == ["true;false;true;", "();();();", "true;false;3;", "true;false;s;"]
+}
+
+test "a for loop sees a change of the list" {
+    got := row(fn(xs: List[Any], _v: Any) -> str {
+        out := ""
+        for x in xs {
+            if out == "" { xs[2] = 8 }
+            out += "{x};"
+        }
+        return out
+    })
+    assert got == ["true;false;8;", "();();8;", "true;false;8;", "true;false;8;"]
+}
+
+test "map, filter, fold" {
+    got := row(fn(xs: List[Any], _v: Any) -> str {
+        m := xs.map(fn(x: Any) -> str { return "<{x}>" })
+        f := xs.filter(fn(x: Any) -> bool { return "{x}" != "false" })
+        d := xs.drop_while(fn(x: Any) -> bool { return "{x}" == "true" })
+        n := xs.fold(0, fn(a: int, x: Any) -> int { return a + "{x}".len() })
+        b := xs.map(fn(x: Any) -> bool { return "{x}" == "false" })
+        u := xs.map(fn(_x: Any) { return })
+        return "{m} {f} {d} {n} {b} {u}"
+    })
+    assert got == [
+        "['<true>', '<false>', '<true>'] [true, true] [false, true] 13 [false, true, false] [(), (), ()]",
+        "['<()>', '<()>', '<()>'] [(), (), ()] [(), (), ()] 6 [false, false, false] [(), (), ()]",
+        "['<true>', '<false>', '<3>'] [true, 3] [false, 3] 10 [false, true, false] [(), (), ()]",
+        "['<true>', '<false>', '<s>'] [true, 's'] [false, 's'] 10 [false, true, false] [(), (), ()]",
+    ]
+}
+
+test "json" {
+    got := row(fn(xs: List[Any], _v: Any) -> str { return json.encode(xs) })
+    assert got == ["[true,false,true]", "[null,null,null]", "[true,false,3]", "[true,false,\"s\"]"]
+    back := json.parse("[true, false]")
+    match back {
+        ?j { assert json.stringify(j) == "[true,false]" }
+        !e { assert false, e.error() }
+    }
+}
+
+test "chunk and windows" {
+    got := row(fn(xs: List[Any], _v: Any) -> str { return "{xs.chunk(2)} {xs.windows(2)}" })
+    assert got == [
+        "[[true, false], [true]] [[true, false], [false, true]]",
+        "[[(), ()], [()]] [[(), ()], [(), ()]]",
+        "[[true, false], [3]] [[true, false], [false, 3]]",
+        "[[true, false], ['s']] [[true, false], [false, 's']]",
+    ]
+}
+
+test "an empty list takes any type again" {
+    got := row(fn(xs: List[Any], v: Any) -> str {
+        while xs.len() > 0 { _ := xs.pop() }
+        xs.push(5)
+        a := "{xs}"
+        _ := xs.pop()
+        xs.push(v)
+        xs.push(v)
+        b := "{xs}"
+        while xs.len() > 0 { _ := xs.pop() }
+        xs.push(())
+        xs.push(true)
+        return "{a} {b} {xs}"
+    })
+    assert got == ["[5] [false, false] [(), true]", "[5] [(), ()] [(), true]", "[5] [false, false] [(), true]", "[5] [false, false] [(), true]"]
+}
+
+test "equality, order and in" {
+    a := [true, false, true]
+    b := [true, false]
+    b.push(true)
+    assert a == b
+    b[0] = false
+    assert a != b
+    assert b < a
+    assert false in a
+    assert not (false in [true, true])
+    assert a.index_of(false) == 1
+    assert a.contains(true)
+    assert a.unique() == [true, false]
+    assert [true, true, false].dedup() == [true, false]
+    assert [(), ()] == [(), ()]
+    assert [(), ()] != [()]
+    assert () in [()]
+    # The same items in a list that held another type.
+    w := make("bool")
+    w[0] = 1
+    w[0] = true
+    assert "{w}" == "{a}"
+}
+
+test "sort" {
+    a := [true, false, true, false]
+    a.sort()
+    assert a == [false, false, true, true]
+    a.sort_by(fn(x: bool, y: bool) -> int { return y.compare(x) })
+    assert a == [true, true, false, false]
+    a.sort_by_key(fn(x: bool) -> bool { return x })
+    assert a == [false, false, true, true]
+    assert "{a.min()} {a.max()} {a.min_by(fn(x: bool) -> bool { return not x })}" == "false true true"
+    ns := [4, 1, 3, 2]
+    ns.sort_by_key(fn(n: int) -> bool { return n % 2 == 0 })
+    assert ns == [1, 3, 4, 2]
+}
+
+test "hash of a tuple that holds the items" {
+    a := [true, false, true]
+    m: Map[(bool, bool, bool), str] = {}
+    m[(a[0], a[1], a[2])] = "x"
+    assert m[(true, false, true)] == "x"
+    u := [(), ()]
+    n: Map[((), bool), str] = {}
+    n[(u[1], a[0])] = "y"
+    assert n[((), true)] == "y"
+    assert Set.from_iter(a) == {true, false}
+    assert Set.from_iter(u).len() == 1
+}
+
+fn one[T](v: T) -> List[T] {
+    xs: List[T] = []
+    xs.push(v)
+    return xs
+}
+
+test "generic code" {
+    a := one(true)
+    a.push(false)
+    assert "{a} {one(())} {one(1)}" == "[true, false] [()] [1]"
+    assert List.from_iter({true}) == [true]
+    assert List.from_iter(a) == [true, false]
+}
+
+fn count_true(xs: List[bool]) -> int {
+    n := 0
+    for x in xs {
+        if x { n += 1 }
+    }
+    return n
+}
+
+fn flip(xs: List[bool]) {
+    i := 0
+    while i < xs.len() {
+        xs[i] = not xs[i]
+        i += 1
+    }
+}
+
+fn steps[S: Iterable[T], T](xs: S) -> int {
+    n := 0
+    for _ in xs { n += 1 }
+    return n
+}
+
+fn put(xs: List[Any], i: int, v: Any) {
+    xs[i] = v
+}
+
+# Long enough loops to run compiled.
+test "a hot loop" {
+    xs := [true].repeat(5000)
+    for k in 0..5000 {
+        if k % 3 == 0 { xs[k] = false }
+    }
+    assert count_true(xs) == 3333
+    for _ in 0..5 { flip(xs) }
+    assert count_true(xs) == 1667
+    assert steps(xs) == 5000
+    assert steps([()].repeat(5000)) == 5000
+    ys: List[Any] = []
+    for _ in 0..5000 { ys.push(true) }
+    for i in 0..5000 { put(ys, i, i % 2 == 0) }
+    put(ys, 4000, "x")
+    for i in 0..3000 { put(ys, i, false) }
+    assert "{ys[2999]} {ys[3000]} {ys[4000]} {ys[4001]} {ys.len()}" == "false true x false 5000"
+}
+
+test "a repeat that needs too much memory" {
+    r := recover { [()].repeat(4611686018427387904) }
+    assert "{r}" == "!list repeat capacity overflow"
+    s := recover { [true, false].repeat(4611686018427387904) }
+    assert "{s}" == "!list repeat capacity overflow"
+}
+
+# Two tasks that write different items do not race, whatever they write: no write is lost.
+fn fill(xs: List[Any], start: int, end: int, v: Any) {
+    i := start
+    while i < end {
+        xs[i] = v
+        i += 1
+    }
+}
+
+test "tasks that set different items" {
+    for first in KINDS[..2] {
+        for _ in 0..30 {
+            xs: List[Any] = []
+            for _ in 0..20000 { xs.push(same(first)) }
+            parallel {
+                spawn fill(xs, 0, 19000, true)
+                spawn fill(xs, 19000, 19500, "text {first}")
+                spawn fill(xs, 19500, 20000, 4)
+            }
+            n := 0
+            for x in xs {
+                if "{x}" == "true" { n += 1 }
+            }
+            assert n == 19000
+            assert "{xs[18999]} {xs[19000]} {xs[19499]} {xs[19500]} {xs[-1]}" == "true text {first} text {first} 4 4"
+        }
+    }
+}
+
+test "every reader sees an item of another type" {
+    got := row(fn(xs: List[Any], v: Any) -> str {
+        xs[1] = "new"
+        ys := xs.copy()
+        zs := xs.repeat(2)
+        xs[1] = v
+        xs[0] = 2.5
+        ws := xs[..]
+        xs.reverse()
+        return "{ys} {zs[4]} {ws} {xs} {json.encode(ws[..2])} {ys + ws}"
+    })
+    assert got == [
+        "[true, 'new', true] new [2.5, false, true] [true, false, 2.5] [2.5,false] [true, 'new', true, 2.5, false, true]",
+        "[(), 'new', ()] new [2.5, (), ()] [(), (), 2.5] [2.5,null] [(), 'new', (), 2.5, (), ()]",
+        "[true, 'new', 3] new [2.5, false, 3] [3, false, 2.5] [2.5,false] [true, 'new', 3, 2.5, false, 3]",
+        "[true, 'new', 's'] new [2.5, false, 's'] ['s', false, 2.5] [2.5,false] [true, 'new', 's', 2.5, false, 's']",
+    ]
+}

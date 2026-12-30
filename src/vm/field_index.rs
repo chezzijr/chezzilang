@@ -12,15 +12,14 @@ use crate::slice::{Picked, norm_index};
 // another thread can shrink the buffer between two reads (M3.0a).
 
 #[inline]
-pub(super) fn list_at(items: &RVec<Value>, i: i64) -> Result<Value, usize> {
+pub(super) fn list_at(items: &Items, i: i64) -> Result<Value, usize> {
     let s = items.view();
     norm_index(i, s.len()).map(|i| s.get(i)).ok_or(s.len())
 }
 
 #[inline]
-pub(super) fn list_put(items: &RVec<Value>, i: i64, v: Value) -> Result<(), usize> {
-    let s = items.view();
-    norm_index(i, s.len()).map(|i| s.set(i, v)).ok_or(s.len())
+pub(super) fn list_put(heap: &Heap, items: &Items, i: i64, v: Value) -> Result<(), usize> {
+    items.set_at(heap, |len| norm_index(i, len), v)
 }
 
 #[inline]
@@ -792,9 +791,10 @@ impl Vm {
             };
             return bytearray_put(b, idx, byte).map_err(|len| self.bad_index(idx, len, span));
         }
-        match self.heap.write(h).get(h) {
+        let heap = self.heap.write(h);
+        match heap.get(h) {
             Obj::List(items) => {
-                list_put(items, idx, val).map_err(|len| self.bad_index(idx, len, span))
+                list_put(heap, items, idx, val).map_err(|len| self.bad_index(idx, len, span))
             }
             Obj::Str(_)
             | Obj::Bytes(_)

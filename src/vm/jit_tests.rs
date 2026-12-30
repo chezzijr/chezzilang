@@ -2501,6 +2501,45 @@ main()
     }
 }
 
+/// A list of `bool` holds one byte per item, and compiled code reads and writes that byte with no call.
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn bool_list_accesses_call_no_helper() {
+    for body in [
+        "if xs[i % 3] { t += 1 }",
+        "xs[i % 3] = i % 2 == 0",
+        "for x in xs { if x { t += 1 } }",
+        "t += xs.len()",
+    ] {
+        let src = |n: usize| {
+            format!(
+                "fn f(n: int, xs: List[bool]) -> int {{
+    t := 0
+    i := 0
+    while i < n {{
+        {body}
+        i += 1
+    }}
+    return t
+}}
+
+fn main() {{
+    xs := [true, false, true]
+    print(f({n}, xs), xs)
+}}
+
+main()
+"
+            )
+        };
+        assert_eq!(
+            access_calls(&src(100)),
+            access_calls(&src(1100)),
+            "{body} calls a helper in the loop"
+        );
+    }
+}
+
 /// A `for` over a list stays in compiled code and steps by plain loads: no deopt, and no helper call per
 /// step. A `for` over another collection calls the helper and does not deopt either.
 #[test]
@@ -3416,7 +3455,7 @@ fn a_callback_does_not_use_the_state_of_the_last_entry() {
     let proto = proto.expect("the callback");
     let home = GcRef(0);
     let f = Value::obj(vm.heap.alloc(Obj::Func { proto, home }));
-    let xs = Obj::List(RVec::from_slice(&[Value::int(7)]));
+    let xs = Obj::List(Items::from_slice(&[Value::int(7)]));
     let xs = Value::obj(vm.heap.alloc(xs));
     let mut jit = Jit::new(Arc::clone(vm.jit_shared.as_ref().expect("a run")));
     jit.entry(proto).expect("it compiles");

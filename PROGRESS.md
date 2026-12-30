@@ -20,7 +20,7 @@ change. What each part does is in its own document:
 | language | complete through M24: `{ }` blocks, `T?` / `T!E`, nominal protocols with default methods, a protocol that a built-in lists is a method of it (`xs.index(0)`), an override of a default runs through the protocol too, a protocol's type arguments inferred from the type's list in every position (2026-12-27), loops and list callbacks that read a collection live (2026-12-26), generics with local inference, `match`, closures, generators, macros and derives, a macro that rewrites the `fn` below it and can add bindings and functions next to it (`@timed`, `@cached`, 2026-12-29), packages | [`docs/reference/`](docs/reference/) |
 | std | files, processes, signals, TCP/UDP/Unix sockets, HTTP client and server, JSON and `Schema`, crypto, compression, time zones, logging; every byte stream is an `io.Reader` or an `io.Writer` (2026-12-26) | `chezzi docs std`, `chezzi docs std.<module>` |
 | concurrency | Go's model: one shared heap, an M:N scheduler, every wait parks its task, a deadlock ends the run, a cancel is a wake; `spawn` outside `parallel` is a daemon; `Executor` is plain Chezzi | [`docs/reference/concurrency/`](docs/reference/concurrency/) |
-| engine | one bytecode VM, the engine of record. The JIT (Cranelift) is on by default since 2026-12-08; ABI revision 5 | [`docs/design/jit-abi.md`](docs/design/jit-abi.md) |
+| engine | one bytecode VM, the engine of record. The JIT (Cranelift) is on by default since 2026-12-08; ABI revision 6 | [`docs/design/jit-abi.md`](docs/design/jit-abi.md) |
 | tools | `chezzi check`, `test` and `docs`; an LSP with completion, rename and auto-import; Neovim files | [`docs/README.md`](docs/README.md) |
 
 Test totals change with each ticket. Read the live counts from `cargo test` and
@@ -127,6 +127,9 @@ None is known (2026-12-28).
 
 Standing owner decision (2026-11-02): `benches/sched/extern_abs` may run slower than base (5-14% measured, accepted for
 that cell only); every other bench cell keeps the 10% gate.
+
+Standing owner decision (2026-12-30): the packed list layouts may cost more than +1% instructions on five benches: `for_range`
++3.9%, `map_remove` +1.4%, `defer` +1.3%, `hof` and `str` +1.2%.
 
 ## Lessons from past bug hunts
 

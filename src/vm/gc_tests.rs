@@ -1781,6 +1781,196 @@ main()";
     assert_eq!(run_capture_stress(src), "3 4\n2 2\n");
 }
 
+/// A value that holds no data is one object per run: 10,000 of each shape, all held in lists, need no
+/// more objects than 10 of each.
+#[test]
+fn values_with_no_data_share_one_object() {
+    let live_after = |n: usize| {
+        let src = format!(
+            "\
+struct Marker {{}}
+
+enum Color {{
+    Red
+    Green
+}}
+
+fn save(i: int) -> ! {{
+    if i < 0 {{ return !\"negative\" }}
+    return ?()
+}}
+
+nones: List[int?] = []
+oks: List[!] = []
+colors: List[Color] = []
+markers: List[Marker] = []
+
+fn main() {{
+    for i in 0..{n} {{
+        nones.push(None)
+        oks.push(save(i))
+        colors.push(Color.Red)
+        markers.push(Marker())
+    }}
+    print(nones.len(), oks.len(), colors.len(), markers.len())
+}}
+main()"
+        );
+        let (out, live) = run_with(&src, false);
+        assert_eq!(out.unwrap(), format!("{n} {n} {n} {n}\n"));
+        live
+    };
+    let (few, many) = (live_after(10), live_after(10_000));
+    assert!(
+        many <= few,
+        "{many} objects for 10,000 rounds, {few} for 10"
+    );
+}
+
+/// The run's shared objects are GC roots: each shape is made, dropped and made again with a collection
+/// at every step. An error with no data, which is not shared, lives as long as its line.
+#[test]
+fn shared_empty_values_survive_gc_stress() {
+    let src = "\
+struct Marker {}
+
+struct Gone(Error) {
+    fn error(self) -> str {
+        return \"gone\"
+    }
+}
+
+enum Color {
+    Red
+    Green
+}
+
+fn save() -> ! {
+    return ?()
+}
+
+fn fail() -> int!Gone {
+    return !Gone()
+}
+
+fn main() {
+    for _ in 0..3 {
+        n: int? = None
+        print(n, save(), Color.Red, Marker(), Gone())
+        junk := [\"1\", \"2\"]
+        match fail() {
+            ?_ { print(\"no error\") }
+            !e { print(e, e.origin() != None, junk.len()) }
+        }
+    }
+}
+main()";
+    let round = "None () Red Marker() Gone()\n";
+    let out = run_capture_stress(src);
+    assert_eq!(out, format!("{round}Gone() true 2\n").repeat(3));
+}
+
+/// Two handles on one heap make the same shared object.
+#[test]
+fn two_handles_share_one_empty_object() {
+    use crate::base::op::{TID_NONE, VID_NONE_VARIANT, VID_OK, VID_SOME};
+    let marker = |tid| Obj::Struct {
+        tid,
+        fields: Fields::from_slice(&[]),
+    };
+    let variant = |variant_id, payload: &[Value]| Obj::Enum {
+        variant_id,
+        payload: Fields::from_slice(payload),
+    };
+    let program = crate::vm::tests::empty_program();
+    let mut a = Heap::new();
+    // SAFETY: one thread uses both handles, and neither sweeps.
+    let mut b = unsafe { a.attach() };
+    let made = [&mut a, &mut b].map(|h| {
+        [
+            h.alloc_shared(marker(0), &program),
+            h.alloc_shared(marker(1), &program),
+            h.alloc_shared(variant(VID_NONE_VARIANT, &[]), &program),
+            h.alloc_shared(variant(VID_OK, &[Value::nil()]), &program),
+            h.alloc_shared(variant(VID_SOME, &[Value::nil()]), &program),
+        ]
+    });
+    assert_eq!(made[0], made[1]);
+    let mut distinct = made[0].to_vec();
+    distinct.dedup();
+    assert_eq!((distinct.len(), a.empty_roots().len()), (5, 5));
+
+    // A value with data, and a type with no id, get an object each.
+    assert_ne!(
+        a.alloc_shared(variant(VID_SOME, &[Value::int(1)]), &program),
+        a.alloc_shared(variant(VID_SOME, &[Value::int(1)]), &program)
+    );
+    assert_ne!(
+        a.alloc_shared(marker(TID_NONE), &program),
+        a.alloc_shared(marker(TID_NONE), &program)
+    );
+}
+
+/// An empty error is not shared, whether its `error` is its own or a protocol's default: `!x` stamps the
+/// object. Neither is the copy that a map keeps of it.
+#[test]
+fn an_empty_error_gets_an_object_each() {
+    let live_after = |n: usize| {
+        let src = format!(
+            "\
+import Hashable from std.cmp
+
+protocol Named {{
+    fn error(self) -> str {{
+        return \"named\"
+    }}
+}}
+
+struct Gone(Error) {{
+    fn error(self) -> str {{
+        return \"gone\"
+    }}
+}}
+
+struct Inherits(Named) {{}}
+
+enum Miss(Error) {{
+    NotFound
+    fn error(self) -> str {{
+        return \"miss\"
+    }}
+}}
+
+struct Key(Error, Hashable) {{
+    fn error(self) -> str {{
+        return \"key\"
+    }}
+}}
+
+a: List[Gone] = []
+b: List[Inherits] = []
+c: List[Miss] = []
+d: List[Map[Key, int]] = []
+
+fn main() {{
+    for i in 0..{n} {{
+        a.push(Gone())
+        b.push(Inherits())
+        c.push(Miss.NotFound)
+        d.push({{Key(): i}})
+    }}
+}}
+main()"
+        );
+        let (out, live) = run_with(&src, false);
+        assert_eq!(out.unwrap(), "");
+        live
+    };
+    // Per round: three errors, a map, and the map's copy of its key.
+    let grown = live_after(110) - live_after(10);
+    assert!(grown >= 500, "{grown} more objects for 100 more rounds");
+}
+
 /// M2.4 — a module's global slots live in an `RVec`: a global write is a slot store (no block
 /// retires), and the globals survive collections (gc-stress).
 #[test]
@@ -2285,6 +2475,140 @@ main()"
     );
 }
 
+/// Two threads set the items of one list by index, each its own half of the slots, so no two writes race:
+/// each reads back what it wrote last, whatever the other stores next to it. The values are fresh strs,
+/// numbers, `bool` and `()`, and the list starts as one of `bool` or of `()`, so the first set of another
+/// type makes the side table (`vm/items.rs`) while the other thread writes. Run under
+/// `CHEZZI_GC_STRESS=1` too.
+#[test]
+fn two_vms_set_disjoint_items_of_a_packed_list() {
+    const N: usize = 64;
+    const ROUNDS: u64 = 300;
+    for (item, start) in [("false", Value::bool(false)), ("()", Value::nil())] {
+        for round in 0..20u64 {
+            let src = format!("L: List[Any] = [{item} for _ in 0..{N}]\n\nfn main() {{}}\nmain()");
+            let collects = share_handle(
+                src,
+                &["L"],
+                2,
+                move |i, w, g| {
+                    let (l, sp) = (g[0], Span::RUNTIME);
+                    let mut mine: Vec<Option<String>> = vec![None; N];
+                    let mut collects = 0;
+                    let mut r = 0x9E37_79B9_7F4A_7C15u64 + 2 * round + i as u64;
+                    for k in 0..ROUNDS {
+                        w.gc_poll();
+                        r ^= r << 13;
+                        r ^= r >> 7;
+                        r ^= r << 17;
+                        let at = (r >> 20) as usize % (N / 2) * 2 + i;
+                        let v = match r % 5 {
+                            0 => Value::bool(true),
+                            1 => Value::nil(),
+                            2 => Value::int(k as i64),
+                            _ => w.alloc_str(format!("s{k}")),
+                        };
+                        mine[at] = Some(w.stringify(v, sp, 0).expect("a text"));
+                        let r = w.core_method(l, "set", &[Value::int(at as i64), v], sp);
+                        assert!(r.expect("a set") == Value::bool(true));
+                        if k % 16 == i as u64 {
+                            w.gc_collect();
+                            collects += 1;
+                        }
+                        for at in (i..N).step_by(2) {
+                            let got = w.heap.get(l).as_list().expect("a list").get(at);
+                            match &mine[at] {
+                                Some(want) => {
+                                    let got = w.stringify(got, sp, 0).expect("a text");
+                                    assert_eq!(&got, want, "item {at} in step {k}");
+                                }
+                                None => assert!(got == start, "item {at} in step {k}"),
+                            }
+                        }
+                    }
+                    collects
+                },
+                |_, _, results| results.iter().sum::<usize>(),
+            );
+            assert!(collects > 10, "{collects} collections ran");
+        }
+    }
+}
+
+/// Two threads push, set, remove and clear one list, so it changes between bytes, words and a count while
+/// each reads it and collections free the blocks it left. A racing write can be lost, but every read
+/// gives one of the items that were put in. Run under `CHEZZI_GC_STRESS=1` too.
+#[test]
+fn two_vms_race_on_the_layout_of_one_list() {
+    const OPS: u64 = 20_000;
+    let src = "L: List[Any] = []\n\nfn main() {}\nmain()".to_string();
+    let (garbage, collects) = share_handle(
+        src,
+        &["L"],
+        2,
+        |i, w, g| {
+            let (l, sp) = (g[0], Span::RUNTIME);
+            let (mut garbage, mut collects) = (0usize, 0usize);
+            let mut r = 0x9E37_79B9_7F4A_7C15u64 + i as u64;
+            for _ in 0..OPS {
+                w.gc_poll();
+                r ^= r << 13;
+                r ^= r >> 7;
+                r ^= r << 17;
+                let v = [
+                    Value::bool(true),
+                    Value::nil(),
+                    Value::int(41),
+                    Value::obj(l),
+                    w.alloc_str("ours".to_string()),
+                ][(r >> 9) as usize % 5];
+                match r % 16 {
+                    // Runs of one type, so that packed lists grow.
+                    0..=5 => {
+                        for _ in 0..20 {
+                            w.core_method(l, "push", &[v], sp).expect("a push");
+                        }
+                    }
+                    6 => drop(w.core_method(l, "insert", &[Value::int(1), v], sp)),
+                    7 => drop(w.core_method(l, "set", &[Value::int(0), v], sp)),
+                    8 => drop(w.core_method(l, "try_remove", &[Value::int(0)], sp)),
+                    9 => drop(w.core_method(l, "reverse", &[], sp)),
+                    10 => {
+                        while w.core_method(l, "len", &[], sp).expect("a len") != Value::int(0) {
+                            w.core_method(l, "pop", &[], sp).expect("a pop");
+                        }
+                    }
+                    11 => {
+                        w.gc_collect();
+                        collects += 1;
+                    }
+                    _ => {
+                        let items = w.heap.get(l).as_list().expect("a list").to_vec();
+                        garbage += (items.iter())
+                            .filter(|&&x| {
+                                let ours = x.as_bool() == Some(true) || x.is_nil();
+                                !(ours
+                                    || x == Value::int(41)
+                                    || x == Value::obj(l)
+                                    || x == Value::bool(false)
+                                    || matches!(x.as_obj().map(|h| w.heap.get(h)),
+                                        Some(Obj::Str(s)) if &**s == "ours"))
+                            })
+                            .count();
+                    }
+                }
+            }
+            (garbage, collects)
+        },
+        |_, _, results| {
+            let g = results.iter().map(|r| r.0).sum::<usize>();
+            (g, results.iter().map(|r| r.1).sum::<usize>())
+        },
+    );
+    assert!(collects > 100, "{collects} collections ran in the race");
+    assert_eq!(garbage, 0, "a read gave an item that no thread put in");
+}
+
 /// M3.0a C3 — a native that holds its host thread runs in the GC door, detached, so a stop does
 /// not wait for it. Thread A calls one (`Kind::HostWait`, the kind that holds its thread in every
 /// context; a `Kind::Blocking` native parks on the offload pool unless a host frame is under it)
@@ -2357,7 +2681,7 @@ main()"
                     // Junk that a freed slot of an unlinked str can be reused for.
                     for _ in 0..8 {
                         let j = w.alloc_str("junk".to_string());
-                        w.heap.alloc(Obj::List(RVec::from_slice(&[j])));
+                        w.heap.alloc(Obj::List(Items::from_slice(&[j])));
                     }
                     w.gc_collect();
                     collects += 1;
@@ -2412,7 +2736,7 @@ main()"
                     panic!("W is an Fd")
                 };
                 let core = Arc::clone(core);
-                let outer = w.heap.alloc(Obj::List(RVec::from_slice(&[
+                let outer = w.heap.alloc(Obj::List(Items::from_slice(&[
                     Value::obj(g[0]),
                     Value::int(0),
                 ])));
@@ -2452,7 +2776,7 @@ main()"
                         w.gc_poll();
                         let xs = w
                             .heap
-                            .alloc(Obj::List(RVec::from_slice(&[Value::int(p as i64 + 1); 3])));
+                            .alloc(Obj::List(Items::from_slice(&[Value::int(p as i64 + 1); 3])));
                         w.push(Value::obj(outer));
                         w.push(Value::int(1));
                         w.push(Value::obj(xs));

@@ -275,17 +275,42 @@ The compiler must carry the concrete `T` layout to construction; generic type ar
 
 This first experiment targets **memory and allocation count**. Its indexed reads allocate a detached struct, so a loop that reads every element may be slower. That outcome should be measured honestly rather than hidden by a custom benchmark that only appends and counts.
 
-## Idea: `List` and `Channel` storage by element type (not started)
+## Storage by element type: `List` and `Channel` (built 2026-12-30)
 
-The checker knows the element type, but the VM stores each element as one 8-byte `Value` (`src/vm/value.rs`). The peak RSS of the whole process with a list of 10 million items (2026-12-26, release build):
+A `List` picks how it stores its items from the items themselves, and changes when one does not fit (`src/vm/items.rs`, the layouts
+in [`jit-abi.md`](jit-abi.md) §6). A set by index never moves the list: a value that does not fit goes to a side table. The buffer of a channel that got only `()` is a count (`Buffer` in `src/vm/core.rs`).
+The compiler passes no type, so generic code gets the same storage. The language does not change.
 
-| list | peak RSS | bytes per item now | possible |
+Peak RSS of the whole process, 10 million items, release build (an empty program takes 23 MB):
+
+| program | before | now | bytes per item |
 | --- | ---: | ---: | ---: |
-| `List[()]` | 153 MB | 8 | 0 (a length only) |
-| `List[bool]` | 153 MB | 8 | 1 |
-| `List[int]` | 154 MB | 8 | 8 |
+| `List[bool]`, pushed one by one | 156 MB | 49 MB | 1 |
+| `List[()]` | 156 MB | 28 MB | 0 |
+| `Channel[()]`, sent and not received | 106 MB | 28 MB | 0 |
 
-Unlike `PackedList[T]`, this needs no new type and no copy semantics, because `()` and `bool` have no identity. `Channel[()]` could hold a count in place of a queue. Two things stand in the way: generic code is compiled once with the element type erased, so the list must carry its layout at run time, and the list code, the collector and the JIT read 8-byte slots. Measure the cost of the layout check on a `List[int]` loop first: it is the common case and gains nothing.
+A `List[int]` loop runs as many instructions as before (18.8 G against 18.9 G), and a sieve on a `List[bool]` takes 0.23 s
+against 0.30 s. A push of a `bool` or a `()` takes about 9% longer.
+
+Loops that got slower with the JIT on (accepted by the owner 2026-12-30). The first three call a helper for each item:
+
+| loop | before | now |
+| --- | ---: | ---: |
+| `xs[i] = ()` in a `List[()]`, 100 million times | 0.70 s | 4.05 s |
+| read `xs[i]` in a `List[()]` | 2.63 s | 5.64 s |
+| fill a `List[Any]` that started with `false` or `()` by index, then read it | 0.7 s | 2.9 s |
+| read and write `xs[i]` in a `List[bool]` | 1.64 s | 1.98 s |
+| read `xs[i]` in a `List[bool]` | 0.95 s | 1.08 s |
+
+The third one needs an element type that holds a bare `bool` or `()` and something else: `Any` or a protocol. A `T?` is not
+packed. The list leaves the slow state when it grows, or on `remove`, `sort` or `reverse`.
+
+A value with no data (`None`, `?()`, a variant with no payload, a struct with no fields) is one object per run, unless its type has
+an `error()` method or writes its own `eq`: 3 million of them in a list take 60 MB, before 190 MB. Go does the same with `runtime.zerobase`.
+
+Not built: `Map[K, ()]` with no value word. `Set[K]` is that table already (`src/vm/map_data.rs`), and 2 million int keys would save
+about 16 MB for a second entry layout in the VM and in compiled code. A local, an argument, a return value and a struct field stay
+one 8-byte word.
 
 ## Benchmarks and decision gate
 

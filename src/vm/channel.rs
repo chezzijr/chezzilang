@@ -30,10 +30,13 @@ impl Vm {
             Some(v) => self.alloc_enum("Result", "Ok", &[v]),
             None => {
                 let tid = self.struct_tid(&self.program.recv_error_key);
-                let e = self.heap.alloc(Obj::Struct {
-                    tid,
-                    fields: Fields::from_vec(Vec::new()),
-                });
+                let e = self.heap.alloc_shared(
+                    Obj::Struct {
+                        tid,
+                        fields: Fields::from_vec(Vec::new()),
+                    },
+                    &self.program,
+                );
                 self.alloc_enum("Result", "Err", &[Value::obj(e)])
             }
         }
@@ -80,10 +83,13 @@ impl Vm {
                     SendOutcome::Closed => closed,
                     SendOutcome::Offered => unreachable!("a try_send publishes no offer"),
                 };
-                let e = self.heap.alloc(Obj::Enum {
-                    variant_id,
-                    payload: Fields::from_slice(&[]),
-                });
+                let e = self.heap.alloc_shared(
+                    Obj::Enum {
+                        variant_id,
+                        payload: Fields::from_slice(&[]),
+                    },
+                    &self.program,
+                );
                 Ok(self.alloc_enum("Result", "Err", &[Value::obj(e)]))
             }
             ChannelMethod::Recv => {

@@ -381,7 +381,7 @@ struct Open<'a> {
 
 /// The children left in an open container.
 enum Kids<'a> {
-    List(rvec::Iter<'a, Value>),
+    List(items::Iter<'a>),
     Tuple(std::slice::Iter<'a, Value>),
     Map(map_data::Iter<'a, MapEntry>),
     Struct(std::iter::Zip<std::slice::Iter<'a, String>, FieldsIter<'a>>),
@@ -530,10 +530,13 @@ impl Parser<'_, '_> {
     }
 
     fn json(&mut self, variant: J, payload: &[Value]) -> Value {
-        Value::obj(self.vm.heap.alloc(Obj::Enum {
-            variant_id: self.ids[variant as usize],
-            payload: Fields::from_slice(payload),
-        }))
+        Value::obj(self.vm.heap.alloc_shared(
+            Obj::Enum {
+                variant_id: self.ids[variant as usize],
+                payload: Fields::from_slice(payload),
+            },
+            &self.vm.program,
+        ))
     }
 
     fn array(&mut self, items: Vec<Value>) -> Value {

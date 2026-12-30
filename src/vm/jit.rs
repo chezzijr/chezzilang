@@ -1006,13 +1006,14 @@ fn ordered_cc(kind: crate::base::op::BinKind) -> Option<IntCC> {
     }
 }
 
-/// Encode an inline i64 as its `Value` word, `(n << 1) | 1` (`src/vm/value.rs`).
+/// Encode an inline i64 as its `Value` word, `(n << 1) | 1` (`src/vm/value.rs`), written so that it is
+/// one `lea` on x86-64.
 fn encode_int(
     bcx: &mut FunctionBuilder<'_>,
     n: cranelift_codegen::ir::Value,
 ) -> cranelift_codegen::ir::Value {
-    let shifted = bcx.ins().ishl_imm_s(n, 1);
-    bcx.ins().bor_imm_s(shifted, 1)
+    let twice = bcx.ins().iadd(n, n);
+    bcx.ins().iadd_imm_s(twice, 1)
 }
 
 /// Encode `n`, plus a "wide result" flag for a value outside the inline `±2^62` range. The

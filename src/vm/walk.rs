@@ -729,7 +729,7 @@ impl Vm {
         self.stack
             .extend([Value::obj(h), x, Value::int(start as i64), Value::int(0)]);
         if matches!(kind, Scan::Unique | Scan::Dedup) {
-            let out = self.heap.alloc(Obj::List(RVec::new()));
+            let out = self.heap.alloc(Obj::List(Items::new()));
             self.stack[at + 1] = Value::obj(out);
         }
         // A hook can mutate the list: scan a copy.

@@ -79,7 +79,7 @@ use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicPtr, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, RwLock};
 
-mod sealed {
+pub(super) mod sealed {
     pub trait Sealed {}
 }
 
@@ -101,6 +101,9 @@ pub trait Elem: Copy + sealed::Sealed {
     /// Whether a block of these elements has a count word after its [`Header`]: the number of its
     /// elements that are [`marked`](Elem::marked). Only a table's block has one ([`Numbered`]).
     const COUNTS_MARKED: bool = false;
+    /// The words between a block's [`Header`] and its first slot: that count, or the two of a packed
+    /// list (`vm/items.rs`).
+    const EXTRA_WORDS: usize = Self::COUNTS_MARKED as usize;
     /// Whether the count word counts this element.
     #[inline(always)]
     fn marked(&self) -> bool {
@@ -357,8 +360,9 @@ impl<T: Elem + std::fmt::Debug> std::fmt::Debug for RCell<T> {
 /// The header is 16 bytes (`u64` fields), so a block of two 8-byte slots is 32 bytes.
 #[repr(C)]
 pub(super) struct Header {
-    cap: u64,
-    len: AtomicU64,
+    /// A list's block keeps its layout in the top bits (`vm/items.rs`).
+    pub(super) cap: u64,
+    pub(super) len: AtomicU64,
 }
 
 impl Header {
@@ -380,17 +384,13 @@ impl Header {
 }
 
 /// The offset of slot 0 from the block's start (the same for every `cap`): the header and the count
-/// word of a block that has one ([`Elem::COUNTS_MARKED`]), padded to the slot's alignment. A constant, so a slot access in a debug
+/// word of a block that has one ([`Elem::EXTRA_WORDS`]), padded to the slot's alignment. A constant, so a slot access in a debug
 /// build does not run the layout math (it was most of a list op's time there).
 #[inline(always)]
-const fn data_offset<T: Elem>() -> usize {
+pub(super) const fn data_offset<T: Elem>() -> usize {
     const {
-        let count = if T::COUNTS_MARKED {
-            size_of::<AtomicU64>()
-        } else {
-            0
-        };
-        (size_of::<Header>() + count).next_multiple_of(align_of::<T::Slot>())
+        let extra = T::EXTRA_WORDS * size_of::<AtomicU64>();
+        (size_of::<Header>() + extra).next_multiple_of(align_of::<T::Slot>())
     }
 }
 
@@ -403,7 +403,7 @@ fn try_block_layout<T: Elem>(cap: usize) -> Option<Layout> {
 }
 
 /// The layout of a block that `alloc_block` allocated, so its size fits.
-fn block_layout<T: Elem>(cap: usize) -> Layout {
+pub(super) fn block_layout<T: Elem>(cap: usize) -> Layout {
     try_block_layout::<T>(cap).unwrap_or_else(|| capacity_overflow())
 }
 
@@ -484,7 +484,7 @@ pub(super) fn test_serial() -> std::sync::MutexGuard<'static, ()> {
 }
 
 /// A new block of `cap` zeroed slots, `len` 0, or [`AllocFailed`] (the one allocation path).
-fn try_alloc_block<T: Elem>(cap: usize) -> Result<*mut Header, AllocFailed> {
+pub(super) fn try_alloc_block<T: Elem>(cap: usize) -> Result<*mut Header, AllocFailed> {
     let layout = try_block_layout::<T>(cap).ok_or(AllocFailed)?;
     // SAFETY: `layout` has a non-zero size (the header is 16 bytes).
     let p = unsafe { alloc_zeroed(layout) }.cast::<Header>();
@@ -506,7 +506,7 @@ fn try_alloc_block<T: Elem>(cap: usize) -> Result<*mut Header, AllocFailed> {
 
 /// A new block of `cap` zeroed slots, `len` 0. A size past `isize::MAX` panics; a null
 /// allocation aborts, as for a `Vec`.
-fn alloc_block<T: Elem>(cap: usize) -> *mut Header {
+pub(super) fn alloc_block<T: Elem>(cap: usize) -> *mut Header {
     try_alloc_block::<T>(cap).unwrap_or_else(|AllocFailed| match try_block_layout::<T>(cap) {
         Some(layout) => handle_alloc_error(layout),
         None => capacity_overflow(),
@@ -518,7 +518,7 @@ fn alloc_block<T: Elem>(cap: usize) -> *mut Header {
 /// # Safety
 ///
 /// `ptr` and `layout` come from one `alloc_block`, and no reference to the block lives.
-unsafe fn free_block(ptr: NonNull<u8>, layout: Layout) {
+pub(super) unsafe fn free_block(ptr: NonNull<u8>, layout: Layout) {
     // SAFETY: the caller's contract.
     unsafe { dealloc(ptr.as_ptr(), layout) };
     #[cfg(test)]
@@ -561,7 +561,7 @@ unsafe fn marked_count<'a, T: Elem>(h: *mut Header) -> &'a AtomicU64 {
 ///
 /// As for [`slot`].
 #[inline(always)]
-unsafe fn load<T: Elem>(h: *mut Header, i: usize) -> T {
+pub(super) unsafe fn load<T: Elem>(h: *mut Header, i: usize) -> T {
     let () = T::FITS_SLOT;
     // SAFETY: the caller's contract.
     T::load(unsafe { slot::<T>(h, i) })
@@ -573,15 +573,52 @@ unsafe fn load<T: Elem>(h: *mut Header, i: usize) -> T {
 ///
 /// As for [`slot`].
 #[inline(always)]
-unsafe fn store<T: Elem>(h: *mut Header, i: usize, v: T) {
+pub(super) unsafe fn store<T: Elem>(h: *mut Header, i: usize, v: T) {
     let () = T::FITS_SLOT;
     // SAFETY: the caller's contract.
     T::store(unsafe { slot::<T>(h, i) }, v);
 }
 
+/// Copy slot `from` of `h` to slot `to`.
+///
+/// # Safety
+///
+/// As for [`slot`], for both.
+#[inline(always)]
+pub(super) unsafe fn copy_slot<T: Elem>(h: *mut Header, from: usize, to: usize) {
+    // SAFETY: the caller's contract.
+    unsafe { store(h, to, load::<T>(h, from)) };
+}
+
+/// Shift the elements from `i` on one slot right, which frees slot `i`.
+///
+/// # Safety
+///
+/// `h` is a live block of `T`s, and `len < cap`.
+#[inline(always)]
+pub(super) unsafe fn open_gap<T: Elem>(h: *mut Header, i: usize, len: usize) {
+    for k in (i..len).rev() {
+        // SAFETY: the caller's contract: `k + 1 <= len < cap`.
+        unsafe { copy_slot::<T>(h, k, k + 1) };
+    }
+}
+
+/// Shift the elements after `i` one slot left, over slot `i`.
+///
+/// # Safety
+///
+/// `h` is a live block of `T`s, and `len <= cap`.
+#[inline(always)]
+pub(super) unsafe fn close_gap<T: Elem>(h: *mut Header, i: usize, len: usize) {
+    for k in i + 1..len {
+        // SAFETY: the caller's contract: `k < len <= cap`.
+        unsafe { copy_slot::<T>(h, k, k - 1) };
+    }
+}
+
 /// Put the block `old` of `cap` slots, which no vec points to any more, on `heap`'s retire list,
 /// and charge its bytes to `heap` (once; see the module doc's pacing).
-fn retire<T: Elem>(heap: &Heap, old: *mut Header, cap: usize) {
+pub(super) fn retire<T: Elem>(heap: &Heap, old: *mut Header, cap: usize) {
     let ptr = NonNull::new(old.cast::<u8>()).expect("a retired block is not null");
     let layout = block_layout::<T>(cap);
     heap.retire_list().push(Retired {
@@ -705,7 +742,7 @@ impl Drop for RetireList {
 
 /// The capacity a grow from `cap` slots to at least `min_cap` allocates: twice `cap`, at least 4,
 /// clamped to [`max_cap`] (a `min_cap` past it still panics in `alloc_block`).
-fn grown_cap<T: Elem>(cap: usize, min_cap: usize) -> usize {
+pub(super) fn grown_cap<T: Elem>(cap: usize, min_cap: usize) -> usize {
     let doubled = cap.saturating_mul(2).min(max_cap::<T>());
     doubled.max(min_cap).max(4)
 }
@@ -984,40 +1021,6 @@ impl<T: Elem> RVec<T> {
         // SAFETY: `len - 1 < len <= cap` in the live block `h`.
         unsafe {
             let v = load(h, len - 1);
-            (*h).set_len(len - 1);
-            Some(v)
-        }
-    }
-
-    /// Insert `v` at `i`, shifting the tail right; an `i` past `len` inserts at `len`, as
-    /// Python's `insert` clamps (a caller clamps to the `len` it read, and another thread can
-    /// shrink the vec after that read). A grow retires the old block on `heap`.
-    pub fn insert(&self, heap: &Heap, i: usize, v: T) {
-        let (h, len) = self.reserve(heap, 1);
-        let i = i.min(len);
-        // SAFETY: every index is at most `len < cap` in the live block `h`.
-        unsafe {
-            for k in (i..len).rev() {
-                store(h, k + 1, load::<T>(h, k));
-            }
-            store(h, i, v);
-            (*h).set_len(len + 1);
-        }
-    }
-
-    /// Remove and return element `i`, shifting the tail left, or `None` when `i` is at or past
-    /// `len` (one snapshot answers both).
-    pub fn remove(&self, i: usize) -> Option<T> {
-        let (h, len, _) = self.snapshot();
-        if i >= len {
-            return None;
-        }
-        // SAFETY: every index is below `len <= cap` in the live block `h`.
-        unsafe {
-            let v = load(h, i);
-            for k in i + 1..len {
-                store(h, k - 1, load::<T>(h, k));
-            }
             (*h).set_len(len - 1);
             Some(v)
         }
@@ -1684,14 +1687,6 @@ mod tests {
         let mut w: Vec<i64> = Vec::new();
         v.extend_from_slice(&heap, &[1, 2, 3]);
         w.extend_from_slice(&[1, 2, 3]);
-        v.insert(&heap, 0, -9);
-        w.insert(0, -9);
-        v.insert(&heap, 4, 8);
-        w.insert(4, 8);
-        assert_eq!(v.remove(1), Some(w.remove(1)));
-        assert_eq!(v.remove(4), None, "past len");
-        v.insert(&heap, 9, 5);
-        w.insert(4, 5);
         v.set(0, 7);
         w[0] = 7;
         assert_eq!(v.pop(), w.pop());
@@ -1716,9 +1711,8 @@ mod tests {
         let v: RVec<u8> = RVec::from_slice(b"ab");
         v.extend_from_slice(&heap, b"cdef");
         v.set(0, b'z');
-        v.insert(&heap, 1, b'-');
         assert_eq!(v.pop(), Some(b'f'));
-        assert_eq!(v.to_vec(), b"z-bcde");
+        assert_eq!(v.to_vec(), b"zbcde");
         heap.sweep();
     }
 

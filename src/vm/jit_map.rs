@@ -11,6 +11,7 @@ use super::*;
 use crate::base::builtin_method::{ListMethod, MapMethod, SetMethod};
 use crate::base::method_table::{MethodEntry, MethodId, MethodRow, NativeArm};
 use crate::base::op::VID_SOME;
+use crate::vm::items::Items;
 use crate::vm::jit_layout::TableLayout;
 use crate::vm::map_data::{IndexSlot, POS_BITS, POS_MASK, SPREAD, TAG_BITS};
 use crate::vm::rvec::RVec;
@@ -182,14 +183,21 @@ impl Lower<'_, '_> {
     /// The length of the list `recv`, or `slow` for any other value.
     fn list_len(&mut self, recv: Word, slow: Block) -> Word {
         let addr = self.object(recv, self.layout.list_tag, slow);
-        let (empty, done) = (self.cold_block(), self.bcx.create_block());
+        let (packed, done) = (self.cold_block(), self.bcx.create_block());
         self.bcx.append_block_param(done, types::I64);
-        let (_, len) = self.block_and_len((addr, self.layout.list_items), empty);
+        let (block, len) = self.list_block(addr);
+        let none = self.bcx.ins().icmp_imm_s(IntCC::Equal, len, 0);
+        self.slow_if(none, packed);
         self.bcx.ins().jump(done, &[barg(len)]);
-        // A list that never held an item has no block.
-        self.bcx.switch_to_block(empty);
-        let zero = self.bcx.ins().iconst(types::I64, 0);
-        self.bcx.ins().jump(done, &[barg(zero)]);
+        // A packed list keeps its count in the word after the header (`vm/items.rs`). A word block has its
+        // first slot there, and the block of an empty list a spare word, so the load is in bounds.
+        self.bcx.switch_to_block(packed);
+        let layout = self.list_layout(block);
+        let words = i64::from(Items::WORDS);
+        let words = (self.bcx.ins()).icmp_imm_u(IntCC::Equal, layout, words);
+        let count = self.load(types::I64, (block, Items::COUNT as i32));
+        let count = self.bcx.ins().select(words, len, count);
+        self.bcx.ins().jump(done, &[barg(count)]);
         self.bcx.switch_to_block(done);
         let len = self.bcx.block_params(done)[0];
         encode_int(self.bcx, len)

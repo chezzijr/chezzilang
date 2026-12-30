@@ -99,10 +99,13 @@ impl Vm {
             // reserved names above. The fallback is defensive only.
             _ => VID_NONE,
         };
-        Value::obj(self.heap.alloc(Obj::Enum {
-            variant_id,
-            payload: Fields::from_slice(payload),
-        }))
+        Value::obj(self.heap.alloc_shared(
+            Obj::Enum {
+                variant_id,
+                payload: Fields::from_slice(payload),
+            },
+            &self.program,
+        ))
     }
 
     /// `Op::JsonDecode`: pop the `Result[Json]` from `parse`, coerce its `Ok` payload against the
@@ -460,10 +463,13 @@ impl Vm {
                 // Positional layout: `fields` is in the struct's declaration order (see
                 // `json_decode::struct_descriptor`), and so are the values.
                 let field_vals = self.stack.split_off(at + LEVEL);
-                let h = self.heap.alloc(Obj::Struct {
-                    tid,
-                    fields: Fields::from_vec(field_vals),
-                });
+                let h = self.heap.alloc_shared(
+                    Obj::Struct {
+                        tid,
+                        fields: Fields::from_vec(field_vals),
+                    },
+                    &self.program,
+                );
                 Value::obj(h)
             }
             D::Int | D::Float | D::Bool | D::Str | D::Option(_) | D::Schema { .. } => {

@@ -418,7 +418,7 @@ fn display_box_grid_terminates_on_every_cycle() {
                 let Obj::List(items) = vm.heap.get(l.as_obj().unwrap()) else {
                     unreachable!()
                 };
-                items.set(0, l);
+                items.set(&vm.heap, 0, l);
                 set(&vm, b, l);
             }
             Shape::ListTwice => {
@@ -474,7 +474,7 @@ fn display_box_grid_terminates_on_every_cycle() {
             let Obj::List(items) = vm.heap.get(l.as_obj().unwrap()) else {
                 unreachable!()
             };
-            items.set(0, l);
+            items.set(&vm.heap, 0, l);
             let shown = (
                 vm.display(l),
                 vm.stringify(l, Span::default(), 0).expect("renders"),
@@ -798,8 +798,8 @@ fn a_value_with_two_self_edges_renders_fast_on_every_path() {
             let Obj::List(items) = vm.heap.get(l.as_obj().unwrap()) else {
                 unreachable!()
             };
-            items.set(0, s);
-            items.set(1, s);
+            items.set(&vm.heap, 0, s);
+            items.set(&vm.heap, 1, s);
             vm.push(s);
             if set {
                 vm.push(Value::int(1));

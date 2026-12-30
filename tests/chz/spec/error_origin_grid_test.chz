@@ -250,3 +250,91 @@ test "each empty str err names its own line" {
         !e { assert line_of(e) == ?247, "panic: {line_of(e)}" }
     }
 }
+
+# An error with no data (an empty struct, an empty variant, a std `RecvError`) keeps a line per value,
+# as an error with fields does.
+struct Gone(Error) {
+    fn error(self) -> str {
+        return "gone"
+    }
+}
+
+fn gone_a() -> int!Gone {
+    return !Gone()
+}
+
+fn gone_b() -> int!Gone {
+    return !Gone()
+}
+
+fn code_a() -> int!CodeErr {
+    return !CodeErr.A
+}
+
+fn code_b() -> int!CodeErr {
+    return !CodeErr.A
+}
+
+fn closed_a(c: Channel[int]) -> int!RecvError {
+    match c.recv() {
+        ?v { return ?v }
+        !e { return !e }
+    }
+}
+
+fn closed_b(c: Channel[int]) -> int!RecvError {
+    match c.recv() {
+        ?v { return ?v }
+        !e { return !e }
+    }
+}
+
+fn again[E: Error](r: int!E) -> int!E {
+    match r {
+        ?v { return ?v }
+        !e { return !e }
+    }
+}
+
+fn raised_at[E: Error](r: int!E) -> int? {
+    match r {
+        ?_ { return None }
+        !e { return line_of(e) }
+    }
+}
+
+test "each error with no data names its own raise" {
+    c := Channel[int]()
+    c.close()
+    # The second round reads what the first one left behind.
+    for _ in 0..2 {
+        assert [raised_at(gone_a()), raised_at(gone_b())] == [?263, ?267]
+        assert [raised_at(code_a()), raised_at(code_b())] == [?271, ?275]
+        assert [raised_at(closed_a(c)), raised_at(closed_b(c))] == [?281, ?288]
+        assert raised_at(again(gone_a())) == ?263
+        assert raised_at(again(again(gone_b()))) == ?267
+        assert raised_at(again(code_b())) == ?275
+        assert raised_at(again(closed_a(c))) == ?281
+    }
+    assert Gone().origin() == None, "never raised: {Gone().origin()}"
+    assert CodeErr.A.origin() == None, "never raised: {CodeErr.A.origin()}"
+}
+
+fn raise_a[E: Error](e: E) -> int!E {
+    return !e
+}
+
+fn raise_b[E: Error](e: E) -> int!E {
+    return !e
+}
+
+test "one error value with no data raised twice keeps its first line" {
+    g := Gone()
+    assert [raised_at(raise_a(g)), raised_at(raise_b(g))] == [?324, ?324]
+    assert line_of(g) == ?324
+    m := CodeErr.A
+    assert [raised_at(raise_b(m)), raised_at(raise_a(m))] == [?328, ?328]
+    assert line_of(m) == ?328
+    # Another value of the type has no line of its own yet.
+    assert Gone().origin() == None and CodeErr.A.origin() == None
+}

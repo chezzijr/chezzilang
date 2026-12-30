@@ -1,0 +1,29 @@
+# Bench: reads and writes of a `List[bool]` made with `repeat`. A sieve of primes up to 5M with
+# `while` loops. Prints 348513.
+
+fn main() {
+    n := 5000000
+    xs := [true].repeat(n + 1)
+    i := 2
+    while i * i <= n {
+        if xs[i] {
+            j := i * i
+            while j <= n {
+                xs[j] = false
+                j += i
+            }
+        }
+        i += 1
+    }
+    count := 0
+    i = 2
+    while i <= n {
+        if xs[i] {
+            count += 1
+        }
+        i += 1
+    }
+    print(count)
+}
+
+main()

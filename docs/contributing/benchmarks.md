@@ -39,7 +39,7 @@ is in [`PROGRESS.md`](../../PROGRESS.md) "Owner decisions".
 ### Time
 
 Milliseconds, median of 5, 2026-12-29 at `05662543`: release build, `hyperfine -N --warmup 1`, each command pinned to one CPU of a
-Broadwell E5-2680 v4, load average 11 to 15 on 28 cores. CPython 3.14.7. The
+Broadwell E5-2680 v4, load average 11 to 15 on 28 cores (`bool_list`: 2026-12-30, load 3). CPython 3.14.7. The
 spread is under 10% of the median, but for `poly_method` and `small_fn` with the JIT off and `unique` and `toplevel` in CPython.
 
 | bench | what it does | Chezzi | `CHEZZI_JIT=0` | CPython | Chezzi ÷ CPython |
@@ -59,6 +59,7 @@ spread is under 10% of the median, but for `poly_method` and `small_fn` with the
 | `set` | set methods and `in` | 445 | 1066 | 498 | 0.89 |
 | `unique` | `List.unique()`, 500k ints | 95 | 154 | 89 | 1.07 |
 | `for_range` | a sieve with `for i in a..b` | 265 | 1288 | 468 | 0.57 |
+| `bool_list` | a sieve that reads and writes a `List[bool]` | 209 | 2780 | 980 | 0.21 |
 | `float` | float add and multiply | 70 | 1317 | 577 | 0.12 |
 | `str_scan` | `for c in s`, 2.6M characters | 155 | 482 | 95 | 1.63 |
 | `toplevel` | a loop over globals | 257 | 1936 | 1045 | 0.25 |

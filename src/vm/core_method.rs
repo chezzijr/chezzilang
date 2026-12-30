@@ -1008,10 +1008,11 @@ impl Vm {
                     ListMethod::Set => {
                         self.arity_err("set", args, 2, span)?;
                         let i = self.int_arg("set", &args[0], span)?;
-                        let Obj::List(items) = self.heap.write(h).get(h) else {
+                        let heap = self.heap.write(h);
+                        let Obj::List(items) = heap.get(h) else {
                             unreachable!()
                         };
-                        Ok(Value::bool(list_put(items, i, args[1]).is_ok()))
+                        Ok(Value::bool(list_put(heap, items, i, args[1]).is_ok()))
                     }
                     ListMethod::Repeat => {
                         self.arity_err("repeat", args, 1, span)?;
@@ -1085,13 +1086,15 @@ impl Vm {
                         let Some(i) = self.int_val(args[0]) else {
                             unreachable!()
                         };
-                        let Obj::List(items) = self.heap.write(h).get(h) else {
+                        let heap = self.heap.write(h);
+                        let Obj::List(items) = heap.get(h) else {
                             unreachable!()
                         };
                         let len = items.len();
                         // M3.0a — `remove` checks `idx` against its own snapshot: another thread
                         // can shrink the list after `len` was read.
-                        let v = crate::slice::norm_index(i, len).and_then(|idx| items.remove(idx));
+                        let v = crate::slice::norm_index(i, len)
+                            .and_then(|idx| items.remove(heap, idx));
                         if which == ListMethod::TryRemove {
                             return Ok(self.option_of(v));
                         }
@@ -1143,7 +1146,7 @@ impl Vm {
                         };
                         let items = items.to_vec();
                         let len = items.len();
-                        let outer = self.heap.alloc(Obj::List(RVec::new()));
+                        let outer = self.heap.alloc(Obj::List(Items::new()));
                         self.push(Value::obj(outer)); // ROOT the outer list across inner allocs
                         if which == ListMethod::Chunk {
                             let mut start = 0;
@@ -1151,7 +1154,7 @@ impl Vm {
                                 let end = (start + n).min(len);
                                 let inner = self
                                     .heap
-                                    .alloc(Obj::List(RVec::from_slice(&items[start..end])));
+                                    .alloc(Obj::List(Items::from_slice(&items[start..end])));
                                 let heap = self.heap.write(outer);
                                 if let Obj::List(o) = heap.get(outer) {
                                     o.push(heap, Value::obj(inner));
@@ -1163,7 +1166,7 @@ impl Vm {
                             for start in 0..=len - n {
                                 let inner = self
                                     .heap
-                                    .alloc(Obj::List(RVec::from_slice(&items[start..start + n])));
+                                    .alloc(Obj::List(Items::from_slice(&items[start..start + n])));
                                 let heap = self.heap.write(outer);
                                 if let Obj::List(o) = heap.get(outer) {
                                     o.push(heap, Value::obj(inner));

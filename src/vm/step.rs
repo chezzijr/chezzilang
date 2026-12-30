@@ -240,7 +240,7 @@ impl Vm {
             }
             Op::NewList(n) => {
                 let at = self.stack.len() - *n;
-                let items = RVec::from_slice(&self.stack[at..]);
+                let items = Items::from_slice(&self.stack[at..]);
                 self.stack.truncate(at);
                 let h = self.heap.alloc(Obj::List(items));
                 self.push(Value::obj(h));

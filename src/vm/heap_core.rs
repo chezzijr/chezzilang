@@ -24,10 +24,12 @@
 //! allocates no object frees its old blocks long before the byte goal.
 
 use super::fxhash::FxHashMap;
-use super::heap::Obj;
+use super::heap::{Fields, Obj};
 use super::heap_slab::{BLOCK, Slab, SlabAppend, Slot, SlotBits};
 use super::rvec::RetireList;
-use super::value::GcRef;
+use super::value::{GcRef, Value};
+use crate::base::method_table::MethodEntry;
+use crate::base::op::{Program, VID_OK, VID_SOME};
 use crate::lexer::Span;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -76,6 +78,136 @@ const MIN_GC_THRESHOLD: usize = 256;
 /// cap bounds the overshoot, and the 64 KB floor stops a tiny cap from GC-ing per store.
 pub(super) fn cap_step(cap: usize) -> usize {
     (cap / 4).max(64 * 1024)
+}
+
+/// A value that holds no data, by its type: a run has one object for each that can be shared
+/// ([`EmptyTable`]).
+#[derive(Clone, Copy)]
+pub(super) enum Empty {
+    /// A struct with no fields.
+    Struct(u32),
+    /// A variant with no payload.
+    Variant(u32),
+    /// `?()`: `Ok` or `Some` around `()`.
+    Unit(u32),
+}
+
+impl Empty {
+    /// What `obj` is, or `None` when it holds data or its type is not registered (`TID_NONE`,
+    /// `VID_NONE`): two such types would share one id.
+    #[inline(always)]
+    pub(super) fn of(obj: &Obj) -> Option<Empty> {
+        let empty = if let Obj::Struct { tid, fields } = obj {
+            fields.is_empty().then_some(Empty::Struct(*tid))
+        } else if let Obj::Enum {
+            variant_id,
+            payload,
+        } = obj
+        {
+            match payload.len() {
+                0 => Some(Empty::Variant(*variant_id)),
+                1 if matches!(*variant_id, VID_OK | VID_SOME)
+                    && payload.get(0).is_some_and(Value::is_nil) =>
+                {
+                    Some(Empty::Unit(*variant_id))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        empty.filter(|e| e.id() != u32::MAX)
+    }
+
+    fn id(self) -> u32 {
+        match self {
+            Empty::Struct(id) | Empty::Variant(id) | Empty::Unit(id) => id,
+        }
+    }
+
+    /// Whether a program can tell two objects of this value apart, so that each needs its own:
+    /// - the type has an `error` method, its own or a protocol's default, so `!x` can stamp the value
+    ///   with its line (`Vm::stamp_err_span`);
+    /// - the type writes its own `eq`, which can answer `false` for two equal values. A container looks
+    ///   at identity first, so one object would hide that answer. Equality by fields is no such method.
+    pub(super) fn has_identity(self, program: &Program) -> bool {
+        let methods = &program.methods;
+        let entry = |name| match (methods.names().get(name), self) {
+            (Some(id), Empty::Struct(tid)) => methods.of_struct(tid, id),
+            (Some(id), Empty::Variant(vid) | Empty::Unit(vid)) => methods.of_enum(vid, id),
+            (None, _) => MethodEntry::Miss,
+        };
+        entry("error") != MethodEntry::Miss || matches!(entry("eq"), MethodEntry::Proto { .. })
+    }
+
+    /// A new object of this value.
+    pub(super) fn object(self) -> Obj {
+        match self {
+            Empty::Struct(tid) => Obj::Struct {
+                tid,
+                fields: Fields::from_slice(&[]),
+            },
+            Empty::Variant(variant_id) => Obj::Enum {
+                variant_id,
+                payload: Fields::from_slice(&[]),
+            },
+            Empty::Unit(variant_id) => Obj::Enum {
+                variant_id,
+                payload: Fields::from_slice(&[Value::nil()]),
+            },
+        }
+    }
+}
+
+/// What the run knows of one [`Empty`] value.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) enum Share {
+    /// Not made yet.
+    #[default]
+    Unknown,
+    /// An object per value ([`Empty::has_identity`]).
+    Never,
+    /// The one object.
+    One(GcRef),
+}
+
+/// The [`Share`] of each [`Empty`] value made so far. It grows on use, because the interactive mode
+/// adds types to a run.
+#[derive(Debug, Default)]
+pub(super) struct EmptyTable {
+    slots: Vec<Share>,
+}
+
+impl EmptyTable {
+    fn at(e: Empty) -> usize {
+        let shape = match e {
+            Empty::Struct(_) => 0,
+            Empty::Variant(_) => 1,
+            Empty::Unit(_) => 2,
+        };
+        e.id() as usize * 3 + shape
+    }
+
+    #[inline]
+    pub(super) fn get(&self, e: Empty) -> Share {
+        self.slots.get(Self::at(e)).copied().unwrap_or_default()
+    }
+
+    pub(super) fn set(&mut self, e: Empty, share: Share) {
+        let at = Self::at(e);
+        if self.slots.len() <= at {
+            self.slots.resize(at + 1, Share::Unknown);
+        }
+        self.slots[at] = share;
+    }
+
+    /// The shared objects.
+    pub(super) fn iter(&self) -> impl Iterator<Item = GcRef> + '_ {
+        self.slots.iter().filter_map(|s| match s {
+            Share::One(h) => Some(*h),
+            Share::Unknown | Share::Never => None,
+        })
+    }
 }
 
 /// How many free slots a handle takes from the core at once.
@@ -210,6 +342,9 @@ pub struct HeapCore {
     /// is what makes this table sound: leaving an entry behind would hand a dead error's coordinates
     /// to whatever `alloc` reuses the slot for next.
     err_spans: Mutex<FxHashMap<u32, Span>>,
+    /// The run's shared objects of values that hold no data, GC roots (`Vm::collect_from`). One table
+    /// per run, so what a container finds by identity does not depend on the worker count.
+    pub(super) empties: Mutex<EmptyTable>,
     /// M2: the `RVec` blocks the run's threads retired and handed in (`adopt_retired`). The
     /// sweep frees them with the world stopped (`vm/rvec.rs`).
     retired: RetireList,
@@ -253,6 +388,7 @@ impl Default for HeapCore {
             over_cap: AtomicBool::new(false),
             last_live_bytes: AtomicUsize::new(0),
             err_spans: Mutex::new(FxHashMap::default()),
+            empties: Mutex::default(),
             retired: RetireList::default(),
         }
     }
@@ -592,7 +728,7 @@ impl HeapCore {
 #[cfg(test)]
 mod tests {
     use crate::vm::heap::{Heap, Obj};
-    use crate::vm::rvec::RVec;
+    use crate::vm::items::Items;
     use crate::vm::value::GcRef;
     use std::collections::HashSet;
 
@@ -634,7 +770,7 @@ mod tests {
     /// registry (a `Mutex<Vec<_>>`).
     #[test]
     fn airlock_state_is_gone_from_proto_and_heap_core() {
-        assert_eq!(std::mem::size_of::<super::HeapCore>(), 512);
+        assert_eq!(std::mem::size_of::<super::HeapCore>(), 544);
         assert_eq!(std::mem::size_of::<crate::base::op::Proto>(), 136);
     }
 
@@ -644,10 +780,10 @@ mod tests {
     #[test]
     fn reused_slot_drops_a_stale_mark() {
         let mut heap = Heap::new();
-        let x = heap.alloc(Obj::List(RVec::new()));
+        let x = heap.alloc(Obj::List(Items::new()));
         heap.sweep();
         assert!(heap.mark(x), "the freed slot takes a stray mark");
-        let y = heap.alloc(Obj::List(RVec::new()));
+        let y = heap.alloc(Obj::List(Items::new()));
         assert_eq!(y, x, "the freed slot is reused");
         assert!(heap.mark(y), "the new object starts unmarked");
     }

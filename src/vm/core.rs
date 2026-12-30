@@ -856,6 +856,80 @@ pub enum SendOutcome {
     Closed,
 }
 
+/// The buffered messages of a channel, oldest first. `()` messages are all alike, so a buffer that got
+/// nothing else is a count.
+#[derive(Debug)]
+enum Buffer {
+    Units(usize),
+    /// Any messages. It stays this kind once it is one, also when it is empty.
+    Words(VecDeque<Value>),
+}
+
+impl Default for Buffer {
+    fn default() -> Self {
+        Buffer::Units(0)
+    }
+}
+
+impl Buffer {
+    fn push_back(&mut self, v: Value) {
+        match self {
+            Buffer::Units(n) if v.is_nil() => *n += 1,
+            Buffer::Units(n) => {
+                let mut words = VecDeque::from(vec![Value::nil(); *n]);
+                words.push_back(v);
+                *self = Buffer::Words(words);
+            }
+            Buffer::Words(q) => q.push_back(v),
+        }
+    }
+
+    fn pop_front(&mut self) -> Option<Value> {
+        match self {
+            Buffer::Units(n) => {
+                *n = n.checked_sub(1)?;
+                Some(Value::nil())
+            }
+            Buffer::Words(q) => q.pop_front(),
+        }
+    }
+
+    fn back(&self) -> Option<Value> {
+        match self {
+            Buffer::Units(n) => (*n > 0).then(Value::nil),
+            Buffer::Words(q) => q.back().copied(),
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Buffer::Units(n) => *n,
+            Buffer::Words(q) => q.len(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The messages that can name a heap object: `()` cannot.
+    fn traced(&self) -> impl Iterator<Item = Value> + '_ {
+        let words = match self {
+            Buffer::Units(_) => None,
+            Buffer::Words(q) => Some(q),
+        };
+        words.into_iter().flatten().copied()
+    }
+
+    /// The words the buffer has room for.
+    fn capacity(&self) -> usize {
+        match self {
+            Buffer::Units(_) => 0,
+            Buffer::Words(q) => q.capacity(),
+        }
+    }
+}
+
 /// The locked interior of a [`ChannelCore`]: the buffer, the offers, the slots and the `closed`
 /// flag. M3.2: every message is a [`Value`] of the run's one heap. The collector reads them all
 /// under this lock (`Heap::children`, [`iter`](Self::iter)); no thread holds the lock across a
@@ -863,7 +937,7 @@ pub enum SendOutcome {
 /// stopped thread.
 #[derive(Debug, Default)]
 pub struct ChanState {
-    queue: VecDeque<Value>,
+    queue: Buffer,
     /// TICKET-185 — offers of blocked senders (a cap-0 channel, or a FULL bounded one).
     sendq: VecDeque<Offer>,
     /// TICKET-185 — slots of blocked cap-0 receivers.
@@ -1004,7 +1078,7 @@ impl ChanState {
     /// is committed by CAS; dead offers are dropped on the way.
     pub fn pop_for(&mut self, me: Option<&Arc<Pending>>) -> Option<Value> {
         if self.sealed {
-            return self.queue.back().copied();
+            return self.queue.back();
         }
         if let Some(v) = self.queue.pop_front() {
             if let Some(ov) = self.take_offer(me) {
@@ -1071,16 +1145,17 @@ impl ChanState {
         self.queue.is_empty()
     }
 
-    /// Every value held here — buffer, offers and filled slots — for the collector.
+    /// Every value held here that can name a heap object — buffer, offers and filled slots — for the
+    /// collector.
     pub fn iter(&self) -> impl Iterator<Item = Value> + '_ {
         self.queue
-            .iter()
-            .copied()
+            .traced()
             .chain(self.sendq.iter().map(|o| o.v))
             .chain(self.recvq.iter().filter_map(|s| s.got))
     }
 
-    /// The bytes this state holds beside the heap objects of its values: one word per value.
+    /// The bytes this state holds beside the heap objects of its values: one word per value, and none
+    /// for a buffered `()`.
     pub fn held_bytes(&self) -> usize {
         (self.queue.capacity() + self.sendq.len() + self.recvq.len()) * std::mem::size_of::<Value>()
     }
@@ -1421,6 +1496,28 @@ pub type DaemonGroup = Arc<std::sync::OnceLock<Arc<DaemonCore>>>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A buffer of `()` holds no memory per message, and a message of another type keeps the order.
+    #[test]
+    fn a_buffer_of_units_is_a_count() {
+        let mut q = ChanState::default();
+        for _ in 0..1000 {
+            q.push(Value::nil());
+        }
+        assert_eq!((q.len(), q.held_bytes()), (1000, 0));
+        for _ in 0..998 {
+            assert_eq!(q.pop(), Some(Value::nil()));
+        }
+        q.push(Value::int(7));
+        q.push(Value::nil());
+        assert_eq!(q.len(), 4);
+        let rest: Vec<_> = std::iter::from_fn(|| q.pop()).collect();
+        let unit = Value::nil();
+        assert_eq!(rest, [unit, unit, Value::int(7), unit]);
+        assert!(q.is_empty());
+        q.push(unit);
+        assert_eq!((q.pop(), q.pop()), (Some(unit), None));
+    }
 
     /// TICKET-219 / M3.2 — a sealed channel is a handle's one outcome record: every receive reads
     /// the one value and takes nothing, `len()` stays 1, the first seal wins, and a `send` faults

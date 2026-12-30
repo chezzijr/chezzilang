@@ -467,7 +467,7 @@ impl Vm {
             DrainSource::Items => false,
         };
         if drains && steps {
-            let acc = self.heap.alloc(Obj::List(RVec::new()));
+            let acc = self.heap.alloc(Obj::List(Items::new()));
             self.push(arg);
             self.push(Value::obj(acc));
             return self.drain_resume(which, None, span);
@@ -547,8 +547,9 @@ impl Vm {
                     b.get(i)
                 };
                 let snap = self.snapshot_key(orig);
-                if let Obj::List(b) = self.heap.write(lh).get(lh) {
-                    b.set(i, snap);
+                let heap = self.heap.write(lh);
+                if let Obj::List(b) = heap.get(lh) {
+                    b.set(heap, i, snap);
                 }
             }
             let mut hashes = Vec::with_capacity(n);

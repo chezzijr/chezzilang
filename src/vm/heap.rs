@@ -10,12 +10,13 @@
 
 use super::chzstr::ChzStr;
 use super::core::{AtomicCore, AtomicIntCore, ChannelCore, RwSharedCore, SharedCore};
-use super::heap_core::{HeapCore, cap_step};
+use super::heap_core::{Empty, EmptyTable, HeapCore, Share, cap_step, lock};
+use super::items::Items;
 pub use super::map_data::{MapData, MapEntry, SetData, SetEntry};
 pub use super::module_data::{ModuleData, ModuleNames};
 use super::rvec::{RCell, RVec, RetireList};
 use super::value::{GcRef, Value};
-use crate::base::op::ProtoId;
+use crate::base::op::{Program, ProtoId};
 use crate::lexer::Span;
 use crate::native::fd::FdCore;
 use std::sync::Arc;
@@ -193,10 +194,10 @@ pub enum Obj {
         /// The end, fixed at the start: a list's or bytearray's length, a table's counter.
         limit: u64,
     },
-    /// `[a, b, …]` — a growable list on a retiring vector (`vm/rvec.rs`): a grow retires the old
-    /// block, and only the stop-the-world sweep frees it. A write reads the list with
-    /// [`Heap::write`] and calls the `RVec` mutator with that handle.
-    List(RVec<Value>),
+    /// `[a, b, …]` — a growable list (`vm/items.rs`): a grow retires the old block, and only the
+    /// stop-the-world sweep frees it. A write reads the list with [`Heap::write`] and calls the
+    /// `Items` mutator with that handle.
+    List(Items),
     /// `(a, b, …)` — a fixed-arity, immutable tuple. Elements may be heap objects, so they are
     /// traced as GC children (same as `List`).
     Tuple(Vec<Value>),
@@ -395,7 +396,7 @@ impl Obj {
 
     /// The elements when this object is a list. Every other kind answers `None`.
     #[inline]
-    pub fn as_list(&self) -> Option<&RVec<Value>> {
+    pub fn as_list(&self) -> Option<&Items> {
         match self {
             Obj::List(v) => Some(v),
             Obj::Str(_)
@@ -588,7 +589,7 @@ fn obj_bytes_shallow(obj: &Obj) -> usize {
         Obj::Str(s) => s.owned_bytes(),
         Obj::Bytes(b) => b.len(),
         Obj::ByteArray(b) => b.capacity(),
-        Obj::List(v) => v.capacity() * std::mem::size_of::<Value>(),
+        Obj::List(v) => v.heap_bytes(),
         Obj::Tuple(v) => v.capacity() * std::mem::size_of::<Value>(),
         Obj::Struct { fields, .. } => fields.heap_bytes(),
         Obj::Enum { payload, .. } => payload.heap_bytes(),
@@ -709,6 +710,9 @@ pub struct Heap {
     /// M2: the `RVec` blocks this handle's grows retired, not yet handed to the core
     /// (`adopt_retired`; `vm/rvec.rs`).
     retired: RetireList,
+    /// What this handle read of the core's `empties`, so a value with no data takes no lock. An entry
+    /// never goes stale: the core's table is a GC root, and it never changes an answer.
+    empties: EmptyTable,
 }
 
 /// How many allocations a handle counts before it adds them to the core's run-wide count.
@@ -766,6 +770,7 @@ impl Heap {
             pending_mut: None,
             graveyard: Vec::new(),
             retired: RetireList::default(),
+            empties: EmptyTable::default(),
         }
     }
 
@@ -816,6 +821,55 @@ impl Heap {
             Some(idx) => unsafe { self.core.reuse(idx, obj) },
             None => self.core.alloc_slot(&mut self.free, obj),
         }
+    }
+
+    /// [`alloc`](Heap::alloc) for a struct or an enum a program can see: a value that holds no data
+    /// gives the run's one object of it, unless each needs its own ([`Empty::has_identity`]).
+    #[inline(always)]
+    pub fn alloc_shared(&mut self, obj: Obj, program: &Program) -> GcRef {
+        if let Some(e) = Empty::of(&obj)
+            && let Some(h) = self.empty(e, program)
+        {
+            return h;
+        }
+        self.alloc(obj)
+    }
+
+    /// The run's one object of the value `h` holds, or `None` when that value has an object each.
+    pub fn shared_of(&mut self, h: GcRef, program: &Program) -> Option<GcRef> {
+        Empty::of(self.get(h)).and_then(|e| self.empty(e, program))
+    }
+
+    #[inline]
+    fn empty(&mut self, e: Empty, program: &Program) -> Option<GcRef> {
+        let share = match self.empties.get(e) {
+            Share::Unknown => self.decide_share(e, program),
+            known @ (Share::Never | Share::One(_)) => known,
+        };
+        match share {
+            Share::One(h) => Some(h),
+            Share::Unknown | Share::Never => None,
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn decide_share(&mut self, e: Empty, program: &Program) -> Share {
+        let core = Arc::clone(&self.core);
+        let mut table = lock(&core.empties);
+        let share = match table.get(e) {
+            Share::Unknown if e.has_identity(program) => Share::Never,
+            Share::Unknown => Share::One(self.alloc(e.object())),
+            known @ (Share::Never | Share::One(_)) => known,
+        };
+        table.set(e, share);
+        self.empties.set(e, share);
+        share
+    }
+
+    /// The run's shared objects of values with no data (GC roots).
+    pub fn empty_roots(&self) -> Vec<GcRef> {
+        lock(&self.core.empties).iter().collect()
     }
 
     #[inline]
@@ -1036,14 +1090,31 @@ impl Heap {
         self.core.mark(h.0 as usize)
     }
 
-    /// The heap handles directly referenced by an object (for the mark worklist).
+    /// Mark each object that `h` refers to, and add the ones that were not marked before to `work`.
+    pub fn mark_children(&self, h: GcRef, work: &mut Vec<GcRef>) {
+        self.trace(h, |c| {
+            if self.core.mark(c.0 as usize) {
+                work.push(c);
+            }
+        });
+    }
+
+    /// The heap handles directly referenced by an object.
+    #[cfg(test)]
     pub fn children(&self, h: GcRef) -> Vec<GcRef> {
         let mut out = Vec::new();
+        self.trace(h, |c| out.push(c));
+        out
+    }
+
+    /// Call `out` with each heap handle directly referenced by an object.
+    #[inline(always)]
+    fn trace(&self, h: GcRef, mut out: impl FnMut(GcRef)) {
         // `child_gcref` returns the handle for BOTH a true `Obj` (tag 000, incl. boxed `BigInt`) AND a
         // boxed float — a boxed float inside a container must be traced or it is swept.
         let mut push = |v: &Value| {
             if let Some(c) = v.child_gcref() {
-                out.push(c);
+                out(c);
             }
         };
         match self.get(h) {
@@ -1055,7 +1126,8 @@ impl Heap {
             // GC leaves: a boxed scalar holds one raw `i64`/`f64`, no `GcRef`s (like `Bytes`).
             Obj::BigInt(_) => {}
             Obj::FloatBox(_) => {}
-            Obj::Iter { src, .. } => out.push(*src),
+            Obj::Iter { src, .. } => push(&Value::obj(*src)),
+            Obj::List(items) if items.is_leaf() => {}
             Obj::List(items) => items.iter().for_each(|v| push(&v)),
             Obj::Tuple(items) => items.iter().for_each(&mut push),
             Obj::Map(m) => m.iter().for_each(|(_, k, v)| {
@@ -1067,10 +1139,10 @@ impl Heap {
             Obj::Enum { payload, .. } => payload.iter().for_each(|v| push(&v)),
             // A boxed local's cell: the inner value may be a heap object — trace it.
             Obj::Cell(v) => push(&v.get()),
-            Obj::Func { home, .. } => out.push(*home),
+            Obj::Func { home, .. } => push(&Value::obj(*home)),
             Obj::Closure { captured, home, .. } => {
                 captured.iter().for_each(|v| push(&v));
-                out.push(*home);
+                push(&Value::obj(*home));
             }
             Obj::Module(m) => m.slots.iter().for_each(|v| push(&v)),
             Obj::Native { .. } => {}
@@ -1097,9 +1169,8 @@ impl Heap {
             // R2: an fd core holds only an fd + a key — no heap refs.
             Obj::Fd(_) => {}
             // Experimental generators — root the suspended frames/stack/args (see `gc_roots`).
-            Obj::Generator(g) => out.extend(g.gc_roots()),
+            Obj::Generator(g) => g.gc_roots().into_iter().for_each(|r| push(&Value::obj(r))),
         }
-        out
     }
 
     /// Stamp `r`'s origin span (W8-22). The first stamp of a live slot wins: a later one is ignored.
@@ -1191,7 +1262,7 @@ impl Heap {
         self.live_sizes().0
     }
 
-    /// The live bytes, and that total without the payload of each `str`, `bytes` and `bytearray`: a
+    /// The live bytes, and that total without the payload of each `str`, `bytes`, `bytearray` and list that holds no words: a
     /// mark never reads a payload, so it must not raise the object goal (`HeapCore::record_live`).
     /// Spare capacity and a map's index table stay in the second number, although no mark reads them.
     fn live_sizes(&self) -> (usize, usize) {
@@ -1208,7 +1279,7 @@ impl Heap {
             total += std::mem::size_of::<Obj>();
             total += match obj {
                 // M3.2: a channel holds `Value`s; their objects are slots of this heap, which this
-                // walk counts. The channel adds one word per value it holds.
+                // walk counts. The channel adds its own words for them (`ChanState::held_bytes`).
                 Obj::Channel(core) if cores.insert(Arc::as_ptr(core) as usize) => core
                     .q
                     .lock()
@@ -1216,6 +1287,11 @@ impl Heap {
                     .held_bytes(),
                 leaf @ Obj::Str(_) | leaf @ Obj::Bytes(_) | leaf @ Obj::ByteArray(_) => {
                     let n = obj_bytes_shallow(leaf);
+                    unread += n;
+                    n
+                }
+                Obj::List(items) if items.is_leaf() => {
+                    let n = items.heap_bytes();
                     unread += n;
                     n
                 }
@@ -1310,7 +1386,7 @@ mod iter_obj_tests {
             payload: Fields::from_slice(&[]),
         };
         assert_eq!(e.as_enum().map(|(id, p)| (id, p.len())), Some((7, 0)));
-        assert!(Obj::List(RVec::new()).as_enum().is_none());
+        assert!(Obj::List(Items::new()).as_enum().is_none());
     }
 
     /// `Obj` is 40B (M2.3: no variant needs more; the cap is 64B). Pinned so a growth shows.
@@ -1529,7 +1605,7 @@ mod iter_obj_tests {
     #[test]
     fn should_collect_sees_each_threshold_change() {
         let mut h = Heap::new();
-        let live: Vec<GcRef> = (0..300).map(|_| h.alloc(Obj::List(RVec::new()))).collect();
+        let live: Vec<GcRef> = (0..300).map(|_| h.alloc(Obj::List(Items::new()))).collect();
         assert!(h.should_collect(), "300 allocations pass the 256 floor");
         for &r in &live {
             h.mark(r);
@@ -1541,7 +1617,7 @@ mod iter_obj_tests {
         );
         h.sweep();
         for _ in 0..256 {
-            h.alloc(Obj::List(RVec::new()));
+            h.alloc(Obj::List(Items::new()));
         }
         assert!(
             h.should_collect(),
@@ -1595,7 +1671,7 @@ mod iter_obj_tests {
     fn a_big_live_object_raises_the_object_goal() {
         let mut h = Heap::new();
         let xs: Vec<Value> = (0..200_000).map(Value::int).collect();
-        let r = h.alloc(Obj::List(RVec::from_slice(&xs)));
+        let r = h.alloc(Obj::List(Items::from_slice(&xs)));
         h.mark(r);
         h.sweep();
         for _ in 0..10_000 {
@@ -1643,7 +1719,7 @@ mod iter_obj_tests {
         let mut h = Heap::new();
         h.set_mem_cap(8_000_000);
         let xs: Vec<Value> = (0..900_000).map(Value::int).collect();
-        let r = h.alloc(Obj::List(RVec::from_slice(&xs)));
+        let r = h.alloc(Obj::List(Items::from_slice(&xs)));
         h.mark(r);
         h.sweep();
         let step = 2_000_000 / std::mem::size_of::<Obj>();
@@ -1659,7 +1735,7 @@ mod iter_obj_tests {
     fn a_small_live_heap_keeps_the_256_floor() {
         let mut h = Heap::new();
         let xs: Vec<Value> = (0..10).map(Value::int).collect();
-        let r = h.alloc(Obj::List(RVec::from_slice(&xs)));
+        let r = h.alloc(Obj::List(Items::from_slice(&xs)));
         h.mark(r);
         h.sweep();
         for _ in 0..255 {
@@ -1713,7 +1789,7 @@ mod iter_obj_tests {
     /// in-place appends into an existing object that allocate nothing at all.
     #[test]
     fn alloc_and_in_place_growth_pace_a_sweep_only_under_a_cap() {
-        let big = |n: usize| Obj::List(RVec::with_capacity(n));
+        let big = |n: usize| Obj::List(Items::with_capacity(n));
 
         // (a) M1.7 — cap OFF, both funnels pace by bytes against the cap-off goal (the last
         // sweep's live bytes, at least 16 MiB): one 20 MB object collects, though it is one
@@ -1753,7 +1829,7 @@ mod iter_obj_tests {
         // unbounded bytes in a single instruction, which no instruction tick can bound.
         let mut h = Heap::new();
         h.set_mem_cap(8_000_000);
-        let r = h.alloc(Obj::List(RVec::new()));
+        let r = h.alloc(Obj::List(Items::new()));
         assert!(!h.should_collect(), "an empty list must not collect");
         let heap = h.write(r);
         if let Obj::List(v) = heap.get(r) {
@@ -1781,8 +1857,8 @@ mod iter_obj_tests {
         // `write` charges the first one's growth rather than losing it.
         let mut h = Heap::new();
         h.set_mem_cap(8_000_000);
-        let a = h.alloc(Obj::List(RVec::new()));
-        let b = h.alloc(Obj::List(RVec::new()));
+        let a = h.alloc(Obj::List(Items::new()));
+        let b = h.alloc(Obj::List(Items::new()));
         let heap = h.write(a);
         if let Obj::List(v) = heap.get(a) {
             let xs: Vec<Value> = (0..150_000).map(Value::int).collect();

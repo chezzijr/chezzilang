@@ -432,10 +432,13 @@ impl Vm {
         for (i, v) in fields.iter().enumerate() {
             self.field_fits(tid, i, *v).map_err(|m| self.err(m, span))?;
         }
-        let h = self.heap.alloc(Obj::Struct {
-            tid,
-            fields: Fields::from_vec(fields),
-        });
+        let h = self.heap.alloc_shared(
+            Obj::Struct {
+                tid,
+                fields: Fields::from_vec(fields),
+            },
+            &self.program,
+        );
         self.push(Value::obj(h));
         Ok(())
     }
@@ -579,9 +582,12 @@ impl Vm {
         if origin && let Some(first) = payload.get(0) {
             self.stamp_err_span(first, span);
         }
-        Ok(Value::obj(self.heap.alloc(Obj::Enum {
-            variant_id,
-            payload,
-        })))
+        Ok(Value::obj(self.heap.alloc_shared(
+            Obj::Enum {
+                variant_id,
+                payload,
+            },
+            &self.program,
+        )))
     }
 }

@@ -332,7 +332,7 @@ pub(super) extern "C" fn host_new_list(vm: *mut Vm, n: u64) -> u64 {
     // The items stay rooted on `vm.stack` across the poll; allocation itself never collects.
     vm.gc_poll();
     vm.jit_gc_check();
-    let items = RVec::from_slice(&vm.stack[at..]);
+    let items = Items::from_slice(&vm.stack[at..]);
     vm.stack.truncate(at);
     let h = vm.heap.alloc(Obj::List(items));
     vm.stack.push(Value::obj(h));

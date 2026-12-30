@@ -13,6 +13,7 @@ mod gc_door;
 pub mod heap;
 mod heap_core;
 mod heap_slab;
+mod items;
 #[cfg(feature = "jit")]
 mod jit;
 #[cfg(feature = "jit")]
@@ -34,6 +35,7 @@ mod poller;
 mod quiesce;
 mod root_registry;
 mod rvec;
+use items::Items;
 use root_registry::{CallbackRoots, CtxBox, PinnedCallbacks, RootRegistry};
 use rvec::{AllocFailed, RCell, RVec};
 mod birth;

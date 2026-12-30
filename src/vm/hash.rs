@@ -423,19 +423,23 @@ impl Vm {
         if let Some(&c) = visited.get(&h) {
             return Value::obj(c); // already copied (shared sub-value or cycle back-edge)
         }
+        if let Some(shared) = self.heap.shared_of(h, &self.program) {
+            return Value::obj(shared); // no data to copy, and nothing can change it
+        }
         match self.heap.get(h) {
             Obj::List(items) => {
                 let items = items.to_vec();
-                let nh = self.heap.alloc(Obj::List(RVec::from_slice(&items)));
+                let nh = self.heap.alloc(Obj::List(Items::from_slice(&items)));
                 visited.insert(h, nh);
                 let copied: Vec<Value> = items
                     .iter()
                     .map(|&x| self.snapshot_value(x, visited, depth + 1))
                     .collect();
                 // `nh` is this snapshot's own new list: slot stores into its one block.
-                if let Obj::List(dst) = self.heap.write(nh).get(nh) {
+                let heap = self.heap.write(nh);
+                if let Obj::List(dst) = heap.get(nh) {
                     for (k, x) in copied.into_iter().enumerate() {
-                        dst.set(k, x);
+                        dst.set(heap, k, x);
                     }
                 }
                 Value::obj(nh)

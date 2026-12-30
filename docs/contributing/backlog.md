@@ -167,6 +167,7 @@ Numbers: [`benchmarks.md`](benchmarks.md). The JIT contract: [`jit-abi.md`](../d
 | A loop over a `Range` value | 5M steps take 1.76 s, against 0.05 s for the literal `a..b` (2026-12-29): the literal is a counter loop, the value steps an iterator |
 | Memory and time of an empty program | 23.5 MB, against 8.9 MB in 2026-07 and in Go; 21 ms on one CPU. Cause not measured. For std imports see `PROGRESS.md` |
 | Arena for short-lived objects (Go, V8) | good fit: `str` builds many short strings; an arena per safepoint window removes the free of each object |
+| Inline get and set for a `List[()]` and for a packed list's side table | open: each item calls the helper, 2 to 6 times slower than a word list. Numbers: [value structs](../design/value-structs.md) |
 | Find a `str` map key inline | open: the string object has no fixed layout, so it calls the helper; its hash is cached |
 | Loop optimizations: hoisting, unrolling | later. Writing a slot only on the way out of a loop would save about 8 points more on `loop` and 11 on `float`, with the risk of a stale slot |
 | Tiered recompilation (HotSpot, V8) | maybe; no measurement |

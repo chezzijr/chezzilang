@@ -15,6 +15,7 @@ use crate::base::op::TID_NONE;
 use crate::vm::field_index::arm_matches;
 use crate::vm::heap::{Fields, ITER_DONE};
 use crate::vm::heap_slab::{SEG_MIN, SEG_OF_CLZ, Segment, Slot};
+use crate::vm::items::Items;
 use crate::vm::module_data::ModuleData;
 use crate::vm::rvec::RVec;
 use cranelift_codegen::ir::Value as Word;
@@ -41,6 +42,14 @@ struct FieldPlace {
 /// `base + at`.
 type Place = (Word, i32);
 
+/// Item `i` of the list block `block`, in the two layouts that hold it in memory (`vm/items.rs`).
+struct ListItem {
+    block: Word,
+    i: Word,
+    /// Where the code for a list of `bool` goes.
+    bytes: Block,
+}
+
 impl Lower<'_, '_> {
     pub(super) fn load(&mut self, ty: cranelift_codegen::ir::Type, (base, at): Place) -> Word {
         self.bcx.ins().load(ty, MemFlagsData::trusted(), base, at)
@@ -57,6 +66,14 @@ impl Lower<'_, '_> {
         let next = self.bcx.create_block();
         self.bcx.ins().brif(test, slow, &[], next, &[]);
         self.bcx.switch_to_block(next);
+    }
+
+    /// [`slow_if`](Lower::slow_if) in a cold block: the next block is cold too, so that the usual path keeps
+    /// no jump around it.
+    fn slow_if_cold(&mut self, test: Word, slow: Block) {
+        self.slow_if(test, slow);
+        let next = self.bcx.current_block().expect("the next block");
+        self.bcx.set_cold_block(next);
     }
 
     pub(super) fn cold_block(&mut self) -> Block {
@@ -232,9 +249,26 @@ impl Lower<'_, '_> {
         (block, len)
     }
 
-    /// The slot of item `key` of the list at `addr`; `slow` for anything but an inline int in `0..len`.
-    fn list_item(&mut self, addr: Word, key: Word, slow: Block) -> Place {
-        let (block, len) = self.block_and_len((addr, self.layout.list_items), slow);
+    /// The block of the list at `addr` and the `len` in its header: 0 for a list with no items and for a
+    /// packed one. A list always has a block (`vm/items.rs`).
+    pub(super) fn list_block(&mut self, addr: Word) -> (Word, Word) {
+        let at = self.layout.list_items + Items::BLOCK as i32;
+        let block = self.load(types::I64, (addr, at));
+        let len = self.load(types::I64, (block, RVec::<Value>::LEN as i32));
+        (block, len)
+    }
+
+    /// The layout number of the list block `block`.
+    pub(super) fn list_layout(&mut self, block: Word) -> Word {
+        let cap = self.load(types::I64, (block, Items::LAYOUT as i32));
+        (self.bcx.ins()).ushr_imm_u(cap, i64::from(Items::LAYOUT_SHIFT))
+    }
+
+    /// Item `key` of the list at `addr`; `slow` for a list of units and for anything but an inline int in
+    /// `0..len`. The builder is left in the block of a list of words. A packed block has a `len` of 0, so
+    /// it fails the bounds test of a word list, and only then is the layout read.
+    fn list_item(&mut self, addr: Word, key: Word, slow: Block) -> ListItem {
+        let (block, len) = self.list_block(addr);
         let (i, not_int) = self.int_operand(key);
         if let Some(not_int) = not_int {
             self.slow_if(not_int, slow);
@@ -242,9 +276,47 @@ impl Lower<'_, '_> {
         // Unsigned: a negative index is past every length.
         let out = IntCC::UnsignedGreaterThanOrEqual;
         let out = self.bcx.ins().icmp(out, i, len);
-        self.slow_if(out, slow);
+        let packed = self.cold_block();
+        self.slow_if(out, packed);
+        let words = self.bcx.current_block().expect("a word list's block");
+        self.bcx.switch_to_block(packed);
+        self.byte_block(block, slow);
+        let count = self.load(types::I64, (block, Items::COUNT as i32));
+        let out = IntCC::UnsignedGreaterThanOrEqual;
+        let out = self.bcx.ins().icmp(out, i, count);
+        self.slow_if_cold(out, slow);
+        let bytes = self.bcx.current_block().expect("a byte list's block");
+        self.bcx.switch_to_block(words);
+        ListItem { block, i, bytes }
+    }
+
+    /// The slot of item `i` in the word block `block`.
+    fn word_at(&mut self, block: Word, i: Word) -> Place {
         let at = self.bcx.ins().imul_imm_s(i, i64::from(SLOT));
         (self.bcx.ins().iadd(block, at), RVec::<Value>::DATA as i32)
+    }
+
+    /// Item `i` of the byte block `block`.
+    fn byte_at(&mut self, block: Word, i: Word) -> Place {
+        (self.bcx.ins().iadd(block, i), Items::FIRST_BYTE as i32)
+    }
+
+    /// Go to `slow` when the list block `block` does not hold one byte per item.
+    fn byte_block(&mut self, block: Word, slow: Block) {
+        let layout = self.list_layout(block);
+        let other = (self.bcx.ins()).icmp_imm_u(IntCC::NotEqual, layout, i64::from(Items::BYTES));
+        self.slow_if_cold(other, slow);
+    }
+
+    /// The `bool` in the byte at `place`, as a `Value` word; `slow` for a value in the side table.
+    fn load_bool(&mut self, place: Place, slow: Block) -> Word {
+        let byte = self.load(types::I8, place);
+        let other = self
+            .bcx
+            .ins()
+            .icmp_imm_u(IntCC::UnsignedGreaterThan, byte, 1);
+        self.slow_if_cold(other, slow);
+        self.bool_word(byte)
     }
 
     /// The block where the ways of an op meet: its value, and the slot base, which a helper can move.
@@ -287,8 +359,13 @@ impl Lower<'_, '_> {
             let slow = self.cold_block();
             let (addr, map) = self.list_or_map(obj, slow);
             let item = self.list_item(addr, key, slow);
-            let word = self.load(types::I64, item);
+            let place = self.word_at(item.block, item.i);
+            let word = self.load(types::I64, place);
             let base = barg(self.slot_base);
+            self.bcx.ins().jump(done, &[barg(word), base]);
+            self.bcx.switch_to_block(item.bytes);
+            let place = self.byte_at(item.block, item.i);
+            let word = self.load_bool(place, slow);
             self.bcx.ins().jump(done, &[barg(word), base]);
             self.bcx.switch_to_block(map);
             let layout = self.layout;
@@ -318,7 +395,16 @@ impl Lower<'_, '_> {
             let slow = self.cold_block();
             let (addr, map) = self.list_or_map(obj, slow);
             let item = self.list_item(addr, key, slow);
-            self.store(val, item);
+            let place = self.word_at(item.block, item.i);
+            self.store(val, place);
+            self.bcx.ins().jump(done, &[barg(self.slot_base)]);
+            self.bcx.switch_to_block(item.bytes);
+            // A value of another type goes to the side table: the helper does it.
+            let (is_false, not_bool) = self.bool_tests(val);
+            self.slow_if_cold(not_bool, slow);
+            let byte = self.bcx.ins().bxor_imm_s(is_false, 1);
+            let place = self.byte_at(item.block, item.i);
+            self.store(byte, place);
             self.bcx.ins().jump(done, &[barg(self.slot_base)]);
             self.bcx.switch_to_block(map);
             // Only the value of an entry that is there: `Table::set_value`.
@@ -386,13 +472,31 @@ impl Lower<'_, '_> {
             let src = self.bcx.ins().uextend(types::I64, src);
             let src = (self.bcx.ins()).ishl_imm_u(src, i64::from(Value::OBJ_SHIFT));
             let list = self.object(src, l.list_tag, slow);
-            let (block, len) = self.block_and_len((list, l.list_items), slow);
+            let (block, len) = self.list_block(list);
             let pos = self.load(types::I64, (cursor, l.iter.pos));
             let limit = self.load(types::I64, (cursor, l.iter.limit));
             let end = self.bcx.ins().umin(limit, len);
             let (item, over) = (self.bcx.create_block(), self.bcx.create_block());
+            let (packed, bytes) = (self.cold_block(), self.cold_block());
             let live = (self.bcx.ins()).icmp(IntCC::UnsignedLessThan, pos, end);
-            self.bcx.ins().brif(live, item, &[], over, &[]);
+            self.bcx.ins().brif(live, item, &[], packed, &[]);
+            // Past the `len` in the header: the end of a list of words, or a packed list.
+            self.bcx.switch_to_block(packed);
+            let layout = self.list_layout(block);
+            let words = i64::from(Items::WORDS);
+            let words = (self.bcx.ins()).icmp_imm_u(IntCC::Equal, layout, words);
+            self.slow_if_cold(words, over);
+            self.byte_block(block, slow);
+            let count = self.load(types::I64, (block, Items::COUNT as i32));
+            let end = self.bcx.ins().umin(limit, count);
+            let live = (self.bcx.ins()).icmp(IntCC::UnsignedLessThan, pos, end);
+            self.bcx.ins().brif(live, bytes, &[], over, &[]);
+            self.bcx.switch_to_block(bytes);
+            let place = self.byte_at(block, pos);
+            let word = self.load_bool(place, slow);
+            let next = self.bcx.ins().iadd_imm_s(pos, 1);
+            self.store(next, (cursor, l.iter.pos));
+            self.bcx.ins().jump(done, &[barg(word)]);
             self.bcx.switch_to_block(over);
             let finished = self.bcx.ins().iconst(types::I64, ITER_DONE as i64);
             self.store(finished, (cursor, l.iter.pos));
@@ -400,9 +504,8 @@ impl Lower<'_, '_> {
             self.bcx.switch_to_block(item);
             let next = self.bcx.ins().iadd_imm_s(pos, 1);
             self.store(next, (cursor, l.iter.pos));
-            let at = self.bcx.ins().imul_imm_s(pos, i64::from(SLOT));
-            let at = self.bcx.ins().iadd(block, at);
-            let word = self.load(types::I64, (at, RVec::<Value>::DATA as i32));
+            let place = self.word_at(block, pos);
+            let word = self.load(types::I64, place);
             self.bcx.ins().jump(done, &[barg(word)]);
             self.bcx.switch_to_block(slow);
         }

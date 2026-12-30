@@ -408,7 +408,7 @@ impl Vm {
                     let items: Vec<Value> = args
                         .first()
                         .and_then(|v| v.as_obj())
-                        .and_then(|h| self.heap.get(h).as_list().map(RVec::to_vec))
+                        .and_then(|h| self.heap.get(h).as_list().map(Items::to_vec))
                         .unwrap_or_default();
                     // ROOT the items on the operand stack while they stringify. `args` was
                     // `split_off` the stack (do_call slow path), so it is NOT a GC root; a
@@ -953,10 +953,13 @@ impl Vm {
                     // Ad-hoc / unregistered (TID_NONE): keep native emit order positionally.
                     None => lowered.into_iter().map(|(_, v)| v).collect(),
                 };
-                Value::obj(self.heap.alloc(Obj::Struct {
-                    tid,
-                    fields: Fields::from_vec(fs),
-                }))
+                Value::obj(self.heap.alloc_shared(
+                    Obj::Struct {
+                        tid,
+                        fields: Fields::from_vec(fs),
+                    },
+                    &self.program,
+                ))
             }
             N::Map(entries) => {
                 // Native maps have unique scalar (str) keys — hash them directly (no re-entry, no

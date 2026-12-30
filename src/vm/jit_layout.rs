@@ -4,6 +4,7 @@
 //! `offset_of!` cannot name an enum variant, so [`ObjLayout::probe`] reads each offset from a built value.
 
 use super::heap::{Fields, Obj};
+use super::items::Items;
 use super::map_data::{MapData, SetData, Table};
 use super::module_data::ModuleData;
 use super::rvec::{CachedHash, Elem, Numbered, NumberedSlot, RCell, RVec};
@@ -18,7 +19,7 @@ pub(super) struct ObjLayout {
     /// The `RVec` of a struct with more fields.
     pub(super) struct_spill: i32,
     pub(super) list_tag: u8,
-    /// The `RVec` of a list.
+    /// The `Items` of a list.
     pub(super) list_items: i32,
     /// The `ModuleData` pointer of a module.
     pub(super) module_data: i32,
@@ -98,7 +99,7 @@ impl ObjLayout {
         };
         let (inline, spill) = (structure(1), structure(Fields::INLINE_MAX + 1));
         let (small, big) = (variant(1), variant(Fields::INLINE_MAX + 1));
-        let list = Obj::List(RVec::new());
+        let list = Obj::List(Items::new());
         let map = Obj::Map(MapData::default());
         let set = Obj::Set(SetData::default());
         let cursor = Obj::Iter {
@@ -233,7 +234,7 @@ mod tests {
             }
         }
         let vals = [Value::int(5), Value::nil(), Value::int(-6)];
-        let list = slot(Obj::List(RVec::from_slice(&vals)));
+        let list = slot(Obj::List(Items::from_slice(&vals)));
         assert_eq!(read::<u8>(&list, 0), l.list_tag);
         let data = ModuleData::new("m".into(), RVec::from_slice(&vals), Default::default());
         let module = slot(Obj::Module(Box::new(data)));
@@ -243,6 +244,29 @@ mod tests {
         for (i, &v) in vals.iter().enumerate() {
             assert!(item(&list, l.list_items, i) == v, "item {i}");
             assert!(globals.get(i) == v, "global {i}");
+        }
+        for (vals, layout) in [
+            (vec![Value::bool(true), Value::bool(false)], Items::BYTES),
+            (vec![Value::nil(); 2], 2),
+            (vals.to_vec(), Items::WORDS),
+            (vec![], Items::WORDS),
+        ] {
+            let list = slot(Obj::List(Items::from_slice(&vals)));
+            let block: *const u8 = read(&list, l.list_items + Items::BLOCK as i32);
+            // SAFETY: a list always has a block with a word after its header.
+            let word = |at: usize| unsafe { block.add(at).cast::<u64>().read() };
+            assert_eq!(word(Items::LAYOUT) >> Items::LAYOUT_SHIFT, layout.into());
+            let words = layout == Items::WORDS;
+            let len = if words { vals.len() } else { 0 };
+            assert_eq!(word(RVec::<Value>::LEN), len as u64);
+            if !words {
+                assert_eq!(word(Items::COUNT), 2);
+            }
+            if layout == Items::BYTES {
+                // SAFETY: the block holds two bytes.
+                let bytes = unsafe { block.add(Items::FIRST_BYTE).cast::<[u8; 2]>().read() };
+                assert_eq!(bytes, [1, 0]);
+            }
         }
         let heap = Heap::new();
         let (m, s) = (MapData::default(), SetData::default());

@@ -2,9 +2,9 @@
 //! Split out of `src/vm/call.rs`. `super::*` is the parent module.
 
 use super::compare::CmpThen;
+use super::items::View;
 #[cfg(feature = "jit")]
 use super::jit_host::CallbackRun;
-use super::rvec::View;
 use super::*;
 use crate::base::builtin_method::ListMethod;
 
@@ -273,7 +273,7 @@ fn next_merge(n: usize, lo: usize, hi: usize) -> Option<Node> {
 #[inline]
 #[allow(clippy::too_many_arguments)]
 fn merge_take(
-    ids: &View<'_, Value>,
+    ids: &View<'_>,
     (src, dst): (usize, usize),
     lo: usize,
     mid: usize,
@@ -331,13 +331,13 @@ impl Vm {
         self.push(Value::obj(items_h));
         let acc = match kind {
             HofKind::Map | HofKind::Filter | HofKind::TakeWhile | HofKind::DropWhile => {
-                Value::obj(self.heap.alloc(Obj::List(RVec::new())))
+                Value::obj(self.heap.alloc(Obj::List(Items::new())))
             }
             HofKind::Fold => args[0],
             HofKind::Count => Value::int(0),
             HofKind::Position => Value::nil(),
             HofKind::SortByKey | HofKind::MinBy | HofKind::MaxBy => {
-                Value::obj(self.heap.alloc(Obj::List(RVec::with_capacity(n))))
+                Value::obj(self.heap.alloc(Obj::List(Items::with_capacity(n))))
             }
         };
         self.push(acc);
@@ -767,7 +767,7 @@ impl Vm {
 
     /// One snapshot of the rooted list `h`; drop it before the next safepoint.
     #[inline]
-    fn list_view(&self, h: GcRef) -> View<'_, Value> {
+    fn list_view(&self, h: GcRef) -> View<'_> {
         match self.heap.get(h).as_list() {
             Some(v) => v.view(),
             None => unreachable!("a rooted list"),
@@ -1059,7 +1059,7 @@ impl Vm {
     }
 
     /// `xs.repeat(n)` — repeat the list `n` times into a fresh list. `n <= 0` → empty.
-    /// Sizes the whole block once with `RVec::try_with_capacity`: a total that overflows or a
+    /// Sizes the whole block once (`items::View::repeat`): a total that overflows or a
     /// block that cannot be allocated raises a RECOVERABLE fault (as `str.repeat` does), not a
     /// panic or an abort.
     pub(super) fn list_repeat(
@@ -1071,22 +1071,17 @@ impl Vm {
         let Obj::List(items) = self.heap.get(h) else {
             unreachable!("list_repeat receiver is a list")
         };
-        if n <= 0 {
-            return Ok(Value::obj(self.heap.alloc(Obj::List(RVec::new()))));
+        let src = items.view();
+        // CPython's `len([] * (2**63-1))` is `0` instantly (W13-10).
+        if n <= 0 || src.len() == 0 {
+            return Ok(Value::obj(self.heap.alloc(Obj::List(Items::new()))));
         }
         let n = n as usize;
-        // An empty source repeats to `[]` in constant time for any `n`: `total` below is 0
-        // regardless of `n`, so without this the loop at the bottom of this fn would still
-        // iterate `n` times extending nothing (W13-10). CPython's `len([] * (2**63-1))` is `0`
-        // instantly.
-        if items.is_empty() {
-            return Ok(Value::obj(self.heap.alloc(Obj::List(RVec::new()))));
-        }
         // Guard the allocation: a total that overflows, a block the memory budget cannot hold
         // (`vm/alloc_budget.rs`: on an overcommitting host the allocator would grant it and this
-        // loop would fill it until OOM), or one `RVec::try_with_capacity` cannot allocate (past
-        // `isize::MAX` bytes, or a null from the allocator), is a recoverable fault, not an abort.
-        let src = items.to_vec();
+        // loop would fill it until OOM), or one `View::repeat` cannot allocate (past
+        // `isize::MAX` bytes, or a null from the allocator), is a recoverable fault, not an abort. The
+        // budget counts a word per item in every layout: many list methods copy the items to words.
         let total = match src.len().checked_mul(n) {
             Some(total) => total,
             None => return Err(self.err("list repeat capacity overflow".to_string(), span)),
@@ -1094,17 +1089,10 @@ impl Vm {
         if !super::alloc_budget::allows(total.saturating_mul(std::mem::size_of::<Value>())) {
             return Err(self.err("list repeat capacity overflow".to_string(), span));
         }
-        let out = match RVec::<Value>::try_with_capacity(total) {
-            Ok(out) => out,
-            Err(AllocFailed) => {
-                return Err(self.err("list repeat capacity overflow".to_string(), span));
-            }
-        };
-        // The block holds every copy, so no extend below grows it.
-        for _ in 0..n {
-            out.extend_from_slice(&self.heap, &src);
+        match src.repeat(n) {
+            Ok(out) => Ok(Value::obj(self.heap.alloc(Obj::List(out)))),
+            Err(AllocFailed) => Err(self.err("list repeat capacity overflow".to_string(), span)),
         }
-        Ok(Value::obj(self.heap.alloc(Obj::List(out))))
     }
 
     /// An `int` method-argument, with a uniform type error.

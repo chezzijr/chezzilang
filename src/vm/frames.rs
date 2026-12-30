@@ -1283,15 +1283,17 @@ impl Vm {
 
     /// M1.7 — the collector of the run's one heap. `work` is the union of the attached roots: the
     /// requester's own, each stopped thread's and each detached thread's (`GcCoord`). This adds the
-    /// parked contexts of the run's registry (fibers and box contexts, `vm/root_registry.rs`),
-    /// marks, and sweeps the whole core. Everything else is garbage. Called with every other
-    /// handle stopped or detached, which is also the registry walk's contract.
+    /// parked contexts of the run's registry (fibers and box contexts, `vm/root_registry.rs`) and the
+    /// shared objects of values with no data, marks, and sweeps the whole core. Everything else is
+    /// garbage. Called with every other handle stopped or detached, which is also the registry walk's
+    /// contract.
     pub(super) fn collect_from(&mut self, mut work: Vec<GcRef>) {
         work.extend(self.root_registry.roots());
+        work.extend(self.heap.empty_roots());
+        // `work` holds each object once, marked: a list of 3 million `None` adds one entry.
+        work.retain(|&h| self.heap.mark(h));
         while let Some(h) = work.pop() {
-            if self.heap.mark(h) {
-                work.extend(self.heap.children(h));
-            }
+            self.heap.mark_children(h, &mut work);
         }
         self.heap.sweep();
     }

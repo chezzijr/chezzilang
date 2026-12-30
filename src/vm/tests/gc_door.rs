@@ -72,7 +72,7 @@ fn a_requester_that_joins_a_running_stop_is_served_by_it() {
             b.gc_collect();
             let base = b.heap.live();
             for _ in 0..8 {
-                b.heap.alloc(Obj::List(RVec::new()));
+                b.heap.alloc(Obj::List(Items::new()));
             }
             ready_tx.send(()).unwrap();
             // Attached and not at a safepoint: A's stop cannot finish before B joins it.

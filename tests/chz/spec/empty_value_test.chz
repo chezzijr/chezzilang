@@ -1,0 +1,191 @@
+# tests/chz/spec/empty_value_test.chz — a value that holds no data (`None`, `?()`, a variant with no
+# payload, a struct with no fields) acts the same whether or not two of them are one object.
+
+import Eq, Hashable from std.cmp
+import std.json
+
+struct Marker(Hashable) {}
+
+struct Other {}
+
+enum Color(Hashable) {
+    Red
+    Green
+    Mix(int)
+    fn hash(self) -> int {
+        return 7
+    }
+}
+
+# An `eq` that says `false` for every pair: `==` calls it, and never answers from identity.
+struct Odd(Eq, Hashable) {
+    fn eq(self, other: Odd) -> bool {
+        return false
+    }
+    fn hash(self) -> int {
+        return 7
+    }
+}
+
+enum Miss(Eq, Hashable) {
+    Gone
+    fn eq(self, other: Miss) -> bool {
+        return false
+    }
+    fn hash(self) -> int {
+        return 7
+    }
+}
+
+fn save(ok: bool) -> ! {
+    if ok { return ?() }
+    return !"bad"
+}
+
+fn color_name(c: Color) -> str {
+    match c {
+        Color.Red { return "red" }
+        Color.Green { return "green" }
+        Color.Mix(n) { return "mix {n}" }
+    }
+}
+
+fn layers(x: int??) -> str {
+    match x {
+        ?inner { return "present {inner}" }
+        None { return "absent" }
+    }
+}
+
+test "equality" {
+    a: int? = None
+    b: int? = None
+    assert a == b
+    assert a != ?0
+    assert save(true) == save(true)
+    assert save(true) != save(false)
+    assert Color.Red == Color.Red
+    assert Color.Red != Color.Green
+    assert Color.Red != Color.Mix(0)
+    assert Marker() == Marker()
+    assert not (Odd() == Odd())
+}
+
+test "match" {
+    assert [color_name(c) for c in [Color.Red, Color.Green, Color.Mix(3)]] == ["red", "green", "mix 3"]
+    match save(true) {
+        ?u { assert u == () }
+        !e { assert false, e.error() }
+    }
+    m: Marker? = ?Marker()
+    match m {
+        ?x { assert x == Marker() }
+        None { assert false, "a present Marker" }
+    }
+}
+
+test "text" {
+    n: int? = None
+    assert "{n} {save(true)} {Color.Red} {Marker()} {Other()}" == "None () Red Marker() Other()"
+}
+
+test "a None of each type and depth" {
+    i: int? = None
+    s: str? = None
+    deep: int?? = None
+    present: int?? = ?None
+    assert "{i} {s} {deep} {present}" == "None None None ?None"
+    assert not (deep == present)
+    assert present == ?None
+    assert layers(deep) == "absent"
+    assert layers(present) == "present None"
+    assert layers(?(?4)) == "present 4"
+}
+
+test "map and set keys" {
+    colors: Map[Color, int] = {}
+    markers: Map[Marker, int] = {}
+    for i in 0..3 {
+        colors[Color.Red] = i
+        colors[Color.Green] = i * 10
+        markers[Marker()] = i
+    }
+    assert colors == {Color.Red: 2, Color.Green: 20}
+    assert markers.len() == 1 and markers[Marker()] == 2
+    assert Set.from_iter([Color.Red, Color.Green, Color.Red]).len() == 2
+    assert Marker().hash() == Marker().hash()
+    assert Color.Red.hash() == Color.Red.hash()
+}
+
+test "lists" {
+    xs: List[int?] = [None, ?1, None]
+    assert xs.count(fn(x: int?) -> bool: x == None) == 2
+    assert [Marker(), Marker()] == [Marker(), Marker()]
+    assert Color.Green in [Color.Red, Color.Green]
+    assert [Color.Red, Color.Mix(1)] != [Color.Red, Color.Green]
+    done := [save(true), save(false), save(true)]
+    assert done == [save(true), save(false), save(true)]
+}
+
+test "through a channel and a task" {
+    colors := Channel[Color]()
+    markers := Channel[Marker]()
+    options := Channel[int?]()
+    results := Channel[!]()
+    for _ in 0..4 {
+        spawn {
+            colors.send(Color.Red)
+            markers.send(Marker())
+            options.send(None)
+            results.send(save(true))
+        }
+    }
+    for _ in 0..4 {
+        assert colors.recv() == ?Color.Red
+        assert markers.recv() == ?Marker()
+        assert options.recv() == ?None
+        assert results.recv() == ?save(true)
+    }
+}
+
+test "json null" {
+    assert json.parse("[null, null]").unwrap() == json.parse("[null,null]").unwrap()
+    xs := json.decode[List[int?]]("[null, 1, null]").unwrap()
+    assert xs == [None, ?1, None]
+    assert json.decode[List[Marker]]("[{{}}, {{}}]").unwrap() == [Marker(), Marker()]
+}
+
+# A container tests identity before `eq`, so two values of a type that writes its own `eq` are two objects.
+test "a type whose eq is not reflexive" {
+    assert not (Odd() == Odd())
+    assert not ([Odd()] == [Odd()])
+    assert not (Odd() in [Odd()])
+    assert not [Odd()].contains(Odd())
+    assert [Odd()].index_of(Odd()) == -1
+    assert not ((Odd(), 1) == (Odd(), 1))
+    assert not (?Odd() == ?Odd())
+    assert {Odd(), Odd()}.len() == 2
+    m: Map[Odd, int] = {}
+    m[Odd()] = 1
+    m[Odd()] = 2
+    assert m.len() == 2
+    assert m.get(Odd()) == None
+    a := Odd()
+    assert [a] == [a]
+}
+
+test "a variant whose eq is not reflexive" {
+    assert not (Miss.Gone == Miss.Gone)
+    assert not ([Miss.Gone] == [Miss.Gone])
+    assert not (Miss.Gone in [Miss.Gone])
+    assert not [Miss.Gone].contains(Miss.Gone)
+    assert [Miss.Gone].index_of(Miss.Gone) == -1
+    assert not ((Miss.Gone, 1) == (Miss.Gone, 1))
+    assert not (?Miss.Gone == ?Miss.Gone)
+    assert {Miss.Gone, Miss.Gone}.len() == 2
+    m: Map[Miss, int] = {}
+    m[Miss.Gone] = 1
+    m[Miss.Gone] = 2
+    assert m.len() == 2
+    assert m.get(Miss.Gone) == None
+}
