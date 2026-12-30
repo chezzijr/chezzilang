@@ -112,7 +112,11 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
 Rerun a test that fails on a busy box alone before you blame a branch, then add it here with its rate. Delete an entry
 when its test is fixed.
 
-None is known (2026-12-28).
+Both failed only inside the full suite, passed 5 of 5 alone, and measure the same on `7d8863910` under load (2026-12-30):
+
+- `chezzi_threads_cli::threads_eight_scales_nested_eager_parallel_tasks_in_body`: 2 of 3 full runs. It needs 3.5 cores; a full
+  box gives about 3.1.
+- `exit_status::eager_job_os_exit_kills_a_main_inside_a_native_hof`: 1 of 3 full runs. Its limit is 1500 ms.
 
 ### Open questions for the owner
 
