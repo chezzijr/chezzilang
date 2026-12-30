@@ -83,7 +83,7 @@ pub(super) enum UnwindThen {
     /// ([`Vm::unwind_halt`]): past every `recover`, with the halt's marker kept on what emerges.
     /// Every `defer` of the unwound frames runs, on frames, so a wait in one parks the task and
     /// counts it asleep (plan 2026-11-18, owner; Go runs defers on the goroutine). Only a cut party
-    /// (`report`: a cancel, an owner bypass) leaves and aborts each level; it waits for them
+    /// (`report`: a cancel) leaves and aborts each level; it waits for them
     /// inline.
     Bypass { report: bool },
 }
@@ -597,6 +597,7 @@ impl Vm {
                 | other @ Op::JsonDecode(_)
                 | other @ Op::Json(_)
                 | other @ Op::ErrorOrigin
+                | other @ Op::RangeCursor
                 | other @ Op::NewList(_)
                 | other @ Op::NewTuple(_)
                 | other @ Op::NewMap(_)
@@ -755,40 +756,26 @@ impl Vm {
             self.assert_hook_frame(base_level)
         };
         let floor = hook.unwrap_or(base_level);
+        if !fatal && !escapes_recover(&rte) {
+            self.drop_cancelled_handlers(floor);
+        }
         let caught_here =
             !fatal && matches!(self.handlers.last().copied(), Some(h) if h.frame_len > floor);
         // TICKET-208 — a delivered job fault (`Cut::RunFault`) bypasses `recover` as a cancel
         // does: it ends the run, and this party's `defer`s still run.
         let cancel_bypass = (self.is_cancelled() || matches!(self.cut, Some(Cut::RunFault)))
             && !(self.in_defer() && caught_here);
-        // TICKET-096 — a nursery OWNER's cut is `Delivered { floor: Some(n) }` while a child fault
-        // recorded at `eager_scheds` index `n` is unwinding it. A handler with `Handler::nursery_len
-        // > n` was installed INSIDE nursery `n`'s body — in the cancelled scope — and must not
-        // catch (measured: `recover` wrapping a `parallel` whose child panics keeps printing
-        // `outer r=Err('boom')` at rc=0, since that handler sits at `nursery_len <= n`, outside
-        // the nursery). The `n < self.eager_scheds.len()` term is a liveness guard: a floor left by a
-        // fault that was neither caught nor propagated cannot bypass an unrelated later handler.
-        // This makes the delivery happen ONCE — the owner aborts at the first delivery instead of
-        // catching and re-reading the recorded fault at every later checkpoint.
-        let owner_bypass = matches!(
-            (self.cut, self.handlers.last()),
-            (Some(Cut::Delivered { floor: Some(n) }), Some(h))
-                if caught_here && n < self.eager_scheds.len() && h.nursery_len > n
-        );
-        if cancel_bypass || owner_bypass || escapes_recover(&rte) {
+        if cancel_bypass || escapes_recover(&rte) {
             let over_mem = rte.is_over_memory;
             let timed = rte.is_timed_out;
             // TICKET-135 (W14-39): a cancelled task aborts and joins every nursery it unwinds
             // past, like a faulting one. With `false` its nested nursery's parked children
             // were orphaned, and at CHEZZI_THREADS=1 the join hung. The hard halts
             // (`--max-heap`, `--timeout`) keep `false`.
-            // TICKET-287 — an owner bypass aborts its nurseries too: with `false` the owner left
-            // its cancelled family running, and a sleeping child's wake found no runner. At a
-            // fiber's outermost loop both funnels park where the fault unwind parks. A hard halt
-            // still waits inline. The task goes on after a nested test's hard halt, so that one
-            // aborts its nurseries; so does a `skip`, which is no halt.
-            let report =
-                cancel_bypass || owner_bypass || rte.is_skip || self.below_is_test(base_level);
+            // At a fiber's outermost loop the cancel funnel parks where the fault unwind parks. A
+            // hard halt still waits inline. The task goes on after a nested test's hard halt, so
+            // that one aborts its nurseries; so does a `skip`, which is no halt.
+            let report = cancel_bypass || rte.is_skip || self.below_is_test(base_level);
             if report && base_level == 0 && !over_mem && !timed {
                 return self.cancel_unwind(rte);
             }
@@ -866,6 +853,25 @@ impl Vm {
             escaped_err: None,
             then,
         })
+    }
+
+    /// A child's fault is unwinding this party, the owner of nursery `n` ([`Cut::Delivered`]): drop
+    /// the `recover` handlers of the loop above `floor` that were installed inside nursery `n`'s
+    /// body, the cancelled scope (`Handler::nursery_len > n`). The nearest handler left is outside
+    /// the block and catches the fault as an ordinary one (TICKET-096). A `defer` is never cut
+    /// ([`Vm::adopt_child_fault`]), so a `recover` in one still catches that `defer`'s own fault.
+    /// The `n < self.eager_scheds.len()` term is a liveness guard: a floor whose nursery has ended
+    /// drops no unrelated later handler.
+    fn drop_cancelled_handlers(&mut self, floor: usize) {
+        let Some(Cut::Delivered { floor: Some(n) }) = self.cut else {
+            return;
+        };
+        if self.in_defer() || n >= self.eager_scheds.len() {
+            return;
+        }
+        while matches!(self.handlers.last(), Some(h) if h.frame_len > floor && h.nursery_len > n) {
+            self.handlers.pop();
+        }
     }
 
     /// The innermost frame at or above `base_level` that is a failed `assert`'s operand `str`
@@ -1191,7 +1197,9 @@ impl Vm {
         // handled; the floor must not survive it and bypass an unrelated later handler.
         // TICKET-195 — cleared only AFTER the recover-block drain just above, which still
         // ranks its `defer` fault below the delivered one.
-        if matches!(self.cut, Some(Cut::Delivered { .. })) {
+        // A `recover` in a `defer` caught that `defer`'s own fault: the cut is of the unwind the
+        // `defer` runs under, and goes on.
+        if matches!(self.cut, Some(Cut::Delivered { .. })) && !self.in_defer() {
             self.cut = None;
         }
         // Drop the scope markers of any defer scopes opened inside the recover block:

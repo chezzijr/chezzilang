@@ -702,7 +702,7 @@ impl Vm {
         // TICKET-096 review fix — a delivered cut's floor indexes THIS fiber's `eager_scheds` (swapped
         // by `swap_ctx`, not carried in `FiberCtx`), so a cut left by the fiber that just parked/died
         // on this shell must not survive into the next fiber scheduled in here, or an unrelated
-        // `recover` in that fiber is wrongly bypassed (`run_until`'s `owner_bypass`). The cut and
+        // `recover` in that fiber is wrongly dropped (`Vm::drop_cancelled_handlers`). The cut and
         // its latch are this fiber's own: saved at every leave below and taken back here, so an
         // unwind that parks or yields (a `defer` drain on frames, a fault park) keeps its cut.
         self.cut = fiber.cut.take();

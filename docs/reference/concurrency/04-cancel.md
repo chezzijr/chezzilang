@@ -119,7 +119,8 @@ A task that waited for a guard looks for a cancel before it takes the guard, so 
 ### A fault in a `parallel` block
 
 - A child's fault ends the block's owner at its next point, in `main`, a function, a task or a pool job, also when it waits at an inner
-  `parallel`. A CPU loop of the owner may run up to 1,024 more steps. A `recover` outside the block catches the fault.
+  `parallel`. A CPU loop of the owner may run up to 1,024 more steps. A `recover` outside the block catches the fault,
+  also when the owner is inside another `recover` in the block; that one does not catch it.
 - The siblings are cancelled, and so are all the `parallel` blocks inside them. A fault of an inner block does not cancel a sibling of
   its owner.
 - A pool made outside the block is not cancelled. A cancelled owner stops waiting in `shutdown()`, and the workers live until the scope
