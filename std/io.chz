@@ -517,7 +517,8 @@ struct File(Stringable, Reader, Writer) {
         hint := " — read binary files with File.read_bytes"
         if r._bad > 0 { return "stream did not contain valid UTF-8" + hint }
         text := self._error("read_line on a closed reader", "", e)
-        if r._held() == 0 { return text }
+        # close() closes the fd before it replaces `_in`, so `r` can still hold part of a line.
+        if r._held() == 0 or not _fd.is_open(self._fd) { return text }
         r._bad = r._buf.len()
         self._cut = text + hint
         return self._cut
