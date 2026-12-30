@@ -7,11 +7,8 @@
 //! nested / Set-of-tuples / bare-tuple rows (`for a, (b, c) in [(1, (2, 3))]`, `for a, b in
 //! {(1, "x")}`, `x = 1, 2`, `return a // b, a % b`).
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-
+use crate::support::grid_cell::{Cell, Expect, run_grid};
 use chezzi::ast::{Pattern, StmtKind};
-use grid_cell::{Cell, Expect, run_grid};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Site {

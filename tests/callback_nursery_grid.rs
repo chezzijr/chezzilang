@@ -10,13 +10,8 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-#[path = "support/spread.rs"]
-mod spread;
-
-use child_end::end_within;
-use spread::spread_cells;
+use crate::support::child_end::end_within;
+use crate::support::spread::spread_cells;
 
 const LIMIT: Duration = Duration::from_secs(10);
 const THREADS: [&str; 3] = ["1", "2", "0"];
@@ -397,7 +392,7 @@ fn outcome(src: &str, threads: &str, want: &str) -> String {
 /// The verdict sampling pass the owner asked for: every program below, `T245_RUNS` runs (default
 /// 20) at T=1, 2, 4 and the default worker count. A finishing program must never report
 /// `deadlock`; a deadlocked one must never hang or finish. Run it on the debug AND the release
-/// binary: `cargo test --test callback_nursery_grid -- --ignored sample_` with and without
+/// binary: `cargo test --test cancel callback_nursery_grid -- --ignored sample_` with and without
 /// `--release`.
 #[test]
 #[ignore = "sampling pass: run with -- --ignored sample_"]

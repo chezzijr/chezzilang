@@ -4,10 +4,7 @@
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
 
 /// The one deadlock header (plan 2026-11-17): every task of the run is blocked.
 const HEADER: &str = "deadlock: every task is blocked";

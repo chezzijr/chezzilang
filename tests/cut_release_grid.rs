@@ -7,6 +7,7 @@
 //! lists them at their guard wait. `CUT` stays for a holder that a per-test verdict drops in
 //! `chezzi test`. Go twin of every fatal cell: `all goroutines are asleep - deadlock!`.
 
+use crate::support::grid_tests::assert_rows;
 use std::process::Command;
 
 /// The one deadlock header: every task of the run is blocked.
@@ -571,20 +572,31 @@ fn check(e: Expect, rc: Option<i32>, stdout: &str, stderr: &str) -> bool {
     }
 }
 
+// One test per resource.
+grid_tests!(RESOURCES in every_cut_cause_releases_the_guard_by_its_cause: [shared, rwwrite, rwread] => crate::cut_release_grid::assert_resource);
+
+fn row_of(r: Res) -> String {
+    format!("{r:?}").to_lowercase()
+}
+
 #[test]
-fn every_cut_cause_releases_the_guard_by_its_cause() {
+fn every_resource_has_a_test() {
+    assert_rows(RESOURCES, Res::ALL.map(row_of));
+}
+
+fn assert_resource(row: &str) {
     for (i, r) in Res::ALL.iter().enumerate() {
         assert_eq!(r.index(), i, "Res::ALL is out of order");
     }
     for (i, c) in Cause::ALL.iter().enumerate() {
         assert_eq!(c.index(), i, "Cause::ALL is out of order");
     }
-    let dir = std::env::temp_dir().join(format!("chz-ticket298-grid-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("chz-ticket298-grid-{row}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create fixture dir");
     let mut bad = Vec::new();
     // `None` = CHEZZI_THREADS unset, the default worker count.
     for t in [Some("1"), Some("2"), None] {
-        for r in Res::ALL {
+        for r in Res::ALL.into_iter().filter(|r| row_of(*r) == row) {
             for c in Cause::ALL {
                 let path = dir.join(format!("{r:?}_{c:?}.chz"));
                 std::fs::write(&path, prog(r, c)).expect("write fixture");

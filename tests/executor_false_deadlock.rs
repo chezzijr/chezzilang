@@ -5,10 +5,7 @@
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
 
 /// One run of the fixture at `threads` workers; `Err` carries the run's stderr.
 fn run_fixture(threads: &str) -> Result<(), String> {

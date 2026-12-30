@@ -4,7 +4,7 @@ Look up a fact here BEFORE you grep. Each fact has ONE owner. Read the owner, ca
 write a second copy next to it (AGENTS.md "Derive, don't mirror").
 
 - **Owner**: the one function, table or type that decides the fact, written `` `name` (`path`) ``.
-  Paths are `src/`-relative. `cargo test --test source_layout` checks that each named file exists
+  Paths are `src/`-relative. `cargo test --test guards source_layout` checks that each named file exists
   and defines the named item, so a move that forgets this index fails the build.
 - **DUPLICATE**: the fact has more than one owner today. The row lists every copy. Do not add a
   copy. If your change touches the fact, delete a copy (or ask) instead of patching one.
@@ -249,12 +249,13 @@ write a second copy next to it (AGENTS.md "Derive, don't mirror").
 
 | Fact | Owner | Notes |
 |---|---|---|
-| Unit-test fixture temp directory | `TmpDir` (`test_support.rs`) | one counter, so two live fixtures never share a path; each crate's tests include the file; the `tests/*.rs` integration tests include it through `tests/support/tmp_dir.rs`, which re-exports this one |
+| Unit-test fixture temp directory | `TmpDir` (`test_support.rs`) | one counter, so two live fixtures never share a path; each crate's tests include the file; the `tests/*.rs` integration tests use it as `crate::support::tmp_dir::TmpDir` |
 | C callback fixture library | `build_callback_so` (`test_support.rs`) | the native FFI tests and the VM FFI goldens (`vm/golden_tests/ffi.rs`) |
 | VM production sources for a source-text rule | `vm_sources` (`vm/tests/mod.rs`) | |
-| Generated-program grid runner | the fn `run_grid` in `tests/support/grid_cell.rs` | 15 grid files under `tests/` include that file: 14 call `run_grid`, `tests/open_binding_grid.rs` calls `run_cell`; a cell expects a stdout, a rejection fragment or a twin program run at test time |
+| Generated-program grid runner | the fn `run_grid` in `tests/support/grid_cell.rs` | 15 grid files under `tests/` use that file: 14 call `run_grid`, `tests/open_binding_grid.rs` calls `run_cell`; a cell expects a stdout, a rejection fragment or a twin program run at test time |
+| Which test program holds a `tests/*.rs` file | the `#[path]` lines of `tests/programs/*.rs`; the `[[test]]` entries of `Cargo.toml` for a file that is a program of its own | each program's first line names its topic; `tests/test_programs.rs` fails for a file in no program or in two |
 | One test per grid row | the macro `grid_tests!` in `tests/support/grid_tests.rs` | each split grid under `tests/`; a row list defines the const and the tests, so a new row gets a test |
-| The "spread cells over N threads, collect the misses" loop | the fn `spread_cells` in `tests/support/spread.rs` | every file that spreads cells over worker threads includes it and calls `spread_cells(threads, n, f)`: each index `i` in `0..n` runs `f(i)` once, and the miss strings it returns are sorted |
+| The "spread cells over N threads, collect the misses" loop | the fn `spread_cells` in `tests/support/spread.rs` | every file that spreads cells over worker threads calls `spread_cells(threads, n, f)`: each index `i` in `0..n` runs `f(i)` once, and the miss strings it returns are sorted |
 | The end of a child process whose pipes a test reads | the fn `end_within` in `tests/support/child_end.rs` | reads both pipes while the child runs, kills it at the limit; a test with a wait of its own (`defer_park_scale`, `mn_pool_ignores_cpu_quota_hangs`, `signal_cli`, `tests/support/child_rusage.rs`) reads on `drain` from the same file; the two `*pingpong_worker_scaling` tests keep a copy, because they must compile alone |
 | A `chezzi test` run of one file under GC stress | the fn `assert_stressed_pass` in `tests/support/stressed_chz.rs` | `tests/gc_blocking_pins.rs` and `tests/try_drain_rooting.rs`; the run is bounded, a timeout fails and is not retried |
 | Test time limit | `slow-timeout` in `.config/nextest.toml` (300 s; `SLOW` past 60 s) | the rule (a test well under 100 s; split with `grid_tests!`; never raise) is in `docs/contributing/dev-commands.md`; `tests/test_time_budget.rs` fails on a `slow-timeout` line without `terminate-after = 5 }` |
@@ -263,7 +264,7 @@ write a second copy next to it (AGENTS.md "Derive, don't mirror").
 ## File map
 
 Put new code in the file that owns its topic. Each file's first line names its topic; read that
-line (or this map) before you open the file. `cargo test --test source_layout` caps a production
+line (or this map) before you open the file. `cargo test --test guards source_layout` caps a production
 file at 2,500 lines and a test file at 3,500.
 
 | Area | Files |

@@ -5,10 +5,8 @@
 
 use std::path::PathBuf;
 use std::process::Command;
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
 
-use tmp_dir::TmpDir;
+use crate::support::tmp_dir::TmpDir;
 
 /// Build the repro project: main.chz imports `deep`, and deep.chz has a bad `import ghost from
 /// doesnotexist` on line 4. Returns the temp dir (keep alive) and the entry path.

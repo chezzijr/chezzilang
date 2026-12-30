@@ -40,10 +40,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
 
 /// Runs `src` at `threads` workers with an optional `CHEZZI_SCHED_SEED`; `None` = still running
 /// after `limit` (killed), with whatever stdout it printed.
@@ -267,14 +264,10 @@ fn cell(name: str, ctx: int, sk: int, rk: int, cap: int, order: int, close: int,
 fn main() {
 "#;
 
-#[path = "support/grid_tests.rs"]
-#[macro_use]
-mod grid_tests;
-
 // The one list of sender contexts, sender kinds and runs, in the order `HARNESS` numbers the first
 // two. It defines [`CTXS`], [`SKS`], [`RUN_NAMES`] and one `#[test]` `<context>::<sender kind>::<run>`
 // per program run, so nextest gives each its own process and its own time limit (TICKET-275, 276).
-grid_tests!(CTXS x SKS x RUN_NAMES: [fiber, job, main, body, demoted] x [send, trysend, waitsend] x [t1, t2, t0, t2_seed185] => crate::assert_program);
+grid_tests!(CTXS x SKS x RUN_NAMES: [fiber, job, main, body, demoted] x [send, trysend, waitsend] x [t1, t2, t0, t2_seed185] => crate::channel_handoff_grid::assert_program);
 const RKS: [&str; 6] = ["recv", "tryrecv", "forin", "waitrecv", "demrecv", "demwait"];
 const CAPS: [i64; 3] = [0, 1, -1];
 const ORDERS: [&str; 2] = ["senderfirst", "receiverfirst"];
@@ -597,9 +590,12 @@ fn grid_is_split_into_one_test_per_program() {
         .output()
         .unwrap();
     let listed = String::from_utf8_lossy(&out.stdout);
+    // The program holds other test files too: count this one's tests.
+    let own = concat!(module_path!(), "::").split_once("::").unwrap().1;
     let grid_tests = listed
         .lines()
-        .filter(|l| l.ends_with(": test") && !l.contains("grid_is_split_into_one_test_per_program"))
+        .filter(|l| l.starts_with(own) && l.ends_with(": test"))
+        .filter(|l| !l.contains("grid_is_split_into_one_test_per_program"))
         .count();
     let want = CTXS.len() * SKS.len() * RUN_NAMES.len() + 3;
     assert!(

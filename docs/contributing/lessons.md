@@ -296,8 +296,10 @@ check-OK-then-broken program, and a JIT would trust the static type.
   in-process capture splices task output in spawn-slot order; the CLI streams line-atomically. CPU
   contention looks like flakiness: check `uptime` and `pgrep cargo` first, and do not relax an
   assertion until the flake stops.
-- **A test that needs ≥2 free workers or a wall-clock assertion is its own binary in `tests/`.**
-  The lib suite shares one process-wide worker count and runner budget (`width::RUNNERS`).
+- **A test that needs ≥2 free workers or a wall-clock assertion is a file in `tests/`**, in the
+  `timing` program (`tests/programs/timing.rs`), or with a `[[test]]` entry of its own when it runs the
+  VM in its own process. The lib suite shares one process-wide worker count and runner budget
+  (`width::RUNNERS`).
 - **A test reads a child's pipes while the child runs**, through `end_within`
   (`tests/support/child_end.rs`). Linux gives a user with many open pipes 8 KB ones, and a child that
   fills its pipe blocks on the write and looks like a hang. Exception: a test of what a program does when its

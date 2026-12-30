@@ -26,10 +26,7 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::PathBuf;
 use std::process::Command;
 
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-
-use tmp_dir::TmpDir;
+use crate::support::tmp_dir::TmpDir;
 
 /// `chezzi run <entry>` with **core dumps disabled** in the child. One of these tests aborts the
 /// child on purpose; without this the suite deposits a core dump per run on any host with

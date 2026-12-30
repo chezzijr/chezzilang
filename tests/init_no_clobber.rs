@@ -1,11 +1,8 @@
 //! CLI-level and doc-contract tests for `chezzi init`'s no-clobber guarantee (W8-24): an existing
 //! `src/main.chz` or `src/main_test.chz` is kept, not overwritten, and the docs must say so.
 
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-
+use crate::support::tmp_dir::TmpDir;
 use std::process::Command;
-use tmp_dir::TmpDir;
 
 #[test]
 fn init_cli_keeps_an_existing_main_chz() {

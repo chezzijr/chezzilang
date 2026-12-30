@@ -4,10 +4,7 @@
 
 use std::process::Command;
 
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-
-use tmp_dir::TmpDir;
+use crate::support::tmp_dir::TmpDir;
 
 /// Both skip a directory they cannot open, so a walk that kept one file open per level would return
 /// a part of the tree with no error.

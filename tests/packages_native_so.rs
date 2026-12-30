@@ -3,10 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-
-use tmp_dir::TmpDir;
+use crate::support::tmp_dir::TmpDir;
 
 fn run(dir: &Path, args: &[&str]) -> (String, String, bool) {
     let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))

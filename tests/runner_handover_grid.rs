@@ -10,15 +10,10 @@
 //! Spawns and polls: a starved child still runs, so the test kills it at the deadline.
 
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-#[path = "support/spread.rs"]
-mod spread;
-
-use child_end::end_within;
-use spread::spread_cells;
+use crate::support::child_end::end_within;
+use crate::support::grid_tests::assert_rows;
 
 const SPINNERS: [&str; 7] = ["spawn", "par", "job", "job2", "jobnursery", "map", "update"];
 const VICTIMS: [&str; 8] = [
@@ -41,8 +36,8 @@ const ACTIONS: [(&str, &[&str], i32); 4] = [
 /// `None` leaves `CHEZZI_THREADS` unset (the default worker count).
 const THREADS: [Option<&str>; 3] = [Some("1"), Some("2"), None];
 
+/// A run that lives longer is killed and fails.
 const PASS_BOUND: Duration = Duration::from_secs(2);
-const KILL_AT: Duration = Duration::from_secs(3);
 
 const PRELUDE: &str = r#"import std.time
 import std.os
@@ -193,60 +188,54 @@ fn prog(spinner: &str, victim: &str, action: &str) -> String {
     out
 }
 
-#[test]
-fn every_victim_acts_while_the_spinner_runs() {
-    let dir = std::env::temp_dir().join(format!("chz-ticket205-grid-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("create fixture dir");
+// One test per spinner kind.
+grid_tests!(SPINNER_ROWS in every_victim_acts_while_the_spinner_runs: [spawn, par, job, job2, jobnursery, map, update] => crate::runner_handover_grid::assert_spinner);
 
-    let mut cells = Vec::new();
-    for s in SPINNERS {
-        for v in VICTIMS {
-            for (a, _, want) in ACTIONS {
-                let path = dir.join(format!("{s}-{v}-{a}.chz"));
-                std::fs::write(&path, prog(s, v, a)).expect("write fixture");
-                for t in THREADS {
-                    cells.push((s, v, a, want, t, path.clone()));
+#[test]
+fn every_spinner_has_a_test() {
+    assert_rows(SPINNER_ROWS, SPINNERS);
+}
+
+/// Did the victim act inside [`PASS_BOUND`]?
+fn victim_acts(path: &std::path::Path, action: &str, want: i32, threads: Option<&str>) -> bool {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_chezzi"));
+    cmd.arg("run")
+        .arg(path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    match threads {
+        Some(t) => cmd.env("CHEZZI_THREADS", t),
+        None => cmd.env_remove("CHEZZI_THREADS"),
+    };
+    let child = cmd.spawn().expect("spawn chezzi");
+    let (status, out, _) = end_within(child, PASS_BOUND);
+    status.and_then(|st| st.code()) == Some(want) && (action != "print" || out.contains('V'))
+}
+
+/// One cell at a time: each cell holds a spinner, and the `timing` group already runs a few of these
+/// tests at once. More would measure the machine.
+fn assert_spinner(s: &str) {
+    let dir = std::env::temp_dir().join(format!("chz-ticket205-grid-{s}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create fixture dir");
+    let mut red = Vec::new();
+    let mut cells = 0;
+    for v in VICTIMS {
+        for (a, _, want) in ACTIONS {
+            let path = dir.join(format!("{s}-{v}-{a}.chz"));
+            std::fs::write(&path, prog(s, v, a)).expect("write fixture");
+            for t in THREADS {
+                cells += 1;
+                if !victim_acts(&path, a, want, t) {
+                    red.push(format!("{s}/{v}/{a}/{}", t.unwrap_or("unset")));
                 }
             }
         }
     }
-
-    // Runs one cell; `true` when the victim acted inside `PASS_BOUND`. A closure, not a helper fn:
-    // `tests/no_wall_clock_ratio_gates.rs` reads the clock off this test body.
-    let victim_acts = |path: &std::path::Path, action: &str, want: i32, threads: Option<&str>| {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_chezzi"));
-        cmd.arg("run")
-            .arg(path)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        match threads {
-            Some(t) => cmd.env("CHEZZI_THREADS", t),
-            None => cmd.env_remove("CHEZZI_THREADS"),
-        };
-        let start = Instant::now();
-        let child = cmd.spawn().expect("spawn chezzi");
-        let (status, out, _) = end_within(child, KILL_AT);
-        let elapsed = start.elapsed();
-        status.and_then(|st| st.code()) == Some(want)
-            && elapsed < PASS_BOUND
-            && (action != "print" || out.contains('V'))
-    };
-
-    // Three cells at a time: each cell holds a spinner, so more would measure the machine.
-    let red = spread_cells(3, cells.len(), |i| {
-        let (s, v, a, want, t, path) = &cells[i];
-        if victim_acts(path, a, *want, *t) {
-            vec![]
-        } else {
-            vec![format!("{s}/{v}/{a}/{}", t.unwrap_or("unset"))]
-        }
-    });
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
         red.is_empty(),
-        "runner hand-over grid red: {} of {} cells\n{}",
+        "runner hand-over grid red: {} of {cells} cells\n{}",
         red.len(),
-        cells.len(),
         red.join("\n")
     );
 }

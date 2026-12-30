@@ -4,10 +4,7 @@
 //! ordinary empty protocol, so the `print` pack, an `Any` param, a `Stringable` param and
 //! `y: Any = ...` all give the same answer, and a concrete param may fill `T`.
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-
-use grid_cell::{Cell, Expect, run_grid};
+use crate::support::grid_cell::{Cell, Expect, run_grid};
 
 const DECLS: &str = "import Stringable from std.string
 protocol Default {

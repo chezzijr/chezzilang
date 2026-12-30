@@ -6,14 +6,8 @@
 //! generated program run through the built binary, judged by a literal stdout, stderr fragments
 //! and an exit code. Channels order the events, so a cell does not depend on timing.
 
-#[path = "support/grid_tests.rs"]
-#[macro_use]
-mod grid_tests;
-
 #[cfg(unix)]
-#[path = "support/child_rusage.rs"]
-mod child_rusage;
-
+use crate::support::child_rusage;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -280,7 +274,7 @@ grid_tests!(PLACES x EVENTS x WORKERS:
     [fn_body, closure, spawn_body, defer_body, module_top, helper, if_for, direct]
     x [returns, main_ends, faults, parent_faults, deadlock]
     x [t1, t2, tdefault]
-    => crate::cell);
+    => crate::spawn_daemon_grid::cell);
 
 /// A `spawn` that reports on `done`, at `indent`.
 fn task_block(indent: usize) -> String {
@@ -338,7 +332,7 @@ mod spawn_in_recover {
     grid_tests!(RECOVERS x RECOVER_WORKERS:
         [in_module, in_fn, in_field_default, in_closure, after_caught_fault]
         x [t1, t2, tdefault]
-        => crate::recover_cell);
+        => crate::spawn_daemon_grid::recover_cell);
 }
 
 const SLEEPER: &str =
@@ -460,7 +454,7 @@ mod acceptance_programs {
             a8_module_daemon_serves_tests,
         ]
         x [t1, t2, tdefault]
-        => crate::accept);
+        => crate::spawn_daemon_grid::accept);
 }
 
 /// A test file's module-level server daemon, its client and a channel nobody sends to.
@@ -642,7 +636,7 @@ mod test_daemon_fault {
             file_daemon_counts_not_run,
         ]
         x [t1, t2, tdefault]
-        => crate::test_fault_cell);
+        => crate::spawn_daemon_grid::test_fault_cell);
 }
 
 /// The JSON totals carry the count of tests a file daemon's fault stopped.

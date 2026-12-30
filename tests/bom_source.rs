@@ -2,11 +2,8 @@
 //! `test`, `tokens`, `ast` and imported modules (TICKET-058). Drives the real
 //! `env!("CARGO_BIN_EXE_chezzi")` binary via `std::process::Command`.
 
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-
+use crate::support::tmp_dir::TmpDir;
 use std::process::Command;
-use tmp_dir::TmpDir;
 
 #[test]
 fn run_strips_a_leading_bom() {

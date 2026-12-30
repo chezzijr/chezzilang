@@ -245,7 +245,7 @@ Facts with several deciders (from the grammar hunter's table):
 | what a statement contains | one owner, `stmt_blocks` (`src/ast/mod.rs`), one exhaustive match over every statement kind; the yield scan (`parser/stmt.rs`) and the generator rules (`checker/fn_body.rs`) read it (2026-11-08) | done (S3-4) |
 | a fused two-character token that means two operators | one decider, `Lexer::question` (`lexer/mod.rs`); the three parser splits are deleted (TICKET-272). `!=` after a type is still split in the parser (`bang_eq`) | split it in one place (S2-3) |
 | the shape of a tuple, a negative literal, a bound head | a tuple: one reader, `comma_tail` (`parser/cursor.rs`), for the value, type, pattern and target lists, and one writer, `tuple_tail` (`base/words.rs`) (TICKET-273); a negative literal and a bound head: separate code in expression, type and pattern position | one helper per form, parameterised by the element parser (S3-6) |
-| the grammar is the specification | `cargo test conformance` compares accept/reject on a corpus; it never compares the tree and never checks that a parser-accepted program is derived by the grammar | a mutation differential in the suite (a working model ran about 146,000 mutants with no parser crash) |
+| the grammar is the specification | `cargo test --lib conformance` compares accept/reject on a corpus; it never compares the tree and never checks that a parser-accepted program is derived by the grammar | a mutation differential in the suite (a working model ran about 146,000 mutants with no parser crash) |
 
 Clean: the expression parser (3,000-expression parenthesisation differential, 0 differences); statements
 never join across lines; dangling `else`/`elif` matched CPython on about 4,300 generated programs; bracket

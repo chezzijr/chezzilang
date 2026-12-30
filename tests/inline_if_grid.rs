@@ -5,10 +5,7 @@
 //! arm, match-expression arm, parentheses, call argument}. One generated program per cell, run
 //! through the built `chezzi` binary; every accept cell RUNS.
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-
-use grid_cell::{Cell, Expect, run_grid};
+use crate::support::grid_cell::{Cell, Expect, run_grid};
 
 const LIB: &str = "fn g() -> int? {
     return None

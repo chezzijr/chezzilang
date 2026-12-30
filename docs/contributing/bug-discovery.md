@@ -31,7 +31,7 @@ The remedy has two parts:
 | Golden suite | `assert_golden_out` / `golden_entry*` (`src/vm/golden_tests/`), golden `examples/*.chz` + `.expected` | a change from a literal expected output |
 | Two-worker-count differential | `tests/chezzi_threads_cli.rs` | a verdict on `tests/chz` that changes between the default worker count and `CHEZZI_THREADS=2` |
 | Ported Go test/chan | `tests/chz/go/` (`NOTICE`) | channel behavior that drifts from Go on Go's own programs |
-| Grammar conformance | `docs/reference/grammar.bnf`, `src/conformance.rs`, `tests/corpus/`, `cargo test conformance` | parser drift from the grammar (syntax only) |
+| Grammar conformance | `docs/reference/grammar.bnf`, `src/conformance.rs`, `tests/corpus/`, `cargo test --lib conformance` | parser drift from the grammar (syntax only) |
 | Panic-fuzz | `src/panicfuzz/`, `tests/panicfuzz.rs`, `src/bin/panicfuzz.rs` | a Rust panic or signal crash in `chezzi check` |
 | CPython differential | `src/difftest/`, `tests/difftest.rs`, `src/bin/difffuzz.rs` | stdout that differs from CPython on generated programs |
 | DSA known-answer judge | `judge/`, `tests/judge.rs` | wrong answers on Library Checker and CSES problems |
@@ -82,7 +82,7 @@ adversarial input generation.
    not run TSan. The parallel-reader path rests on the compile-time `Heap: Sync` assertion and on
    `tests/rwshared_parallel_readers_stress.rs` at `CHEZZI_THREADS` 1, 2 and default. With a nightly,
    run: `RUSTFLAGS="-Zsanitizer=thread" cargo +nightly test -Zbuild-std --target
-   x86_64-unknown-linux-gnu --test rwshared_parallel_readers_stress`.
+   x86_64-unknown-linux-gnu --test sched rwshared_parallel_readers_stress`.
 
 **Tier 3.**
 
@@ -267,7 +267,7 @@ A finding reports the seed and the raw input (there is no shrink pass). Reproduc
 `panicfuzz --seed N`. This lever never runs the VM.
 
 ```sh
-cargo test --test panicfuzz                # CI gate: unit guards + fuzz seeds 0..2000
+cargo test --test fuzz panicfuzz           # CI gate: unit guards + fuzz seeds 0..2000
 cargo build --release --bin chezzi --bin panicfuzz
 ./target/release/panicfuzz --seeds 0..200000   # unattended sweep (~30-50 min of subprocess spawns)
 ./target/release/panicfuzz --seed 12345        # reproduce one seed (prints the triggering input)
@@ -423,8 +423,8 @@ Chezzi fault is therefore a real bug. Deliberate overflow testing is the opt-in 
 a Chezzi recoverable panic vs a Python bignum is a separate outcome, not a stdout diff.
 
 ```sh
-cargo test --test difftest                 # CI gate: P0 probes + fixed seed range (reproducible)
-cargo test --test difftest -- --ignored    # heavier sweep (fuzz_full_heavy, seeds 0..3000)
+cargo test --test fuzz difftest            # CI gate: P0 probes + fixed seed range (reproducible)
+cargo test --test fuzz difftest -- --ignored    # heavier sweep (fuzz_full_heavy, seeds 0..3000)
 
 cargo build --release --bin chezzi --bin difffuzz
 ./target/release/difffuzz --seeds 0..100000          # unattended fuzz (full features)
@@ -454,7 +454,7 @@ answers, so its oracle depends on neither the VM nor CPython.
   hang (`TIME`), crash or host panic (`PANIC`) stays isolated.
 
 How to run it, add a problem and read the verdicts: [`judge/README.md`](../../judge/README.md).
-`tests/judge.rs` runs the samples on every `cargo test`; `cargo test --release --test judge --
+`tests/judge.rs` runs the samples on every `cargo test`; `cargo test --release --test guards judge --
 --ignored` runs the full sweep.
 
 ## Seeded scheduler oracle (`src/schedfuzz/`)

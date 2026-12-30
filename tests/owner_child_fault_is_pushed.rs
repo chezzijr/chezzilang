@@ -5,10 +5,7 @@
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
 
 /// Run `src` under `chezzi run`, killing it after `limit`. Returns (stdout, stderr, timed_out).
 fn run_bounded(name: &str, src: &[&str], limit: Duration) -> (String, String, bool) {

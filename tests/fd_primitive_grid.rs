@@ -9,13 +9,7 @@
 //! Each run is its own process and must exit 0 with its golden stdout within [`LIMIT`]. A run that
 //! outlives the bound is killed and FAILS. It is never retried.
 
-#[path = "support/child_end.rs"]
-mod child_end;
-#[path = "support/grid_tests.rs"]
-#[macro_use]
-mod grid_tests;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -1454,7 +1448,7 @@ fn assert_cell(kind: &str, threads: &str) {
     assert_eq!(out, want, "{name}: stdout\nstderr:\n{err}");
 }
 
-grid_tests!(KINDS x THREADS: [disk, closed, no_open, facts, console, sibling, close_ends, dropped, file_protocols, udp, udp_sites, udp_timeout, udp_ends, udp_callback, udp_hot, udp_cold, tcp, unix, wrong_kind, full_send, connect, connect_waits, stream_limits, stream_ends, stream_defer, stream_callback, stream_hot, stream_cold, utf8_prefix, two_ways, two_accepts, two_receivers, one_limit, one_cancel, close_three, child_cancel, child_sibling, child_ends, child_broken_pipe, child_big, child_wait, child_wait_ends, child_wait_no_thread, child_wrong_kind, child_kept, parked_args, dial_cancel, carry_once, errno, errno_tasks, ffi_wait, ffi_wait_cancel, ffi_wait_callback, ffi_wait_refused] x [t1, t4] => crate::assert_cell);
+grid_tests!(KINDS x THREADS: [disk, closed, no_open, facts, console, sibling, close_ends, dropped, file_protocols, udp, udp_sites, udp_timeout, udp_ends, udp_callback, udp_hot, udp_cold, tcp, unix, wrong_kind, full_send, connect, connect_waits, stream_limits, stream_ends, stream_defer, stream_callback, stream_hot, stream_cold, utf8_prefix, two_ways, two_accepts, two_receivers, one_limit, one_cancel, close_three, child_cancel, child_sibling, child_ends, child_broken_pipe, child_big, child_wait, child_wait_ends, child_wait_no_thread, child_wrong_kind, child_kept, parked_args, dial_cancel, carry_once, errno, errno_tasks, ffi_wait, ffi_wait_cancel, ffi_wait_callback, ffi_wait_refused] x [t1, t4] => crate::fd_primitive_grid::assert_cell);
 
 /// `chezzi test --timeout` ends a call that waits without end, parked or in place.
 #[test]

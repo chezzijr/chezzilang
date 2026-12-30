@@ -32,19 +32,11 @@
 use std::path::Path;
 use std::process::Command;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-#[path = "support/chz_dirs.rs"]
-mod chz_dirs;
-#[path = "support/grid_tests.rs"]
-#[macro_use]
-mod grid_tests;
-
-use child_end::{drain, output_within};
+use crate::support::child_end::{drain, output_within};
+use crate::support::chz_dirs;
 
 #[cfg(unix)]
-#[path = "support/child_rusage.rs"]
-mod child_rusage;
+use crate::support::child_rusage;
 
 /// W8-8's serialization gates (TICKET-059) bound child CPU against child WALL on ONE run, rather than
 /// dividing two wall-clock samples from two separate runs: at `CHEZZI_THREADS=1` a single runner
@@ -102,7 +94,7 @@ fn run_chz_test(
 }
 
 // One test per `tests/chz` subdirectory (TICKET-276): `chz_suite_passes_at_a_second_worker_count::<dir>`.
-grid_tests!(CHZ_DIRS in chz_suite_passes_at_a_second_worker_count: [go, r#macro, meta, spec, stdlib, suites] => crate::assert_chz_dir_at_two_worker_counts);
+grid_tests!(CHZ_DIRS in chz_suite_passes_at_a_second_worker_count: [go, r#macro, meta, spec, stdlib, suites] => crate::chezzi_threads_cli::assert_chz_dir_at_two_worker_counts);
 
 /// Every subdirectory of `tests/chz` has a row in [`CHZ_DIRS`], and no `.chz` file sits outside one.
 #[test]

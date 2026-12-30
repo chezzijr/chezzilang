@@ -23,13 +23,7 @@
 //!
 //! Each variant runs at `CHEZZI_THREADS` 1, 2 and 4, unseeded and at `CHEZZI_SCHED_SEED` 1..3.
 
-#[path = "support/child_end.rs"]
-mod child_end;
-#[path = "support/grid_tests.rs"]
-#[macro_use]
-mod grid_tests;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
 use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -337,4 +331,4 @@ fn cell(k: &str, ctx: &str) {
 }
 
 grid_tests!(KINDS x CTXS: [recv, send_full, send_rdv, wait, timer, sleep, guard, rwguard, nursery,
-    exec_join, task_get, accept, stdin] x [main, task, job, callback, defer] => crate::cell);
+    exec_join, task_get, accept, stdin] x [main, task, job, callback, defer] => crate::awake_count_grid::cell);

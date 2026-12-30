@@ -8,10 +8,7 @@
 //! Both carriers of `head[T…]` (a one-arg `Index`, a multi-arg `TypeApply`) are read through
 //! `ast::type_application`; a red cell here means a second decider has come back.
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-
-use grid_cell::{Cell, Expect, run_grid};
+use crate::support::grid_cell::{Cell, Expect, run_grid};
 
 const LIB: &str = "fn idt[A](a: A) -> A {
     return a

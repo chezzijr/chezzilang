@@ -3,16 +3,12 @@
 //! Where a test needs an order, the files make it themselves: one writes a file, another waits for it.
 //! No test asserts a time; the one clock is the bound on a hang ([`HANG`]).
 
-#[path = "support/child_end.rs"]
-mod child_end;
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-
-use child_end::end_within;
+use crate::support::child_end;
+use crate::support::child_end::end_within;
+use crate::support::tmp_dir::TmpDir;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
-use tmp_dir::TmpDir;
 
 /// What a fixture may use, and the line that makes it do so. A file gets the lines it needs: an unused
 /// one is a warning.
@@ -390,10 +386,11 @@ fn the_lines_about_the_run_come_once() {
 }
 
 /// `--jobs=1` and a single file need no other process. A subprocess of a test gets the limit on open
-/// files that the run was started with, wherever the file ran.
+/// files that the run was started with, wherever the file ran. It gets it a moment after its start, so
+/// it waits for that.
 #[test]
 fn which_process_runs_a_file() {
-    let body = "test \"shows\" {\n    limit := process.run(\"ulimit -Sn\").unwrap().stdout.decode().unwrap()\n    \
+    let body = "test \"shows\" {\n    limit := process.run(\"until [ $(ulimit -Sn) = 200 ]; do :; done; echo 200\").unwrap().stdout.decode().unwrap()\n    \
                 print(\"{os.getpid()} {limit.strip()}\")\n}\n";
     let t = dir(&[("a", body), ("b", body)]);
     for (args, own) in [

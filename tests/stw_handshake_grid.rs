@@ -8,13 +8,7 @@
 //! A run that outlives the bound is killed and FAILS. It is never retried: a retry would hide a
 //! missed detach that hangs one run in N.
 
-#[path = "support/child_end.rs"]
-mod child_end;
-#[path = "support/grid_tests.rs"]
-#[macro_use]
-mod grid_tests;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -532,11 +526,11 @@ fn assert_cell(mode: &str, threads: &str) {
     );
 }
 
-grid_tests!(MODES x THREADS: [demote, in_place, help, inline_sleep, rendezvous, executor_join, nursery_join, socket_park, socket_in_place, fifo_open_rendezvous, extern_sleep_does_not_stall_stop] x [t1, t2, tdefault] => crate::assert_cell);
+grid_tests!(MODES x THREADS: [demote, in_place, help, inline_sleep, rendezvous, executor_join, nursery_join, socket_park, socket_in_place, fifo_open_rendezvous, extern_sleep_does_not_stall_stop] x [t1, t2, tdefault] => crate::stw_handshake_grid::assert_cell);
 // M1.8 — no `t1` cell: at one worker the first fiber's demoted sleep waits for the runner permit
 // that the second fiber keeps inside C, which waits for the first (an extern call keeps its
 // permit), and the print has no third runner to stall.
-grid_tests!(WAIT_MODES x WAIT_THREADS: [extern_callback_blocks, print_busy_reader] x [t2, tdefault] => crate::assert_cell);
+grid_tests!(WAIT_MODES x WAIT_THREADS: [extern_callback_blocks, print_busy_reader] x [t2, tdefault] => crate::stw_handshake_grid::assert_cell);
 
 /// A run of `benches/chz/many_list.chz` counts stops and times them (`stw_max_us` > 0). On a
 /// release build the longest stop is also under 100 ms. M2.9: the bound was 10 ms (M1.9), but the

@@ -17,40 +17,15 @@
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
+use crate::support::cpu_fibers::CPU_FIBERS;
 
 #[test]
 fn d3_thousands_of_cpu_fibers_all_complete() {
-    let program = "\
-import Shared from std.concurrency
-
-fn work(s: Shared[int]) {
-    i := 0
-    while i < 100 {
-        i += 1
-    }
-    s.update(fn(x): x + 1)
-}
-
-fn main() {
-    s := Shared(0)
-    parallel {
-        for _ in 0..10000 {
-            spawn work(s)
-        }
-    }
-    print(s.get())
-}
-
-main()
-";
     let dir = std::env::temp_dir().join(format!("chz-ticket114-d3-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create fixture dir");
     let path = dir.join("d3_cpu_fibers.chz");
-    std::fs::write(&path, program).expect("write d3 fixture");
+    std::fs::write(&path, CPU_FIBERS).expect("write d3 fixture");
 
     let child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .arg("run")

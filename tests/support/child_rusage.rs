@@ -1,13 +1,10 @@
 //! Shared per-child wall/user/sys measurement, moved out of `tests/chezzi_threads_sys_time.rs`
 //! (TICKET-059) so `tests/chezzi_threads_cli.rs` can reuse it for its two W8-8 serialization gates.
-//! Included via `#[path]` rather than as a crate dependency: cargo auto-discovers `tests/*.rs` and
-//! `tests/*/main.rs` as test targets, and a module under `tests/support/` is neither.
 
 #[cfg(unix)]
+use crate::support::child_end::drain;
+#[cfg(unix)]
 use std::process::Command;
-
-#[path = "child_end.rs"]
-mod child_end;
 
 /// Per-child wall/user/sys via `libc::wait4` on the spawned pid, rather than `Child::wait()` (which
 /// surfaces no rusage) or `getrusage(RUSAGE_CHILDREN)` (which would aggregate every child this test
@@ -97,8 +94,8 @@ fn run_rusage(
     let mut child = cmd.spawn().expect("spawn chezzi");
     let pid = child.id() as libc::pid_t;
 
-    let stdout_reader = child_end::drain(child.stdout.take().expect("stdout piped"));
-    let _stderr_reader = child_end::drain(child.stderr.take().expect("stderr piped"));
+    let stdout_reader = drain(child.stdout.take().expect("stdout piped"));
+    let _stderr_reader = drain(child.stderr.take().expect("stderr piped"));
 
     let mut status: libc::c_int = 0;
     let mut rusage: libc::rusage = unsafe { std::mem::zeroed() };

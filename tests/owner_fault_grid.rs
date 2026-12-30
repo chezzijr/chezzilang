@@ -13,16 +13,8 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-#[path = "support/child_end.rs"]
-mod child_end;
-#[path = "support/grid_tests.rs"]
-#[macro_use]
-mod grid_tests;
-#[path = "support/spread.rs"]
-mod spread;
-
-use child_end::end_within;
-use spread::spread_cells;
+use crate::support::child_end::end_within;
+use crate::support::spread::spread_cells;
 
 /// Runs `src` at `threads` workers; `None` = still running after `limit` (killed). With `stdin`,
 /// stdin is a pipe that receives one line, [`FED_LINE`], when the program prints [`FAULT_SEEN`] and is
@@ -466,7 +458,7 @@ fn check_cell(c: &Cell) -> Vec<String> {
 
 // Every blocking op × every owner kind × every context, at T=0; the `plain` context also at T=1,
 // T=2 and seeds. A child's fault must cut its owner wherever it waits.
-grid_tests!(OWNERS in every_op_and_context: [main_body, fn_in_main, spawned_owner, fiber_nested, executor_job] => crate::assert_owner);
+grid_tests!(OWNERS in every_op_and_context: [main_body, fn_in_main, spawned_owner, fiber_nested, executor_job] => crate::owner_fault_grid::assert_owner);
 
 fn assert_owner(kind: &str) {
     let cells = cells(kind);

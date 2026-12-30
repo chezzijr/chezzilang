@@ -2,11 +2,8 @@
 //! with the built `chezzi` binary. `warns` lists the names that must be reported, once each; every
 //! other import of the program must be silent.
 
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-
+use crate::support::tmp_dir::TmpDir;
 use std::process::Command;
-use tmp_dir::TmpDir;
 
 const LIB: &str = "\
 fn f(x: int = 1) -> int {

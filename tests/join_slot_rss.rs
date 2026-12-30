@@ -5,8 +5,7 @@
 //! on the debug binary); a join that copies them costs about 21 MiB more.
 
 #[cfg(unix)]
-#[path = "support/child_rusage.rs"]
-mod child_rusage;
+use crate::support::child_rusage;
 
 /// The bound on (one 100k nursery) - (100 nurseries of 1k), in KiB. Measured 2026-11-18, debug
 /// binary: about 11 MiB with the in-place reduce, about 32 MiB with the copying join.

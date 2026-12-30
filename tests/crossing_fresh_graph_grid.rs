@@ -13,10 +13,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
 
 const LIMIT: Duration = Duration::from_secs(60);
 const THREADS: [Option<&str>; 3] = [Some("1"), Some("2"), None];

@@ -7,14 +7,10 @@
 //! Rule under test (POSIX `exit(3)` / bash / Python / Go): the process status is the LOW 8 BITS of
 //! the code — `code & 0xff`. So `-1` → 255, `300` → 44, `-256` → 0.
 
-#[path = "support/hang_deadline.rs"]
-mod hang_deadline;
-
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-
+use crate::support::child_end;
+use crate::support::hang_deadline;
+use crate::support::tmp_dir::TmpDir;
 use std::process::Command;
-use tmp_dir::TmpDir;
 
 /// The one deadlock header: every task of the run is blocked (Go's `fatal error: all goroutines
 /// are asleep - deadlock!`). Each blocked task follows at its wait, joins included.
@@ -129,8 +125,7 @@ fn run_capped_timed(
         .stdout(std::process::Stdio::piped())
         .spawn()
         .expect("spawn chezzi");
-    let (status, out, _) =
-        hang_deadline::child_end::end_within(child, std::time::Duration::from_secs(secs));
+    let (status, out, _) = child_end::end_within(child, std::time::Duration::from_secs(secs));
     let Some(status) = status else {
         panic!(
             "chezzi {} {} hung for >{secs}s",

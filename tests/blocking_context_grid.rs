@@ -10,13 +10,9 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-#[path = "support/spread.rs"]
-mod spread;
-
-use child_end::end_within;
-use spread::spread_cells;
+use crate::support::child_end::end_within;
+use crate::support::grid_tests::assert_rows;
+use crate::support::spread::spread_cells;
 
 /// Runs `src` at `threads` workers; `None` = still running after `limit` (killed).
 fn run(name: &str, src: &str, threads: &str, limit: Duration) -> Option<(i32, String, String)> {
@@ -108,7 +104,7 @@ fn x2_socket_read_in_main_callback_blocks_and_reads() {
     assert_cell("x2", src, "['ok']\n");
 }
 
-// ---- The op × context × satisfier grid (`grid_every_op_in_every_context`) ----
+// ---- The op × context × satisfier grid (`every_context::<op>`) ----
 
 /// Who satisfies the blocked op: a sibling task (or the harness, for stdin), the op's own
 /// deadline, or nothing at all.
@@ -563,13 +559,26 @@ fn check_cell(c: &Cell) -> Vec<String> {
     misses
 }
 
-/// Every blocking op × every execution context × {sibling, deadline, nothing}, each at T=1, T=2
+// One test per blocking op, in every context.
+grid_tests!(OPS in every_context: [recv, send, wait_recv, wait_timer, wait_recv_timer, wait_closed_timer, wait_send, wait_guarded, wait_all_off, sleep, stdin, socket, shutdown, guard, bare_timer, nested, task_get, http, file] => crate::blocking_context_grid::assert_op);
+
+/// The row of [`OPS`] that a cell belongs to: the first part of its name.
+fn op_of(c: &Cell) -> &str {
+    c.name.split('/').next().expect("an op")
+}
+
+#[test]
+fn every_op_has_a_test() {
+    assert_rows(OPS, cells().iter().map(op_of));
+}
+
+/// One blocking op × every execution context × {sibling, deadline, nothing}, each at T=1, T=2
 /// and T=0 (plus seeds 1..3 at T=1/T=2 for a sibling cell), against the Go answer for the cell
 /// or a documented table cell. Red on base: C1, E1-E4, X1, X1-cb, X2, F1 and the (d)
 /// wait-send-arm cells in main/job callbacks.
-#[test]
-fn grid_every_op_in_every_context() {
-    let cells = cells();
+fn assert_op(op: &str) {
+    let mut cells = cells();
+    cells.retain(|c| op_of(c) == op);
     let misses = spread_cells(4, cells.len(), |i| check_cell(&cells[i]));
     assert!(
         misses.is_empty(),

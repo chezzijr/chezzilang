@@ -11,10 +11,7 @@
 
 use std::process::Command;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
 
 #[test]
 fn genuine_deadlock_two_nurseries_deep_faults_instead_of_hanging() {

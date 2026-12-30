@@ -6,13 +6,9 @@
 //! Since TICKET-276 each directory runs the `chezzi` binary as its own process, because `cargo test`
 //! runs a binary's tests on parallel threads that would share one runner budget.
 
-#[path = "support/chz_dirs.rs"]
-mod chz_dirs;
-#[path = "support/grid_tests.rs"]
-#[macro_use]
-mod grid_tests;
+use crate::support::chz_dirs;
 
-grid_tests!(CHZ_DIRS in chz_suite_passes: [go, r#macro, meta, spec, stdlib, suites] => crate::assert_chz_dir);
+grid_tests!(CHZ_DIRS in chz_suite_passes: [go, r#macro, meta, spec, stdlib, suites] => crate::chz_suite::assert_chz_dir);
 
 /// One `tests/chz` directory through `chezzi test`, in its own process and its own runners.
 fn assert_chz_dir(dir: &str) {

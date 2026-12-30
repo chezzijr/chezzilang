@@ -3,6 +3,8 @@ name = "chezzi"
 version = "0.1.0"
 edition = "2024"
 default-run = "chezzi"
+# The [[test]] entries below name every test program (tests/test_programs.rs checks them).
+autotests = false
 
 [workspace]
 members = [
@@ -65,6 +67,66 @@ name = "chezzi-lsp"
 path = "src/bin/chezzi-lsp.rs"
 required-features = ["lsp"]
 
+# Each program under tests/programs/ joins many tests/*.rs files, so an edit links 14 programs and not
+# 175. A file with an entry of its own needs a feature or must run alone in its process.
+[[test]]
+name = "cancel"
+path = "tests/programs/cancel.rs"
+
+[[test]]
+name = "cli"
+path = "tests/programs/cli.rs"
+
+[[test]]
+name = "fuzz"
+path = "tests/programs/fuzz.rs"
+
+[[test]]
+name = "guards"
+path = "tests/programs/guards.rs"
+
+[[test]]
+name = "lang_forms"
+path = "tests/programs/lang_forms.rs"
+
+[[test]]
+name = "lang_types"
+path = "tests/programs/lang_types.rs"
+
+[[test]]
+name = "runtime"
+path = "tests/programs/runtime.rs"
+
+[[test]]
+name = "sched"
+path = "tests/programs/sched.rs"
+
+[[test]]
+name = "timing"
+path = "tests/programs/timing.rs"
+
+[[test]]
+name = "chezzi_threads_sys_time"
+path = "tests/chezzi_threads_sys_time.rs"
+
+[[test]]
+name = "executor_results_not_retained"
+path = "tests/executor_results_not_retained.rs"
+
+[[test]]
+name = "jit_parity"
+path = "tests/jit_parity.rs"
+required-features = ["jit"]
+
+[[test]]
+name = "lsp_smoke"
+path = "tests/lsp_smoke.rs"
+required-features = ["lsp"]
+
+[[test]]
+name = "runner_budget_process_wide"
+path = "tests/runner_budget_process_wide.rs"
+
 [dev-dependencies]
 chezzi-vm = { path = "crates/chezzi-vm", features = ["test-api"] }
 bnf = "0.6.0"
@@ -85,6 +147,25 @@ split-debuginfo = "unpacked"
 # The VM at opt-level 0 made the GC mark walk most of a debug test's time (M2.8: the native-hof
 # cell of tests/executor_task_grid.rs ran 2.7 s against its 2 s bound). `profile.test` inherits it.
 [profile.dev.package.chezzi-vm]
+opt-level = 1
+
+# The full suite's profile: `cargo nextest run --cargo-profile suite`. The grids start `chezzi` once
+# per cell, and a debug `chezzi` takes 122 ms to start against 34 ms with every crate at 1. Debug
+# assertions stay on. The edit loop stays on dev: one edit rebuilds in 6 s there, in 35 s here.
+[profile.suite]
+inherits = "test"
+
+[profile.suite.package."*"]
+opt-level = 1
+[profile.suite.package.chezzi-syntax]
+opt-level = 1
+[profile.suite.package.chezzi-native]
+opt-level = 1
+[profile.suite.package.chezzi-base]
+opt-level = 1
+[profile.suite.package.chezzi-front]
+opt-level = 1
+[profile.suite.package.chezzi-vm]
 opt-level = 1
 
 [lints]

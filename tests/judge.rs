@@ -111,7 +111,7 @@ fn judge_harness_honours_chezzi_bin() {
 /// The full sweep: the committed samples plus every `judge/lc/<problem>` solution against its
 /// Library Checker cases and checker. Off the default `cargo test` path: the first run clones the
 /// pinned Library Checker commit into `judge/vendor/` and builds the cases with g++. Run
-/// `cargo test --release --test judge -- --ignored`.
+/// `cargo test --release --test guards judge -- --ignored`.
 #[test]
 #[ignore]
 fn judge_full_sweep_heavy() {

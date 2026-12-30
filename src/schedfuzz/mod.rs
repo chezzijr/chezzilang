@@ -9,7 +9,7 @@
 //! different subsets of it.
 #![allow(dead_code)]
 
-use crate::difftest::run::{Capture, RunErr, run_one};
+use super::difftest::run::{Capture, RunErr, run_one};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;

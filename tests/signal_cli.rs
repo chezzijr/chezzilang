@@ -7,13 +7,8 @@ use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-#[path = "support/child_end.rs"]
-mod child_end;
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-
-use child_end::drain;
-use tmp_dir::TmpDir;
+use crate::support::child_end::drain;
+use crate::support::tmp_dir::TmpDir;
 
 /// A program that must end on its own by then. Only a hang reaches it.
 const HANG: Duration = Duration::from_secs(60);
@@ -89,6 +84,26 @@ impl Prog {
             if line.trim_end() == want {
                 return;
             }
+        }
+    }
+
+    /// Wait until the program handles or ignores SIGINT. A child of `process.call` can print before the
+    /// call follows it, and a Ctrl-C in that moment still ends the program (`Followed::begin`).
+    fn wait_int_handled(&self) {
+        let path = format!("/proc/{}/status", self.pid());
+        let bit = 1u64 << (libc::SIGINT - 1);
+        let t = Instant::now();
+        loop {
+            let status = std::fs::read_to_string(&path).unwrap();
+            let handled = ["SigCgt:", "SigIgn:"].iter().any(|key| {
+                let mask = status.lines().find_map(|l| l.strip_prefix(key)).unwrap();
+                u64::from_str_radix(mask.trim(), 16).unwrap() & bit != 0
+            });
+            if handled {
+                return;
+            }
+            assert!(t.elapsed() < HANG, "the program never handled SIGINT");
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 
@@ -475,6 +490,7 @@ fn ctrl_c_in_a_call_leaves_the_program_alive_when_the_child_or_the_program_takes
         for threads in ["1", "4"] {
             let mut p = start(&calls(before, child), threads);
             p.wait_line("ready");
+            p.wait_int_handled();
             p.signal_group(libc::SIGINT);
             let (out, err, status) = p.end();
             assert_eq!(
@@ -530,6 +546,7 @@ main()
         "4",
     );
     p.wait_line("ready");
+    p.wait_int_handled();
     p.signal_group(libc::SIGINT);
     let (out, err, status) = p.end();
     assert_eq!((out.as_str(), err.as_str()), ("returned 7\nafter\n", ""));

@@ -28,11 +28,8 @@ fn manifest(rel: &str) -> PathBuf {
 // ---------------------------------------------------------------------------
 
 // One test per bench pair (TICKET-276): `p0_existing_bench_pairs_match::<pair>`.
-#[path = "support/grid_tests.rs"]
-#[macro_use]
-mod grid_tests;
 
-grid_tests!(BENCH_PAIRS in p0_existing_bench_pairs_match: [fib, r#loop, str, primes, list, map, map_str, r#struct, empty] => crate::assert_bench_pair);
+grid_tests!(BENCH_PAIRS in p0_existing_bench_pairs_match: [fib, r#loop, str, primes, list, map, map_str, r#struct, empty] => crate::difftest::assert_bench_pair);
 
 /// One existing hand-written bench pair must already agree through the runner. This
 /// validates the process harness (capture, exit codes, diff) end-to-end.
@@ -830,7 +827,7 @@ fn fuzz_full() {
     fuzz_range(Features::full(), 0, 120);
 }
 
-/// Heavier sweep for manual runs: `cargo test --test difftest -- --ignored`.
+/// Heavier sweep for manual runs: `cargo test --test fuzz difftest -- --ignored`.
 #[test]
 #[ignore]
 fn fuzz_full_heavy() {

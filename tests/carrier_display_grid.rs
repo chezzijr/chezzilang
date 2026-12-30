@@ -5,10 +5,7 @@
 //! present-but-absent `T??` (`?None`) stays distinct from `None`. One generated program per cell,
 //! run through the built `chezzi` binary.
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-
-use grid_cell::{Cell, Expect, run_grid};
+use crate::support::grid_cell::{Cell, Expect, run_grid};
 
 const LIB: &str = "fn save(n: int) -> !str {
     if n > 0 {

@@ -1,7 +1,6 @@
 //! Shared harness for the "spread cells over N threads, collect the misses" loop: each test file
 //! used to copy the loop, each worker taking the next cell index via an atomic counter and
-//! collecting the per-cell miss strings. Include it with
-//! `#[path = "support/spread.rs"] mod spread;` and use `spread::spread_cells`.
+//! collecting the per-cell miss strings.
 #![allow(dead_code)]
 
 use std::sync::Mutex;

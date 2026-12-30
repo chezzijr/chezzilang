@@ -21,18 +21,10 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-#[path = "support/child_end.rs"]
-mod child_end;
-#[path = "support/spread.rs"]
-mod spread;
-
-use child_end::end_within;
-use spread::spread_cells;
-
-#[path = "support/host_call.rs"]
-mod host_call;
-
-use host_call::HOST_CALL;
+use crate::support::child_end::end_within;
+use crate::support::grid_tests::assert_rows;
+use crate::support::host_call::HOST_CALL;
+use crate::support::spread::spread_cells;
 
 /// The one deadlock header: every task of the run is blocked.
 const HEADER: &str = "deadlock: every task is blocked";
@@ -925,11 +917,29 @@ fn check_cell(c: &Cell) -> Vec<String> {
     misses
 }
 
-/// Every halt cause × party × cleanup, at T=0/1/2 (stuck cleanups also at seeds 1 and 2), plus
-/// the non-vacuity control and the verdict-drain cells. See the module doc.
+// One test per halt cause; `ownbody` has the most cells, so it has one per party. `verdict` is the
+// verdict-drain cell.
+grid_tests!(CAUSES in every_party_and_cleanup: [child, join, cancel, exit, own, deadlock, timeout, ownbody_main, ownbody_fn, ownbody_spawned, ownbody_job, ownbody_nested, ownbody_nestedspawn, ownbody_callback, siblingfault, verdict] => crate::cut_cause_grid::assert_cause);
+
+/// The row of [`CAUSES`] that a cell belongs to, from its name (`run OwnBody x Main x Stuck`).
+fn cause_of(c: &Cell) -> String {
+    let words: Vec<String> = c.name.split(' ').map(str::to_lowercase).collect();
+    match words[1].as_str() {
+        "ownbody" => format!("ownbody_{}", words[3]),
+        cause => cause.to_string(),
+    }
+}
+
 #[test]
-fn cut_cause_grid_every_cause_party_and_cleanup() {
-    let cells = cells();
+fn every_cause_has_a_test() {
+    assert_rows(CAUSES, cells().iter().map(cause_of));
+}
+
+/// Every party × cleanup of one halt cause, at T=0/1/2 (stuck cleanups also at seeds 1 and 2), the
+/// non-vacuity control included. See the module doc.
+fn assert_cause(cause: &str) {
+    let mut cells = cells();
+    cells.retain(|c| cause_of(c) == cause);
     let misses = spread_cells(4, cells.len(), |i| check_cell(&cells[i]));
     assert!(
         misses.is_empty(),

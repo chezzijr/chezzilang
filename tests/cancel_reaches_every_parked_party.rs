@@ -6,8 +6,8 @@ use std::process::{Command, Output, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 
-#[path = "support/hang_deadline.rs"]
-mod hang_deadline;
+use crate::support::child_end;
+use crate::support::hang_deadline;
 
 #[test]
 fn unjoined_job_fault_before_timeout_is_not_reported() {
@@ -194,7 +194,7 @@ fn run_bounded(args: &[&str], program: &Path, threads: Option<&str>) -> Option<O
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn chezzi");
-    hang_deadline::child_end::output_within(child, Duration::from_secs(10))
+    child_end::output_within(child, Duration::from_secs(10))
 }
 
 /// Writes `src` to a fresh temp file named `file`, runs it bounded, and returns `(rc, stdout +

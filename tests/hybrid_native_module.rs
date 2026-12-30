@@ -9,10 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-
-use tmp_dir::TmpDir;
+use crate::support::tmp_dir::TmpDir;
 
 /// Recursively copy `src` into `dst` (the std tree is shallow: files + one nested `concurrency/` dir).
 fn copy_tree(src: &Path, dst: &Path) {

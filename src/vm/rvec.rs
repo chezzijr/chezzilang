@@ -1596,24 +1596,34 @@ mod tests {
         let mut heap = Heap::new();
         let v: RVec<u64> = RVec::new();
         let done = AtomicBool::new(false);
+        // The reader runs before the writer goes on: on a full box the writer could else be done
+        // before the reader's first look.
+        let started = Barrier::new(2);
         let (_, freed) = test_counts();
         let reads = std::thread::scope(|s| {
             s.spawn(|| {
                 super::test_track();
-                for i in 0..N {
+                v.push(&heap, 0);
+                started.wait();
+                for i in 1..N {
                     v.push(&heap, i);
                 }
                 done.store(true, Ordering::Release);
             });
             s.spawn(|| {
                 let mut reads = 0u64;
-                while !done.load(Ordering::Acquire) {
+                started.wait();
+                loop {
+                    let last = done.load(Ordering::Acquire);
                     let len = v.len();
                     if len > 0 {
                         let i = (reads as usize * 7919) % len;
                         assert_eq!(v.get(i), i as u64);
                         assert_eq!(v.get(len - 1), len as u64 - 1);
                         reads += 1;
+                    }
+                    if last {
+                        break;
                     }
                 }
                 reads

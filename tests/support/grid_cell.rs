@@ -1,6 +1,5 @@
 //! Shared harness for the generated-program grids: one program per cell, run through the built
 //! `chezzi` binary, judged by its stdout, by a fragment of its rejection, or by its twin program.
-//! Include it with `#[path = "support/grid_cell.rs"] mod grid_cell;`.
 
 #![allow(dead_code)]
 

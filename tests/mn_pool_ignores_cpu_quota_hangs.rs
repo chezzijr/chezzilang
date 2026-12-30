@@ -1,45 +1,27 @@
 //! TICKET-114: `vm::worker_count()` sizes the M:N pool from
 //! `std::thread::available_parallelism()` (`src/vm/mod.rs`), which reflects CPU **affinity**, not a
-//! cgroup CPU-bandwidth quota (`cpu.max`). Confined to a quota narrower than the host's core count
-//! *while something else runs in the same cgroup* (here: the `cargo test` harness process itself),
-//! the pool still spawns full-box-sized, oversubscribing the quota — and D3's own
-//! `vm::tests::d3_thousands_of_cpu_fibers_all_complete` (10 000 tiny CPU fibers, 60 s bound) then
-//! doesn't just run slower, it HANGS to the full 60 s bound, a real stall rather than proportional
-//! slowdown (a bare, cargo-free invocation of the same binary/test under the same quota finishes in
-//! well under 1s — sampled 2/2; the same command run through `cargo test --lib` hangs to 60.00s
-//! sampled 3/3, nested one CPUQuota scope inside another so it reproduces however tight the OUTER
-//! scope already is, e.g. under the pipeline's own `run-test.sh` wrapper).
+//! cgroup CPU-bandwidth quota (`cpu.max`). Under a quota narrower than the host's core count, with
+//! other load in the same cgroup, the pool is still as wide as the box, and 10 000 tiny CPU fibers
+//! then hung to a 60 s bound: a stall, not a proportional slowdown.
 //!
-//! Reproduced with a nested `systemd-run --user --scope -p CPUQuota=400%` around `cargo test --lib`
-//! targeting that one test, one thread, with a 65s outer bound (5s slack over the panic's own 60s).
-//! `--include-ignored` because main `#[ignore]`s that lib test until TICKET-114 moves it (7253a982):
-//! without it libtest skips the test, exits 0, and this repro reads green before any fix.
-//! The test pre-builds the lib test target before it opens the quota scope, so the bound times the run and never a compile.
+//! This runs the program of `tests/d3_thousands_of_cpu_fibers_cli.rs` through the built `chezzi` at its
+//! DEFAULT worker count, in a `systemd-run --user --scope -p CPUQuota=400%` that also holds one busy
+//! loop per core. The inner limit is 65 s.
+//!
+//! Until 2026-12-29 it ran `cargo test --lib` on a test that had moved out of the library. That
+//! matched 0 tests and passed, so the test now also asserts what the program printed.
 
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-#[path = "support/child_end.rs"]
-mod child_end;
-
-use child_end::drain;
+use crate::support::child_end::drain;
+use crate::support::cpu_fibers::CPU_FIBERS;
+use crate::support::tmp_dir::TmpDir;
 
 #[test]
 fn d3_thousands_of_fibers_does_not_hang_under_a_narrow_cpu_quota() {
-    // Build the lib test target HERE, outside the quota scope and before any hog starts, in this
-    // process's own environment (the one the inner `cargo test --lib` inherits), so the bound below
-    // times the test run and never a compile. Measured 2026-09-11 (TICKET-114 planning): with a
-    // stale lib test target the inner cargo recompiled `ring`/`rustls`/`rustls-webpki` inside the
-    // hog window and hit the 65 s `timeout` (`Some(124)`) without ever starting the test.
-    let build = Command::new("cargo")
-        .args(["test", "--lib", "--no-run"])
-        .output()
-        .expect("spawn cargo test --lib --no-run");
-    assert!(
-        build.status.success(),
-        "cargo test --lib --no-run failed before the quota run\nstderr: {}",
-        String::from_utf8_lossy(&build.stderr)
-    );
+    let dir = TmpDir::new();
+    let program = dir.write("cpu_fibers.chz", CPU_FIBERS);
 
     let unit = format!(
         "ticket114-d3-quota-{}-{}",
@@ -49,16 +31,16 @@ fn d3_thousands_of_fibers_does_not_hang_under_a_narrow_cpu_quota() {
             .unwrap()
             .as_nanos()
     );
-    // Saturate the 4-core quota with unrelated CPU work FIRST (28 busy loops, matching this
-    // host's core count) — "anything else runs" alongside the VM's full-box-sized pool, without
-    // relying on incidental load from other processes sharing the box.
+    // Saturate the 4-core quota with unrelated CPU work FIRST (one busy loop per core) --
+    // "anything else runs" alongside the VM's full-box-sized pool, without relying on incidental
+    // load from other processes sharing the box.
     let hogs = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4);
     let cmd = format!(
         "for i in $(seq 1 {hogs}); do yes > /dev/null & done; \
          trap 'kill $(jobs -p) 2>/dev/null' EXIT; \
-         timeout 65 cargo test --lib vm::tests::d3_thousands_of_cpu_fibers_all_complete -- --include-ignored --nocapture --test-threads=1"
+         timeout 65 \"$1\" run \"$2\""
     );
     let mut child = Command::new("systemd-run")
         .args([
@@ -73,12 +55,16 @@ fn d3_thousands_of_fibers_does_not_hang_under_a_narrow_cpu_quota() {
             "bash",
             "-c",
             &cmd,
+            "bash",
+            env!("CARGO_BIN_EXE_chezzi"),
         ])
+        .arg(&program)
+        .env_remove("CHEZZI_THREADS")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect(
-            "spawn systemd-run --user --scope -p CPUQuota=400% -- cargo test --lib \
+            "spawn systemd-run --user --scope -p CPUQuota=400% \
              (is systemd-run on PATH and is a user session available?)",
         );
 
@@ -87,18 +73,19 @@ fn d3_thousands_of_fibers_does_not_hang_under_a_narrow_cpu_quota() {
     let out = drain(child.stdout.take().unwrap());
     let err = drain(child.stderr.take().unwrap());
     let start = Instant::now();
-    // 75s outer bound: 65s inner `timeout` + headroom for `systemd-run`/`cargo` startup.
+    // 75s outer bound: 65s inner `timeout` + headroom for `systemd-run` startup.
     let bound = Duration::from_secs(75);
     loop {
         if let Some(status) = child.try_wait().expect("poll child") {
+            let stdout = String::from_utf8_lossy(&out.join().unwrap()).into_owned();
+            let stderr = String::from_utf8_lossy(&err.join().unwrap()).into_owned();
             assert!(
                 status.success(),
-                "cargo test --lib vm::tests::d3_thousands_of_cpu_fibers_all_complete exited {:?} \
-                 under a 4-core CPUQuota\nstdout: {}\nstderr: {}",
+                "10k CPU-bound fibers exited {:?} under a 4-core CPUQuota (124 = the 65 s limit)\n\
+                 stdout: {stdout}\nstderr: {stderr}",
                 status.code(),
-                String::from_utf8_lossy(&out.join().unwrap()),
-                String::from_utf8_lossy(&err.join().unwrap())
             );
+            assert_eq!(stdout, "10000\n", "stderr: {stderr}");
             return;
         }
         if start.elapsed() > bound {

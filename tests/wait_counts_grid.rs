@@ -17,11 +17,7 @@
 //! Each program's `time.sleep_ms` delays a feeder; a cell's outcome does not depend on the order of
 //! the feed and the wait.
 
-#[path = "support/grid_tests.rs"]
-#[macro_use]
-mod grid_tests;
-#[path = "support/hang_deadline.rs"]
-mod hang_deadline;
+use crate::support::hang_deadline;
 
 const PRELUDE: &str = "import std.time
 import Shared from std.concurrency
@@ -203,4 +199,4 @@ fn cell(op: &str, ctx: &str) {
 }
 
 grid_tests!(OPS x CTXS: [recv, send, wait, wait_timer, guard, join, nursery]
-    x [main, body, task, task_cb, job, main_cb, main_defer] => crate::cell);
+    x [main, body, task, task_cb, job, main_cb, main_defer] => crate::wait_counts_grid::cell);

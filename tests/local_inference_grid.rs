@@ -3,12 +3,9 @@
 //! the AoC bucket shape, list/map/set element inference, conflicts, scope-end errors, unbound-use
 //! errors, module-global rejection, and closure capture. Error cells count exact JSON diagnostics.
 
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-
+use crate::support::tmp_dir::TmpDir;
 use std::path::Path;
 use std::process::{Command, Output};
-use tmp_dir::TmpDir;
 
 fn check(path: &Path, json: bool) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_chezzi"));

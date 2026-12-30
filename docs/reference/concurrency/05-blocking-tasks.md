@@ -2,7 +2,7 @@
 
 Every blocking op asks ONE table how to block in the running context: `block::mode(ctx, spec)` in
 `src/vm/block.rs`. `block::tests::every_cell_matches_the_table` pins every cell, and
-`tests/blocking_context_grid.rs::grid_every_op_in_every_context` runs every op in every context at
+`tests/blocking_context_grid.rs` (`every_context::<op>`) runs every op in every context at
 T=1, T=2 and T=0 against the Go answer. Changing a cell means changing `block::mode`, its unit test and
 this table in one commit.
 

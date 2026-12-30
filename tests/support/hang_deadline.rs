@@ -5,10 +5,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 use std::time::Duration;
 
-#[path = "child_end.rs"]
-pub mod child_end;
-
-use child_end::output_within;
+use crate::support::child_end::output_within;
 
 /// Run `chezzi run <program>`, optionally forcing `CHEZZI_THREADS=<threads>` (env removed when
 /// `None`), for up to 10s; `None` means the child was killed for outliving that.

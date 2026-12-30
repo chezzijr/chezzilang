@@ -6,13 +6,7 @@
 //!
 //! The owner is `protocol_args` (`src/checker/hooks.rs`).
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-#[path = "support/grid_tests.rs"]
-#[macro_use]
-mod grid_tests;
-
-use grid_cell::{Cell, Expect, run_grid};
+use crate::support::grid_cell::{Cell, Expect, run_grid};
 
 const LIB: &str = "\
 protocol P[T] {
@@ -258,7 +252,7 @@ fn refused() -> Expect {
 }
 
 grid_tests!(ROWS in cells: [right, int_value, unlisted, other_argument, parent_value,
-    r#struct, r#enum, generic, derived, imported, protocol_value, child_value] => crate::row);
+    r#struct, r#enum, generic, derived, imported, protocol_value, child_value] => crate::protocol_args_grid::row);
 
 fn row(name: &str) {
     let all = || POSITIONS.iter().chain(KID_POSITIONS);

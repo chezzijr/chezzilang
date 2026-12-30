@@ -84,7 +84,7 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
    - `limit(n)` trusts a user `Reader` that gives more than `n` bytes.
    - A broken stdout ends the program; `copy_to(io.stdout())` cannot give it as an error.
    - A line that is not UTF-8 in `BufReader.lines()` gives an error position inside `std.io` first.
-4. **Grammar vs parser** (`owners.md` DUPLICATE): `cargo test conformance` compares accept and reject only.
+4. **Grammar vs parser** (`owners.md` DUPLICATE): `cargo test --lib conformance` compares accept and reject only.
 5. **Wave 24 leftovers.** F3 Q4: a full module path hidden by a binder is judged in the checker alone. F8, the numeral
    grammar, waits for the owner's answers below. Report: `~/.claude/plans/2026-11-09-bug-hunt-w24/report.md`.
 6. **U5 sibling gaps** (the rest of TICKET-265, builtin types and protocols).

@@ -7,11 +7,8 @@
 //! checked program never reaches a miss, so the miss cells compile without the checker (the
 //! compiler is type-blind) and pin the VM's miss text.
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-
+use crate::support::grid_cell::{Cell, Expect, run_grid};
 use chezzi::vm::heap::Obj;
-use grid_cell::{Cell, Expect, run_grid};
 
 const CONC: &str =
     "import std.concurrency\nimport Atomic, AtomicInt, RwShared, Shared from std.concurrency\n";

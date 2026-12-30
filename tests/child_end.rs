@@ -4,10 +4,7 @@
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
 
 /// A child blocks on a full pipe, so a wait that reads only after the end takes this one for a hang.
 #[test]

@@ -9,11 +9,8 @@
 //! A second grid ([`every_listed_protocol_is_a_method`]) runs each protocol a built-in type lists through
 //! every form a program can write.
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-#[path = "support/needed_imports.rs"]
-mod needed_imports;
-
+use crate::support::grid_cell;
+use crate::support::needed_imports;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;

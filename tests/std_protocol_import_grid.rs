@@ -6,10 +6,8 @@
 
 use std::path::Path;
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-
-use grid_cell::{Cell, Expect};
+use crate::support::grid_cell;
+use crate::support::grid_cell::{Cell, Expect};
 
 /// `(name, type parameter count, module)` of every `protocol` declaration in `std/*.chz` outside
 /// the prelude. The module is the file stem under `std.`. A `_` protocol is private to its module

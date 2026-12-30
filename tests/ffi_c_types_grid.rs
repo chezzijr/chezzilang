@@ -6,13 +6,10 @@
 //! contains the quoted text. Skips loudly (`SKIP ffi_c_types_grid: ...`) when `cc` is missing (DEC-006).
 #![cfg(target_os = "linux")]
 
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-
+use crate::support::tmp_dir::TmpDir;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
-use tmp_dir::TmpDir;
 
 const FIXTURE_C: &str = r#"#include <stdarg.h>
 #include <stdio.h>

@@ -6,10 +6,7 @@
 //! through its type parameter (`T.get(v)`). One generated program per cell, run through the built
 //! `chezzi` binary.
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-
-use grid_cell::{Cell, Expect, run_grid};
+use crate::support::grid_cell::{Cell, Expect, run_grid};
 
 const PRE: &str = "struct P {
     n: int

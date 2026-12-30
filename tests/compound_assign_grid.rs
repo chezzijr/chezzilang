@@ -165,11 +165,8 @@ struct H[T] {
 ";
 
 // One test per target shape (TICKET-276): `shape::<row>` calls `assert_shape`.
-#[path = "support/grid_tests.rs"]
-#[macro_use]
-mod grid_tests;
 
-grid_tests!(SHAPES in shape: [local, global, captured, field, index, key, hook_index, hook_index_split] => crate::assert_shape);
+grid_tests!(SHAPES in shape: [local, global, captured, field, index, key, hook_index, hook_index_split] => crate::compound_assign_grid::assert_shape);
 
 /// The program for one cell. `stmt` is the compound statement or its desugar, written with `@` for
 /// the target. `hook_index_split` ignores the operand type: its `index` returns `int` while its

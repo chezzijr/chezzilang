@@ -6,11 +6,8 @@
 //! `RunError`/`format_trace` boundary — the library's `run_program`/`run_capture` test helpers lex
 //! standalone (`file == 0`) and never reach it.
 
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-
+use crate::support::tmp_dir::TmpDir;
 use std::process::Command;
-use tmp_dir::TmpDir;
 
 /// Run `chezzi <args>` with cwd `dir` (so a path under it relativizes the same way `render_span`
 /// does), returning `(stdout, stderr, exit_success)`.

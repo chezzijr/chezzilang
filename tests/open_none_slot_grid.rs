@@ -15,10 +15,7 @@
 //! Row order follows the tables of the ticket: sites, depth, places, aliases, method and call
 //! arguments, closure arguments, `recover` tails.
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-
-use grid_cell::{Cell, Expect, run_grid};
+use crate::support::grid_cell::{Cell, Expect, run_grid};
 
 /// What one cell must do: print exactly this, or be rejected with this fragment.
 #[derive(Clone, Copy)]

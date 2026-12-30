@@ -12,12 +12,8 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-#[path = "support/child_end.rs"]
-mod child_end;
-#[path = "support/child_rusage.rs"]
-mod child_rusage;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
+use crate::support::child_rusage;
 
 const THREADS: [&str; 3] = ["1", "2", "0"];
 const BOUND: Duration = Duration::from_secs(2);

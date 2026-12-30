@@ -9,10 +9,7 @@
 
 use std::process::{Command, ExitStatus};
 
-#[path = "support/child_end.rs"]
-mod child_end;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
 
 /// `sh7.chz`: a `List.map` callback spins on a flag that a sleeping sibling sets.
 const SH7: &str = r#"import AtomicInt from std.concurrency

@@ -37,10 +37,10 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
 
       - name: Test (both engines + parity + guiding)
-        run: cargo test
+        run: cargo test --profile suite
 
       - name: Conformance (execute grammar.bnf, diff vs parser)
-        run: cargo test conformance
+        run: cargo test --profile suite --lib conformance
 
       - name: Release build (VM is only fast optimized)
         run: cargo build --release
@@ -71,7 +71,7 @@ jobs:
       # Runs `tests/chz` and the CPython corpus on both engines, at the default worker count and
       # at CHEZZI_THREADS=2, comparing raw stdout, stderr and exit status (tests/jit_parity.rs).
       - name: JIT parity gate (interpreter vs JIT)
-        run: cargo test --features jit --test jit_parity
+        run: cargo test --profile suite --features jit --test jit_parity
 
       - name: Release build with the jit feature
         run: cargo build --release --features jit
@@ -97,6 +97,7 @@ jobs:
       - name: Clippy without default features (deny warnings)
         run: cargo clippy --no-default-features --all-targets -- -D warnings
 
+      # The dev profile, not `suite`: a stack overflow shows here that smaller frames would hide.
       - name: Test without default features
         run: cargo test --no-default-features
 
