@@ -13,8 +13,7 @@
 //! × {spawn, defer}; range (`..5`, `Range(None, ?5)`, a var holding `..5`) × (`for`, comprehension,
 //! `.len()`, `.iter()`).
 
-#[path = "support/needed_imports.rs"]
-mod needed_imports;
+use crate::support::needed_imports;
 use std::path::PathBuf;
 use std::process::Command;
 

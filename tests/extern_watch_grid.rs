@@ -16,12 +16,7 @@
 //!   linked never reports a deadlock, so this answer comes from the pure-Go twin.
 //! - `live`: a party blocked on the caller during the call gets no false verdict.
 
-#[path = "support/grid_tests.rs"]
-#[macro_use]
-mod grid_tests;
-#[path = "support/hang_deadline.rs"]
-mod hang_deadline;
-
+use crate::support::hang_deadline;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::OnceLock;
@@ -251,4 +246,4 @@ fn cell(call: &str, ctx: &str) {
 }
 
 grid_tests!(CALLS x CTXS: [abs, usleep, slow_cb, cb_long]
-    x [main, task, body, job, cb] => crate::cell);
+    x [main, task, body, job, cb] => crate::extern_watch_grid::cell);

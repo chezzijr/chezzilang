@@ -623,7 +623,7 @@ fn extern_fn_reachable_via_from_import() {
 fn eq_walk_sees_fields_through_every_import_form() {
     const LIB: &str = "\
 import Comparable, Eq from std.cmp
-struct Tag {
+struct Tag(Eq) {
     n: int
 }
 struct Box[T](Comparable, Eq) {
@@ -635,10 +635,10 @@ struct Box[T](Comparable, Eq) {
         return self.compare(other) == 0
     }
 }
-struct Holder {
+struct Holder(Eq) {
     b: Box[Tag]
 }
-enum Carrier {
+enum Carrier(Eq) {
     Empty
     Has(Box[Tag])
 }
@@ -676,7 +676,7 @@ fn carry(n: int) -> Carrier {
     }
     // …and a SOUND cross-module type is still granted through both forms (the fix must not simply
     // refuse everything it cannot see locally).
-    const OK_LIB: &str = "struct P {\n    n: int\n}\nfn mk(n: int) -> P {\n    return P(n)\n}\n";
+    const OK_LIB: &str = "import Eq from std.cmp\nstruct P(Eq) {\n    n: int\n}\nfn mk(n: int) -> P {\n    return P(n)\n}\n";
     files_ok(&[
         ("lib.chz", OK_LIB),
         (
@@ -701,7 +701,7 @@ fn carry(n: int) -> Carrier {
 fn the_eq_cycle_guard_keys_on_identity_not_display_name() {
     const A: &str = "\
 import Comparable, Eq from std.cmp
-struct Tag {
+struct Tag(Eq) {
     n: int
 }
 struct Bad[T](Comparable, Eq) {
@@ -713,7 +713,7 @@ struct Bad[T](Comparable, Eq) {
         return self.compare(other) == 0
     }
 }
-struct H {
+struct H(Eq) {
     v: Bad[Tag]
 }
 fn mk_a(n: int) -> H {
@@ -722,7 +722,7 @@ fn mk_a(n: int) -> H {
 ";
     let b = |name: &str| {
         format!(
-            "import Eq from std.cmp\nimport a\nstruct C[T](Eq) {{\n    v: T\n    fn eq(self, other: Self) -> bool where T: Eq {{\n        return self.v == other.v\n    }}\n}}\nstruct {name} {{\n    v: C[a.H]\n}}\nfn mk_b(n: int) -> {name} {{\n    return {name}(C(a.mk_a(n)))\n}}\n"
+            "import Eq from std.cmp\nimport a\nstruct C[T](Eq) {{\n    v: T\n    fn eq(self, other: Self) -> bool where T: Eq {{\n        return self.v == other.v\n    }}\n}}\nstruct {name}(Eq) {{\n    v: C[a.H]\n}}\nfn mk_b(n: int) -> {name} {{\n    return {name}(C(a.mk_a(n)))\n}}\n"
         )
     };
     const MAIN: &str = "import Eq from std.cmp\nimport b\nfn needs[U: Eq](x: U, y: U) -> bool {\n    return x == y\n}\nprint(needs(b.mk_b(1), b.mk_b(2)))\n";
@@ -739,7 +739,7 @@ fn mk_a(n: int) -> H {
     // CONTROL 2 — the same shape in ONE module with distinct names. Also always rejected.
     entry_rejects(
         &format!(
-            "import Eq from std.cmp\n{A}struct C[T](Eq) {{\n    v: T\n    fn eq(self, other: Self) -> bool where T: Eq {{\n        return self.v == other.v\n    }}\n}}\nstruct H2 {{\n    v: C[H]\n}}\nfn needs[U: Eq](x: U, y: U) -> bool {{\n    return x == y\n}}\nfn use_it(p: H2, q: H2) -> bool {{\n    return needs(p, q)\n}}\n"
+            "{A}struct C[T](Eq) {{\n    v: T\n    fn eq(self, other: Self) -> bool where T: Eq {{\n        return self.v == other.v\n    }}\n}}\nstruct H2(Eq) {{\n    v: C[H]\n}}\nfn needs[U: Eq](x: U, y: U) -> bool {{\n    return x == y\n}}\nfn use_it(p: H2, q: H2) -> bool {{\n    return needs(p, q)\n}}\n"
         ),
         "type H2 does not satisfy Eq (C[H]'s `eq` requires H: Eq)",
     );

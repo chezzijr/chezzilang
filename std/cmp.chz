@@ -4,7 +4,8 @@
 # `float`, `str` and user structs that list `Comparable`. Bounds need
 # `import Eq, Comparable, Hashable from std.cmp`; operators `==` and `<` and map keys need no
 # import. `Comparable` and `Hashable` embed `Eq`, so a type that orders or hashes also compares
-# equal.
+# equal. A struct or enum has `==`, `<` or a hash only when it lists the protocol: `struct P(Eq)`. It
+# needs no method: without one, the fields or payloads answer.
 
 # The comparison protocols. A bound needs `import Eq, Comparable, Hashable from std.cmp`; the
 # operators `==` and `<` and a `Map` key need no import. `Comparable` and `Hashable` embed `Eq` (a type

@@ -4,7 +4,7 @@
 //! `editors/vscode/syntaxes/chezzi.tmLanguage.json` — its keyword/operator lists are derived from the
 //! lexer's `KEYWORDS` / `PUNCTUATION` tables. This test is BOTH the generator and the guard:
 //!
-//!   * `UPDATE_EDITOR_ASSETS=1 cargo test --test editor_tmlanguage` writes the committed file.
+//!   * `UPDATE_EDITOR_ASSETS=1 cargo test --test guards editor_tmlanguage` writes the committed file.
 //!   * a plain `cargo test` asserts the committed file still matches the generator (so adding a
 //!     keyword without regenerating fails CI instead of silently shipping a stale grammar).
 
@@ -27,14 +27,14 @@ fn tmlanguage_matches_committed() {
 
     let committed = std::fs::read_to_string(&path).unwrap_or_else(|_| {
         panic!(
-            "missing {}; regenerate with UPDATE_EDITOR_ASSETS=1 cargo test --test editor_tmlanguage",
+            "missing {}; regenerate with UPDATE_EDITOR_ASSETS=1 cargo test --test guards editor_tmlanguage",
             path.display()
         )
     });
     assert_eq!(
         committed, generated,
         "TextMate grammar is stale; regenerate with \
-         UPDATE_EDITOR_ASSETS=1 cargo test --test editor_tmlanguage"
+         UPDATE_EDITOR_ASSETS=1 cargo test --test guards editor_tmlanguage"
     );
 }
 

@@ -6,9 +6,9 @@
 
 import Iterable, Iterator from std.iter
 import std.iter
-import Comparable from std.cmp
+import Comparable, Eq from std.cmp
 
-struct Up(Iterator[int]) {
+struct Up(Iterator[int], Eq) {
     n: int
     fn next(self) -> int? {
         if self.n >= 3 { return None }

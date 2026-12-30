@@ -3,10 +3,7 @@
 //! `main.chz`. Cells cover fn / type / alias / protocol / method / field x qualified / from-import,
 //! plus the same-module side (the declaring module keeps access, and a public fn/ method may use one).
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-
-use grid_cell::{Cell, Expect, run_grid};
+use crate::support::grid_cell::{Cell, Expect, run_grid};
 
 const LIB: &str = "\
 fn _helper() -> int {

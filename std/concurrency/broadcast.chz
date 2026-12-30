@@ -24,10 +24,12 @@
 # nothing unsubscribes it.
 
 import std.concurrency
+import Eq from std.cmp
+import Stringable from std.string
 
 # The error a receive returns when the receiver fell behind: `missed` values were dropped before
 # the value the next receive returns.
-struct Lagged(Error) {
+struct Lagged(Error, Eq, Stringable) {
     # Number of values dropped before the next value.
     missed: int
 
@@ -40,7 +42,7 @@ struct Lagged(Error) {
 # The error `Receiver.recv` returns (tokio `broadcast::error::RecvError`): `Closed` once the broadcast
 # is closed and the receiver drained, on every later receive too; `Lagged(l)` when `l.missed` values
 # were dropped before the value the next receive returns.
-enum BroadcastError(Error) {
+enum BroadcastError(Error, Eq, Stringable) {
     # The broadcast is closed and the receiver is drained.
     Closed
     # The receiver fell behind by the given count.

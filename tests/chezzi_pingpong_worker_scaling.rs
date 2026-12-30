@@ -9,9 +9,9 @@
 //! `ru_nvcsw` (voluntary context switches). A count does not stretch on a busy box the way a wall
 //! time does, and `tests/no_wall_clock_ratio_gates.rs` bans dividing two wall-clock samples.
 //!
-//! **Deliberately its own target**, same reasoning as `tests/chezzi_threads_sys_time.rs`: this
-//! fixture burns real wall time (~1s-~10s) at high worker counts, which would destabilize timing
-//! gates sharing a target under `RUST_TEST_THREADS`.
+//! **Deliberately not in the `timing` program** (`tests/programs/timing.rs`): this fixture burns
+//! real wall time (~1s-~10s) at high worker counts, which would destabilize timing gates sharing a
+//! program under `RUST_TEST_THREADS`.
 //!
 //! **Self-contained on purpose.** The pipeline gate copies only this file onto a checkout of base to
 //! prove the bug is not already fixed there. A helper this ticket added under `tests/support/` does

@@ -14,10 +14,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
 
 const PROG: &str = r#"import Shared from std.concurrency
 fn hold(x: int, ready: Channel[int], c: Channel[int]) -> int {

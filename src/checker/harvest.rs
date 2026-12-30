@@ -733,48 +733,13 @@ impl Checker {
         // caller's sets are restored below; `begin_module` clears them per module regardless).
         let outer_struct_names = std::mem::take(&mut self.struct_names);
         let outer_enum_names = std::mem::take(&mut self.enum_names);
-        for (rel, _) in crate::native::std_embed::STD_FILES {
-            let Some(ast) = crate::resolver::std_module_ast(rel) else {
-                continue;
-            };
-            for stmt in &ast.stmts {
-                match &stmt.kind {
-                    StmtKind::Struct { name, .. } | StmtKind::NativeStruct { name, .. } => {
-                        if !is_module_private(name) {
-                            self.struct_names.insert(name.clone());
-                        }
-                    }
-                    StmtKind::Enum { name, .. } | StmtKind::NativeEnum { name, .. } => {
-                        if !is_module_private(name) {
-                            self.enum_names.insert(name.clone());
-                        }
-                    }
-                    StmtKind::TypeAlias { .. }
-                    | StmtKind::Protocol { .. }
-                    | StmtKind::NativeType { .. }
-                    | StmtKind::Let { .. }
-                    | StmtKind::Assign { .. }
-                    | StmtKind::Fn(_)
-                    | StmtKind::If { .. }
-                    | StmtKind::For { .. }
-                    | StmtKind::While { .. }
-                    | StmtKind::Match { .. }
-                    | StmtKind::Return(_)
-                    | StmtKind::Yield(_)
-                    | StmtKind::Defer(_)
-                    | StmtKind::Parallel { .. }
-                    | StmtKind::Spawn(_)
-                    | StmtKind::Wait { .. }
-                    | StmtKind::Break
-                    | StmtKind::Continue
-                    | StmtKind::Import(_)
-                    | StmtKind::Extern { .. }
-                    | StmtKind::Native(_)
-                    | StmtKind::Assert { .. }
-                    | StmtKind::Expr(_) => {}
-                }
-            }
-        }
+        // The names alone: decoding the std files for them cost each run 5.7 MB.
+        let public = |names: &[&str]| -> HashSet<String> {
+            let public = names.iter().filter(|n| !is_module_private(n));
+            public.map(|n| n.to_string()).collect()
+        };
+        self.struct_names = public(crate::native::std_embed::STD_STRUCTS);
+        self.enum_names = public(crate::native::std_embed::STD_ENUMS);
         let mark = self.errors.len() + self.warnings.len();
         for d in super::graph_pass::std_protocol_decls() {
             if let StmtKind::Protocol { type_params, .. } = &d.stmt.kind {

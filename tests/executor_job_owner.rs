@@ -3,15 +3,11 @@
 //! a held job (Executor.new(1), second job queued) must never start. Ancestors: CPython
 //! `ThreadPoolExecutor(1)` + `os._exit`, Go semaphore + `os.Exit` -- nothing runs after the exit.
 
+use crate::support::grid_tests::assert_rows;
 use std::process::Command;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-#[path = "support/spread.rs"]
-mod spread;
-
-use child_end::end_within;
-use spread::spread_cells;
+use crate::support::child_end::end_within;
+use crate::support::spread::spread_cells;
 
 const PROG: &str = r#"import std.os
 import std.time
@@ -54,7 +50,7 @@ fn held_job_never_starts_after_exit() {
 
 // ---------------------------------------------------------------------------------------------
 // The job owner grid (TICKET-219 step 1). Harness copied from `tests/executor_task_grid.rs`
-// (`run`, `Got`, `judge`): each integration test is its own crate.
+// (`run`, `Got`, `judge`): the two grids judge different things.
 
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -489,8 +485,19 @@ type Cell = (
     Option<&'static str>,
 );
 
+// One test per party.
+grid_tests!(PARTIES in job_owner_grid: [exec, exec1, spawn] => crate::executor_job_owner::assert_party);
+
+fn party_of(c: &Cell) -> String {
+    format!("{:?}", c.0).to_lowercase()
+}
+
 #[test]
-fn job_owner_grid() {
+fn every_party_has_a_test() {
+    assert_rows(PARTIES, job_owner_cells().iter().map(party_of));
+}
+
+fn job_owner_cells() -> Vec<Cell> {
     let mut cells: Vec<Cell> = Vec::new();
     for p in [Party::Exec, Party::Exec1] {
         for s in STATES {
@@ -542,6 +549,12 @@ fn job_owner_grid() {
             }
         }
     }
+    cells
+}
+
+fn assert_party(party: &str) {
+    let mut cells = job_owner_cells();
+    cells.retain(|c| party_of(c) == party);
     let misses = spread_cells(6, cells.len(), |i| {
         let &(p, h, s, e, t, seed) = &cells[i];
         let g = run(&prog(p, h, s, e), t, seed, HANG);

@@ -7,10 +7,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-
-use tmp_dir::TmpDir;
+use crate::support::tmp_dir::TmpDir;
 
 /// Run `src`, and start to read its output after `read_after`.
 fn run(src: &str, stdin: &[u8], read_after: Duration) -> Output {

@@ -5,10 +5,7 @@
 
 use std::process::Command;
 
-#[path = "support/host_call.rs"]
-mod host_call;
-
-use host_call::HOST_CALL;
+use crate::support::host_call::HOST_CALL;
 
 /// Runs `chezzi test --timeout=300` on `src` and returns stdout + stderr.
 fn run_timeout_test(name: &str, src: &str) -> String {

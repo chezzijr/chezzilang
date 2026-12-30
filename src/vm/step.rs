@@ -238,6 +238,11 @@ impl Vm {
                 let origin = self.error_origin(recv);
                 self.push(origin);
             }
+            Op::RangeCursor => {
+                let r = self.pop();
+                let it = self.range_cursor(r, span)?;
+                self.push(it);
+            }
             Op::NewList(n) => {
                 let at = self.stack.len() - *n;
                 let items = Items::from_slice(&self.stack[at..]);

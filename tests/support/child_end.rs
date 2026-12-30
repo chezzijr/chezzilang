@@ -1,6 +1,6 @@
 //! The end of a child process whose pipes a test reads. Both pipes are read while the child runs: a
 //! child that fills a pipe blocks on its write and looks like a hang, and Linux gives a user with
-//! many open pipes 8 KB ones. Include it with `#[path = "support/child_end.rs"] mod child_end;`.
+//! many open pipes 8 KB ones.
 //!
 //! The poll loop lives here and not in a `#[test]` body, so `tests/no_wall_clock_ratio_gates.rs`
 //! lists no test for it.

@@ -1,11 +1,8 @@
 //! W14-35c (TICKET-150): a generator fault names the faulting resume site, a bad manifest
 //! entrypoint is rejected before any user code runs, and a self-referencing container prints.
 
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-
+use crate::support::tmp_dir::TmpDir;
 use std::process::{Command, Output};
-use tmp_dir::TmpDir;
 
 fn chezzi(dir: &TmpDir, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_chezzi"))

@@ -1,7 +1,7 @@
 # Chezzi grammar — canonical reference (M2)
 #
 # This is the single source of truth for Chezzi's syntax. It is NOT decorative:
-# `cargo test conformance` executes it (via the `bnf` crate, a dev-dependency) and
+# `cargo test --lib conformance` executes it (via the `bnf` crate, a dev-dependency) and
 # differential-tests its accept/reject decisions against the hand-written parser in
 # `src/parser/mod.rs` on the corpus under `tests/corpus/`. If the code and this file
 # disagree, the test fails.

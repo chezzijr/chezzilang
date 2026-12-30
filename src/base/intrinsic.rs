@@ -63,7 +63,8 @@ const HAND_INTRINSIC_PROTO_METHODS: &[(&str, RecvKind)] = &[
     ("Eq", RecvKind::Tuple),
     ("Stringable", RecvKind::Tuple),
     ("Hashable", RecvKind::Tuple),
-    // Declared structs and enums get structural equality and display for free. A struct that owns a
+    // Declared structs and enums have equality and display over their members; the checker asks for
+    // the listing (`Checker::has_row_listing`). A struct that owns a
     // cursor also gets the iteration rows; the checker's structural arms decide which structs qualify.
     ("Eq", RecvKind::Struct),
     ("Eq", RecvKind::Enum),

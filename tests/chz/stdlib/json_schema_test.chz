@@ -9,19 +9,19 @@ import Schema as Codec, Decoder, Encoder, rename from std.codec
 
 # ----- the four kinds of `Schema` type -----------------------------------------------------------
 
-struct User(Codec) {
+struct User(Codec, Eq) {
     @rename("userId")
     id: int
     name: str = "anon"
 }
 
-enum Event(codec.Schema) {
+enum Event(codec.Schema, Eq) {
     Started
     @rename("halt")
     Stopped(int)
 }
 
-struct Node(Codec) {
+struct Node(Codec, Eq) {
     @rename("val")
     v: int
     kids: List[Node] = []
@@ -29,7 +29,7 @@ struct Node(Codec) {
 }
 
 # A hand-written pair; `read` waits on a channel, so its frame parks inside the decode.
-struct Pair(Codec) {
+struct Pair(Codec, Eq) {
     a: int
     b: int
 
@@ -55,25 +55,25 @@ struct Pair(Codec) {
 
 # ----- the places --------------------------------------------------------------------------------
 
-struct UserIn {
+struct UserIn(Eq) {
     n: int
     x: User
     last: str
 }
 
-struct EventIn {
+struct EventIn(Eq) {
     n: int
     x: Event
     last: str
 }
 
-struct NodeIn {
+struct NodeIn(Eq) {
     n: int
     x: Node
     last: str
 }
 
-struct PairIn {
+struct PairIn(Eq) {
     n: int
     x: Pair
     last: str
@@ -162,7 +162,7 @@ test "a hand written pair at every place" {
 
 # ----- more places -------------------------------------------------------------------------------
 
-struct Deep {
+struct Deep(Eq) {
     users: List[User?]
     pair: (Pair, Event)
     by: Map[str, List[User]] = {}
@@ -226,7 +226,7 @@ protocol Schema {
     fn to_json(self) -> str
 }
 
-struct Fake(Schema) {
+struct Fake(Schema, Eq) {
     id: int
 
     fn to_json(self) -> str {
@@ -321,7 +321,7 @@ test "a part that cannot be encoded wins over a schema value" {
 
 # ----- `read` that decodes ------------------------------------------------------------------------
 
-struct Wrapped(Codec) {
+struct Wrapped(Codec, Eq) {
     inner: User
 
     fn read(decoder: Decoder) -> Wrapped! {
@@ -356,7 +356,7 @@ test "a long key is not copied for each value under it" {
     assert err_of(json.decode[Map[str, List[User]]](bad)) == "expected int, found string at $." + key + "[19999].userId"
 }
 
-struct ByHand(Codec) {
+struct ByHand(Codec, Eq) {
     place: str
 
     fn read(decoder: Decoder) -> ByHand! {
@@ -371,7 +371,7 @@ struct ByHand(Codec) {
     }
 }
 
-struct Hands {
+struct Hands(Eq) {
     one: ByHand
     more: Map[str, (int, ByHand)]
 }

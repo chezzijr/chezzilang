@@ -7,6 +7,7 @@
 //! The checker decides what a name means and the compiler reads that decision
 //! (`checker::ResolutionTable`). A red cell here means the two halves disagree again.
 
+use crate::support::grid_tests::assert_rows;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -307,53 +308,70 @@ fn named_rejection(b: Binder, k: &Kind) -> Option<&'static str> {
     rejection(b, k.binds)
 }
 
-fn grid() -> Vec<Cell> {
-    let mut cells = Vec::new();
-    for k in KINDS {
-        for p in positions(k) {
-            for &binder in Binder::ALL {
-                let Some(body) = bind(binder, k.name, &p) else {
-                    continue;
-                };
-                let src = format!("{}{S_DECL}{body}", k.decl);
-                let expect = match named_rejection(binder, k) {
-                    Some(frag) => Expect::Rejects(frag),
-                    None => Expect::Prints(p.expect.clone()),
-                };
-                cells.push(Cell {
-                    name: format!("{}/{}/{}", binder.tag(), k.tag, p.tag),
-                    files: vec![("main.chz".into(), src), ("lib.chz".into(), LIB.into())],
-                    expect,
-                });
-            }
-        }
-        // Pattern head: a bare catch-all arm named like the declaration binds the scrutinee.
-        cells.push(Cell {
-            name: format!("match_arm/{}/pattern", k.tag),
-            files: vec![
-                (
-                    "main.chz".into(),
-                    format!(
-                        "{}match 5 {{\n    {n}: print({n})\n}}\n",
-                        k.decl,
-                        n = k.name
-                    ),
-                ),
-                ("lib.chz".into(), LIB.into()),
-            ],
-            expect: Expect::Prints("5".into()),
-        });
+// One test per declaration kind, and per family of cells outside the kind x position grid.
+grid_tests!(ROWS in name_resolution: [
+    builtin_fn, builtin_ctor, std_ctor, r#struct, r#enum, alias, imported_fn, imported_type, module, defaulted_fn, temp_spelled, temp_spelled_recv,
+    same_module_fn, p2, field, order, typed_use, head_shape, t187, full_path, submodule_hides_member, self_keyword
+] => crate::name_resolution_grid::assert_row);
+
+#[test]
+fn every_kind_has_a_test() {
+    let is_kind = |row: &&str| KINDS.iter().any(|k| k.tag == *row);
+    let rows: Vec<&str> = ROWS.iter().copied().filter(is_kind).collect();
+    assert_rows(&rows, KINDS.iter().map(|k| k.tag));
+}
+
+fn cells_of(row: &str) -> Vec<Cell> {
+    match row {
+        "same_module_fn" => same_module_fn_cells(),
+        "p2" => p2_cells(),
+        "field" => field_cells(),
+        "order" => order_cells(),
+        "typed_use" => typed_use_cells(),
+        "head_shape" => head_shape_cells(),
+        "t187" => t187_cells(),
+        "full_path" => full_path_cells(),
+        "submodule_hides_member" => submodule_hides_member_cells(),
+        "self_keyword" => self_keyword_cells(),
+        kind => kind_cells(KINDS.iter().find(|k| k.tag == kind).expect("a kind")),
     }
-    cells.extend(same_module_fn_cells());
-    cells.extend(p2_cells());
-    cells.extend(field_cells());
-    cells.extend(order_cells());
-    cells.extend(typed_use_cells());
-    cells.extend(head_shape_cells());
-    cells.extend(t187_cells());
-    cells.extend(full_path_cells());
-    cells.extend(submodule_hides_member_cells());
-    cells.extend(self_keyword_cells());
+}
+
+fn kind_cells(k: &Kind) -> Vec<Cell> {
+    let mut cells = Vec::new();
+    for p in positions(k) {
+        for &binder in Binder::ALL {
+            let Some(body) = bind(binder, k.name, &p) else {
+                continue;
+            };
+            let src = format!("{}{S_DECL}{body}", k.decl);
+            let expect = match named_rejection(binder, k) {
+                Some(frag) => Expect::Rejects(frag),
+                None => Expect::Prints(p.expect.clone()),
+            };
+            cells.push(Cell {
+                name: format!("{}/{}/{}", binder.tag(), k.tag, p.tag),
+                files: vec![("main.chz".into(), src), ("lib.chz".into(), LIB.into())],
+                expect,
+            });
+        }
+    }
+    // Pattern head: a bare catch-all arm named like the declaration binds the scrutinee.
+    cells.push(Cell {
+        name: format!("match_arm/{}/pattern", k.tag),
+        files: vec![
+            (
+                "main.chz".into(),
+                format!(
+                    "{}match 5 {{\n    {n}: print({n})\n}}\n",
+                    k.decl,
+                    n = k.name
+                ),
+            ),
+            ("lib.chz".into(), LIB.into()),
+        ],
+        expect: Expect::Prints("5".into()),
+    });
     cells
 }
 
@@ -1197,7 +1215,7 @@ fn self_keyword_cells() -> Vec<Cell> {
         ),
         (
             "value_enum",
-            "enum E {\n    A\n    B\n    fn other(self) -> E {\n        return Self.B\n    }\n}\nprint(E.A.other() == E.B)\n",
+            "import Eq from std.cmp\nenum E(Eq) {\n    A\n    B\n    fn other(self) -> E {\n        return Self.B\n    }\n}\nprint(E.A.other() == E.B)\n",
             "true",
         ),
         (
@@ -1254,11 +1272,10 @@ fn run_cell(root: &Path, idx: usize, c: &Cell) -> Result<(), String> {
 /// it from the list.
 const PINNED_RED: &[&str] = &[];
 
-#[test]
-fn name_resolution_grid() {
-    let root = std::env::temp_dir().join(format!("chezzi-name-grid-{}", std::process::id()));
+fn assert_row(row: &str) {
+    let root = std::env::temp_dir().join(format!("chezzi-name-grid-{row}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let cells = grid();
+    let cells = cells_of(row);
     let mut fails = Vec::new();
     for (i, c) in cells.iter().enumerate() {
         let pinned = PINNED_RED.contains(&c.name.as_str());

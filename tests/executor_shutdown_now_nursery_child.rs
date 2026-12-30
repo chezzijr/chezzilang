@@ -8,8 +8,7 @@
 
 use std::process::Command;
 
-#[path = "support/hang_deadline.rs"]
-mod hang_deadline;
+use crate::support::hang_deadline;
 
 #[test]
 fn cancel_cancels_a_jobs_nursery_child_blocked_on_recv() {

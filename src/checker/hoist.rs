@@ -1118,21 +1118,25 @@ impl Checker {
                 continue;
             }
             // A field-wise derive: the std `Hashable`/`Comparable`, listed with no method of its
-            // name, gets one built from the type's fields. The checker decides (every member
+            // name, gets one built from the type's fields or payloads. The checker decides (every member
             // satisfies the protocol, and no custom `eq` disagrees); the compiler writes the body.
-            let derive = if is_struct {
-                match crate::base::words::bare_display(&top.name).as_str() {
-                    "Hashable" if pinfo.is_std => Some(DerivedMethod::Hash),
-                    "Comparable" if pinfo.is_std => Some(DerivedMethod::Compare),
-                    _ => None,
-                }
-            } else {
-                None
+            let derive = match shown.as_str() {
+                "Hashable" if pinfo.is_std => Some(DerivedMethod::Hash),
+                "Comparable" if pinfo.is_std => Some(DerivedMethod::Compare),
+                _ => None,
             };
+            // `Eq` and `Stringable`, listed with no method of its name: the VM's own walk over the
+            // members answers, so there is no body to write and no signature to install.
+            if let Some(walked) = self.walked_protocol(&top.name, &methods) {
+                self.check_walked_members(s, walked, &top);
+                continue;
+            }
+            let written = derive.is_some_and(|m| methods.contains_key(m.name()));
             if let Some(method) = derive
-                && !methods.contains_key(method.name())
+                && !written
             {
                 let mut ok = true;
+                let parts = if is_struct { "fields" } else { "payloads" };
                 if methods.contains_key("eq") {
                     let span = method_name_span(s, "eq").unwrap_or(entry.span);
                     self.error(
@@ -1150,7 +1154,7 @@ impl Checker {
                         self.error(
                             span,
                             format!(
-                                "'{name}' lists {shown}, so it derives `{}` from its fields, but \
+                                "'{name}' lists {shown}, so it derives `{}` from its {parts}, but \
                                  {label} is not {shown}: {why}",
                                 method.name()
                             ),
@@ -1184,7 +1188,8 @@ impl Checker {
                         if let Some(info) = self.structs.get_mut(&key) {
                             info.methods.insert(method.name().to_string(), sig);
                         }
-                    } else if let Some(ms) = self.enum_methods.get_mut(&key) {
+                    } else {
+                        let ms = self.enum_methods.entry(key.clone()).or_default();
                         ms.insert(method.name().to_string(), sig);
                     }
                 }
@@ -1260,6 +1265,14 @@ impl Checker {
                 {
                     continue;
                 }
+                // A parent that asks no method (`Hashable` brings `Eq`) is answered over the members,
+                // as when it is listed. A derived `hash`/`compare` has checked each one already.
+                if let Some(walked) = self.walked_protocol(&parent.name, &methods) {
+                    if derive.is_none() || written {
+                        self.check_walked_members(s, walked, &top);
+                    }
+                    continue;
+                }
                 if self
                     .satisfies_args(&ty, &parent.name, &parent.args)
                     .is_err()
@@ -1277,7 +1290,7 @@ impl Checker {
     }
 
     /// Which own methods of the declared type `ty` override a default of a protocol it lists, or of
-    /// the free `Eq`: the one owner of what a default call through the protocol runs. A type has one
+    /// the `Eq` that a listed one brings: the one owner of what a default call through the protocol runs. A type has one
     /// answer per default, so an override has the default's signature for EVERY listing of the
     /// protocol (`P[int], P[str]`) and for every instantiation: a `where` bound that the type's own
     /// parameters do not already meet makes it an ordinary method (Rust E0276). One that differs in a
@@ -1293,12 +1306,13 @@ impl Checker {
         let Some(methods) = methods else {
             return;
         };
-        let free = TyBound {
+        // `Eq` through a listed `Hashable` or `Comparable`.
+        let brought = self.lists_protocol(ty, "Eq").then(|| TyBound {
             name: "Eq".to_string(),
             args: Vec::new(),
-        };
+        });
         let mut found: BTreeMap<(String, String), Result<bool, String>> = BTreeMap::new();
-        for b in listed.into_iter().flatten().chain([&free]) {
+        for b in listed.into_iter().flatten().chain(&brought) {
             let Some(pinfo) = self.protocol_shape(&b.name) else {
                 continue;
             };
@@ -1338,6 +1352,60 @@ impl Checker {
         if !overrides.is_empty() {
             self.default_overrides.insert(key.to_string(), overrides);
         }
+    }
+
+    /// `Eq` or `Stringable`, when `protocol` is that std protocol and `methods` has no method of it:
+    /// the VM's walk over the members then answers `==` or `str`.
+    fn walked_protocol(
+        &self,
+        protocol: &str,
+        methods: &HashMap<String, FnSig>,
+    ) -> Option<&'static str> {
+        let pinfo = self.protocol_shape(protocol).filter(|p| p.is_std)?;
+        let shown = crate::base::words::bare_display(protocol);
+        let walked = ["Eq", "Stringable"].into_iter().find(|p| *p == shown)?;
+        let written = pinfo.methods.iter().any(|(m, _)| methods.contains_key(m));
+        (!written).then_some(walked)
+    }
+
+    /// Reports each member of `s` that does not satisfy `walked` (`Eq` or `Stringable`), which `s`
+    /// has through its list entry `listed` with no method of its own. A type parameter is taken to
+    /// satisfy `listed`: `Box[X]` has it when `X` does.
+    fn check_walked_members(&mut self, s: &Stmt, walked: &str, listed: &TyBound) {
+        let (StmtKind::Struct { name, .. } | StmtKind::Enum { name, .. }) = &s.kind else {
+            return;
+        };
+        let carried = self.type_params.clone();
+        for bounds in self.type_params.values_mut() {
+            bounds.push(listed.clone());
+        }
+        let shown = crate::base::words::bare_display(&listed.name).to_string();
+        let (what, parts) = (
+            if walked == "Eq" {
+                "`==` compares"
+            } else {
+                "`str` shows"
+            },
+            if matches!(s.kind, StmtKind::Struct { .. }) {
+                "fields"
+            } else {
+                "payloads"
+            },
+        );
+        self.checking_eq_listing = walked == "Eq";
+        for (label, member, span) in self.derive_members(s) {
+            if let Err(why) = self.satisfies_args(&member, walked, &[]) {
+                self.error(
+                    span,
+                    format!(
+                        "'{name}' lists {shown}, so {what} its {parts}, but {label} is not \
+                         {walked}: {why}"
+                    ),
+                );
+            }
+        }
+        self.checking_eq_listing = false;
+        self.type_params = carried;
     }
 
     /// Every member a field-wise derive must check: each struct field, or each enum payload
@@ -1461,8 +1529,8 @@ impl Checker {
         // advice instead of an override that cannot satisfy both.
         let mut inherited: HashMap<String, Vec<(String, String)>> = HashMap::new();
         for protocol in protocols {
-            // Gate on the declaration's list, not on `satisfies`: a free `Eq`/`Stringable` grant
-            // must not make an unlisted type subject to a protocol's member rule.
+            // Gate on the declaration's list, not on `satisfies`: only a listing makes a type subject
+            // to a protocol's member rule.
             if !self.lists_protocol(&ty, &protocol) {
                 continue;
             }
@@ -1666,8 +1734,9 @@ impl Checker {
             self.error(
                 span,
                 format!(
-                    "struct '{name}' is recursively defined and cannot be C-marshallable in extern \
-                     fn '{fn_name}'"
+                    "struct '{}' is recursively defined and cannot be C-marshallable in extern \
+                     fn '{fn_name}'",
+                    crate::base::words::bare_display(name)
                 ),
             );
             return false;
@@ -1715,9 +1784,10 @@ impl Checker {
                 self.error(
                     span,
                     format!(
-                        "struct '{name}' field '{fname}' of type '{fty}' is not C-marshallable \
+                        "struct '{}' field '{fname}' of type '{fty}' is not C-marshallable \
                          (extern struct fields must be C scalars or C-marshallable structs; str \
-                         fields are not supported) in extern fn '{fn_name}'"
+                         fields are not supported) in extern fn '{fn_name}'",
+                        crate::base::words::bare_display(name)
                     ),
                 );
             }

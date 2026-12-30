@@ -1,19 +1,16 @@
-//! GC core-graph deadlock gates — **deliberately their own integration target**.
+//! GC core-graph deadlock gates — **deliberately not in the `timing` program**.
 //!
-//! These spawn 40 subprocesses each, at `CHEZZI_THREADS=4`/`8`. Co-located in
+//! These spawn 40 subprocesses each, at `CHEZZI_THREADS=4`/`8`. In one program with
 //! `tests/chezzi_threads_cli.rs` they starve that file's wall-clock RATIO tests, which run
 //! concurrently under `RUST_TEST_THREADS`: measured on merged `main`,
 //! `threads_one_serializes_nested_eager_parallel_tasks` failed at ratio **5.28 against its 5.5 floor**
-//! with these two present, and passes 3/3 alone. Cargo runs separate integration targets
-//! sequentially, so splitting them is the fix — the same remedy, for the same reason, that put
-//! `tests/chezzi_threads_sys_time.rs` in its own target.
+//! with these two present, and passes 3/3 alone. Cargo runs separate test programs
+//! sequentially, so splitting them is the fix — the same remedy, for the same reason, that gives
+//! `tests/chezzi_threads_sys_time.rs` a program of its own.
 
 use std::process::Command;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
 
 /// The GC's mark walk must never hold two core locks at once.
 ///

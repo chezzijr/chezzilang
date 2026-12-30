@@ -9,11 +9,8 @@
 //! A second grid ([`every_listed_protocol_is_a_method`]) runs each protocol a built-in type lists through
 //! every form a program can write.
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-#[path = "support/needed_imports.rs"]
-mod needed_imports;
-
+use crate::support::grid_cell;
+use crate::support::needed_imports;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
@@ -573,6 +570,12 @@ fn receiver(ty: &str) -> Option<Receiver> {
         "Atomic" => handle(CONC, "", "Atomic(3)"),
         "AtomicInt" => handle(CONC, "", "AtomicInt(3)"),
         "Fd" => handle("import std._fd\n", "", "_fd.console(1)"),
+        "Match" => handle(
+            "import std.regex\n",
+            "    m := regex.find(\"b\", \"abc\").unwrap().unwrap()\n",
+            "m",
+        ),
+        "FileInfo" => handle("import std.fs\n", "    i := fs.stat(\"/\").unwrap()\n", "i"),
         _ => return None,
     };
     Some(Receiver {

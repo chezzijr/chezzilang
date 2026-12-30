@@ -7,10 +7,7 @@ use std::net::TcpListener;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-
-use tmp_dir::TmpDir;
+use crate::support::tmp_dir::TmpDir;
 
 /// A child gets the old limit a moment after its start, so it waits for that.
 const SRC: &str = r#"import std.io

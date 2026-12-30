@@ -6,10 +6,7 @@
 //! oracle: a carrier prints as the user writes it, so `5` and `?5` print the same. A missed wrap
 //! faults in `show` (`cannot match on int`); a double wrap faults there too.
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-
-use grid_cell::{Cell, Expect, run_grid};
+use crate::support::grid_cell::{Cell, Expect, run_grid};
 
 fn prints(s: &str) -> Expect {
     Expect::Prints(s.to_string())

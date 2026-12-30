@@ -13,6 +13,7 @@
 
 import from_overload_lib as lib
 import From, TryFrom from std.convert
+import Eq from std.cmp
 
 struct Rat(From[int], From[str], From[Rat]) {
     n: int
@@ -28,7 +29,7 @@ struct Rat(From[int], From[str], From[Rat]) {
     }
 }
 
-enum Sign(From[int], From[bool]) {
+enum Sign(From[int], From[bool], Eq) {
     Pos
     Neg
     fn from(x: int) -> Sign {

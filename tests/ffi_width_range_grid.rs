@@ -11,14 +11,11 @@
 //! with f format`; NaN and inf pack to `nan`/`inf`.
 #![cfg(target_os = "linux")]
 
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-
 use std::path::Path;
 use std::process::Command;
 
+use crate::support::tmp_dir::TmpDir;
 use chezzi::native::cffi::{CType, width_ctype};
-use tmp_dir::TmpDir;
 
 /// `(std.ffi name, C type, constant prefix)` of each integer width.
 const INT_WIDTHS: &[(&str, &str, &str)] = &[

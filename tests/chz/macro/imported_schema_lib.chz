@@ -7,6 +7,7 @@ import std.meta
 import Schema, Decoder, Encoder, rename from std.codec
 import Shaped, Shape, ShapeField, ShapeVariant from std.codec
 import double from xmod_lib
+import Eq from std.cmp
 
 ANON := "anon"
 START, STEP := (@double(5), 2)
@@ -15,20 +16,20 @@ fn next_level() -> int {
     return START + STEP
 }
 
-struct User(Schema, Shaped) {
+struct User(Schema, Shaped, Eq) {
     @rename("userId")
     id: int
     name: str = ANON
     level: int = next_level()
 }
 
-enum Color(Schema, Shaped) {
+enum Color(Schema, Shaped, Eq) {
     Red
     Custom(str)
 }
 
 # Its own `read` and `write` win over the derive.
-struct Celsius(Schema) {
+struct Celsius(Schema, Eq) {
     degrees: int
 
     fn read(decoder: Decoder) -> Celsius! {
@@ -41,7 +42,7 @@ struct Celsius(Schema) {
 }
 
 # Two spellings of one type name: the test file declares its own `Point`.
-struct Point(Schema) {
+struct Point(Schema, Eq) {
     x: int
 }
 

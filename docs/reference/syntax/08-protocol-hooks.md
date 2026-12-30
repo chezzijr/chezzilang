@@ -139,11 +139,11 @@ An operator calls your method (its **hook**) exactly when both hold:
 | `eq` | `==` |
 | `str` | `print`, `"{x}"` |
 
-**`eq` and `str` need no list**, and the operand of `eq` may have any name: `eq(self, other: Self) -> bool` and `str(self)
--> str` are hooks in every struct and enum.
+The operand of `eq` may have any name.
 
-- Any other method with the name of a hook is an ordinary method, with no warning. The operator acts as if it were not there:
-  the default display, `==` on the fields, or an error such as `cannot iterate over W`.
+- In a type that does not list the protocol, a method with the name of a hook is an ordinary method. The operator acts as if
+  it were not there: the default display, or an error such as `W does not list Eq` or `cannot iterate over W`. Only an unlisted
+  `str(self) -> str` gives a warning.
 - If the type lists the protocol, a missing method or a wrong signature is an error at the declaration.
 - A hook may use `yield`: `iter` can be a generator.
 - `self` is legal only as the first parameter of a method in a struct, enum or protocol.
@@ -154,11 +154,13 @@ Comparable``. `print` does not check this. It always runs the `str`, which fault
 
 ### Display: `Stringable`
 
-A `str(self) -> str` in a struct or enum replaces the default text (`Name(field=value, …)`, `Variant(payload)`) in `print`
-and `"{x}"`, also inside a container:
+`print` and `"{x}"` show every value: `Name(field=value, …)`, `Variant(payload)`. In a type that lists `Stringable`, a
+`str(self) -> str` replaces that text, also inside a container:
 
 ```chezzi
-struct Point {
+import Stringable from std.string
+
+struct Point(Stringable) {
     x: int
     y: int
     fn str(self) -> str {
@@ -171,10 +173,13 @@ print("here: {Point(3, 4)}")  # here: (3, 4)
 print([Point(5, 6)])          # [(5, 6)]
 ```
 
+- A `str(self) -> str` in a type that does not list `Stringable` is an ordinary method, and `print` does not use it. The
+  checker warns: ``'P' writes `str` but does not list Stringable``.
 - The return type may be inferred (`fn str(self): "inf"`) or an alias of `str`.
-- A static `str`, a `str` with more parameters, or one that returns another type is an ordinary method: `print` shows the
+- Without the list, a static `str`, a `str` with more parameters, or one that returns another type is fine: `print` shows the
   default text, and `Type.str(…)` or `obj.str(…)` work.
-- Every type satisfies the bound `[T: Stringable]`, and `v.str()` in it is `"{v}"`.
+- A struct or enum has `x.str()` and satisfies the bound `[T: Stringable]` only when it lists `Stringable`. With no `str`
+  written, `x.str()` is `"{x}"`. A container satisfies the bound when its elements do.
 
 **A string inside something else has quotes**, as in Python: in a container, a field or a payload, also in
 `Shared(['a'])`. The result of your own `str` has none.
@@ -232,8 +237,7 @@ A `Map` key and a `Set` element must be `Hashable`: `hash(self) -> int`, with th
 |---|---|
 | `int`, `str`, `bool`, `bytes` | yes |
 | a tuple | when every element type is; else the error names it: `element List[int] is not Hashable` |
-| a struct that lists `Hashable` | yes; with no `hash` it gets one from its fields, and a field that is not `Hashable` is an error there |
-| an enum that lists `Hashable` | it must write `hash` |
+| a struct or enum that lists `Hashable` | yes; with no `hash` it gets one from its fields or payloads, and one that is not `Hashable` is an error there |
 | a struct or enum that does not list it, also an empty one | no |
 | `float`, `List`, `Map`, `Set`, `T?` | no; for an optional key declare an enum |
 
@@ -252,7 +256,7 @@ p.x = 9                              # does not change the stored key
 print(label[Point(1, 2)])            # here
 ```
 
-- A struct that lists `Hashable` and writes `eq` must write `hash` too: ``a custom `eq` needs a custom `hash` ``.
+- A struct or enum that lists `Hashable` and writes `eq` must write `hash` too: ``a custom `eq` needs a custom `hash` ``.
 - **Two equal keys must have equal hashes.** Two unequal keys may have the same hash, because `eq` decides
   ([limits](07-protocols.md#limits-of-a-user-eq)). A `hash` from the fields fulfils this and never faults.
 - `[T: Hashable]` is enough to compare two `T`s and to use `Map[T, V]` and `Set[T]`. Without it, every mention of such a

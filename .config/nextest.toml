@@ -1,20 +1,13 @@
-# cargo-nextest config (2026-09-30). Runs every test binary IN PARALLEL, one process per test,
-# instead of `cargo test`'s one-binary-after-another. The scheduler/timing targets below share
-# the box badly (every M:N test spawns its own worker pool), so they run in the capped `timing` group.
-# Sampled n=5 on main (2026-09-30): 146-211 s vs `cargo test` 764-800 s, same red rate (2/5 each; the
-# replay test that was red then is byte-for-byte since TICKET-205).
-# `timing` at 1 thread made the group itself the bottleneck (~500 s); 4 matches cargo test's in-binary parallelism.
-# deadlock_halt_single_judge, executor_job_owner and executor_reentrant_shutdown joined the group on
-# 2026-10-17: they are scheduler binaries, and each one failed at verifying under parallel worktree load
-# (TICKET-246, 254 and 221-227). The group lowers their load and retries nothing.
+# cargo-nextest config. Runs the test programs IN PARALLEL, one process per test. The full suite is
+# `cargo nextest run --cargo-profile suite` (the profile in Cargo.toml). The scheduler and timing tests
+# share the box badly (every M:N test spawns its own worker pool), so they are one program, `timing`,
+# and run in a capped group. The group retries nothing. A test that fails only next to many others goes
+# there (tests/programs/timing.rs).
+# Measured 2026-12-30, 28 cores: 14 tests at once 383 s, 20 at once 326-367 s, 24 no faster (the CPU is
+# full). Peak memory 2.1 GB. The numbers are in docs/contributing/dev-commands.md.
 
 [profile.default]
-test-threads = 8
-# The JIT parity gate is not a ticket-gate test: its two chz-suite cells take 123-145 s each
-# (measured 2026-12-08), past this config's well-under-100 s rule, and two concurrent ticket gates
-# would push them toward the 300 s terminate-after. CI's `cargo test` and the explicit
-# `cargo test --features jit --test jit_parity` still run the gate.
-default-filter = 'not binary(jit_parity)'
+test-threads = 20
 # The 300 s limit (60 s x 5) stops a hung test; nextest prints SLOW for a test past 60 s. A test
 # finishes well under 100 s (a third of it): split a slow grid with grid_tests!
 # (tests/support/grid_tests.rs), never raise this limit or add an override
@@ -23,8 +16,15 @@ slow-timeout = { period = "60s", terminate-after = 5 }
 fail-fast = false
 
 [test-groups]
-timing = { max-threads = 4 }
+timing = { max-threads = 6 }
 
 [[profile.default.overrides]]
-filter = 'binary(chezzi_threads_cli) | binary(chezzi_threads_sys_time) | binary(blocking_context_grid) | binary(channel_handoff_grid) | binary(examples_golden) | binary(native_callback_stdin_read_frees_width) | binary(mn_pool_ignores_cpu_quota_hangs) | binary(sched_seed_cli) | binary(chezzi_nested_nursery_deadlock) | binary(deadlock_verdict_misses) | binary(chz_suite) | binary(deadlock_halt_single_judge) | binary(executor_job_owner)'
+filter = 'binary(timing) | binary(chezzi_threads_sys_time)'
 test-group = 'timing'
+# First, because the group is the longest chain: last, it ran 180 s with the other slots empty.
+priority = 100
+
+# Each of these runs `chezzi test --jobs=8` on tests/chz, so it counts as 8 tests.
+[[profile.default.overrides]]
+filter = 'binary(jit_parity) & test(the_chz_suite_matches)'
+threads-required = 8

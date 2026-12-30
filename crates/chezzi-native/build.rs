@@ -2,7 +2,8 @@
 //!
 //! The generated file holds the embedded text table, one encoded AST per file (the artifact the
 //! resolver decodes instead of lexing and parsing at run time) and the encoded `protocol`
-//! statements of all files, plus `PROTOCOL_METHODS`, the method names each `protocol` declares
+//! statements of all files, plus `STD_STRUCTS` and `STD_ENUMS`, the type names they declare,
+//! `PROTOCOL_METHODS`, the method names each `protocol` declares
 //! itself, `NATIVE_STRUCT_LAYOUTS`, the field names of each `native struct` that has fields, and
 //! `JsonVariant`, the variants of `std/json.chz`'s `enum Json`. `std/` is the one source: a new or
 //! edited file reruns this script.
@@ -78,6 +79,7 @@ fn main() {
     let mut declared_protocols = std::collections::BTreeSet::new();
     let mut layouts = String::new();
     let mut json_variants: Vec<String> = Vec::new();
+    let (mut structs, mut enums) = (Vec::new(), Vec::new());
     let (all_ids, ()) = codec::with_id_range(|| {
         for (i, rel) in files.iter().enumerate() {
             let path = std_dir.join(rel);
@@ -109,6 +111,16 @@ fn main() {
                                 let _ = writeln!(protocol_methods, "    ({name:?}, {:?}),", m.name);
                             }
                             protocols.push((i as u32, stmt.clone()));
+                        }
+                        if let StmtKind::Struct { name, .. } | StmtKind::NativeStruct { name, .. } =
+                            &stmt.kind
+                        {
+                            structs.push(name.clone());
+                        }
+                        if let StmtKind::Enum { name, .. } | StmtKind::NativeEnum { name, .. } =
+                            &stmt.kind
+                        {
+                            enums.push(name.clone());
                         }
                         if let StmtKind::NativeStruct {
                             name,
@@ -185,6 +197,10 @@ fn main() {
          pub const STD_ASTS: &[Option<&[u8]>] = &[\n{asts}];\n\n\
          /// The encoded `protocol` statements of all [`STD_FILES`], each with its file's index.\n\
          pub const STD_PROTOCOLS: &[u8] = include_bytes!({:?});\n\n\
+         /// The name of each struct, native or not, that a [`STD_FILES`] entry declares.\n\
+         pub const STD_STRUCTS: &[&str] = &{structs:?};\n\n\
+         /// The name of each enum, native or not, that a [`STD_FILES`] entry declares.\n\
+         pub const STD_ENUMS: &[&str] = &{enums:?};\n\n\
          /// One row per method a std `protocol` requires itself, `(protocol, method)`, in decl order:\n\
          /// the owner of every protocol method name (`Hook::method` reads it).\n\
          pub const PROTOCOL_METHODS: &[(&str, &str)] = &[\n{protocol_methods}];\n\n\

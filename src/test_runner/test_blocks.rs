@@ -1470,3 +1470,49 @@ test "time" {
         report.text
     );
 }
+
+/// The end of a test cancels its daemons and runs their `defer`s. A fault in one is the test's, as a
+/// `parallel` child's is, and it is listed after a fault that came before it.
+#[test]
+fn a_fault_in_a_defer_of_a_cancelled_daemon_fails_its_test() {
+    let bad = "fn bad(up: Channel[int]) {\n    defer panic(\"late\")\n    up.send(0)\n    _ := Channel[int]().recv()\n}\n\n";
+    let grid = [
+        (
+            "test \"t\" {\n    up := Channel[int]()\n    spawn bad(up)\n    up.recv()\n}\ntest \"next\" {\n    assert true\n}\n",
+            vec![
+                "ERROR t (blocks_test.chz:2:11) late",
+                "PASS next (blocks_test.chz)",
+                "2 test(s): 1 passed, 0 failed, 1 errored",
+            ],
+        ),
+        (
+            "test \"t\" {\n    up := Channel[int]()\n    spawn bad(up)\n    up.recv()\n    assert false\n}\n",
+            vec![
+                "FAIL t (blocks_test.chz:11:5) assertion failed: false",
+                "  also ERROR (blocks_test.chz:2:11) late",
+                "1 test(s): 0 passed, 1 failed, 0 errored",
+            ],
+        ),
+        // The daemon's own fault cancels the other one: the cause is the report.
+        (
+            "test \"t\" {\n    up := Channel[int]()\n    spawn bad(up)\n    up.recv()\n    spawn { panic(\"first\") }\n    _ := Channel[int]().recv()\n}\n",
+            vec![
+                "ERROR t (blocks_test.chz:11:13) first",
+                "  at <spawned task> (called at blocks_test.chz:11:5)",
+                "1 test(s): 0 passed, 0 failed, 1 errored",
+            ],
+        ),
+        (
+            "test \"t\" {\n    test \"in\" {\n        up := Channel[int]()\n        spawn bad(up)\n        up.recv()\n    }\n    assert true\n}\n",
+            vec![
+                "FAIL t (blocks_test.chz) 1 nested test did not pass",
+                "  ERROR in (blocks_test.chz:2:11) late",
+                "2 test(s): 0 passed, 1 failed, 1 errored",
+            ],
+        ),
+    ];
+    for (body, want) in grid {
+        let report = report_of(&format!("{bad}{body}"));
+        assert_eq!(lines(&report), want, "{body}\n{}", report.text);
+    }
+}

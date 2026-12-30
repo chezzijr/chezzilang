@@ -1576,16 +1576,22 @@ fn extern_nested_struct_depth_two_param_and_return_typecheck() {
 
 #[test]
 fn extern_recursive_struct_by_value_is_rejected() {
-    for src in [
-        "import int32 from std.ffi\nstruct Node {\n    v: int32\n    next: Node\n}\n\
-         extern \"libt.so\" {\n    fn f(n: Node) -> int\n}\n",
-        "struct A {\n    b: B\n}\nstruct B {\n    a: A\n}\nextern \"libt.so\" {\n    fn f(a: A) -> int\n}\n",
+    for (name, src) in [
+        (
+            "Node",
+            "import int32 from std.ffi\nstruct Node {\n    v: int32\n    next: Node\n}\n\
+             extern \"libt.so\" {\n    fn f(n: Node) -> int\n}\n",
+        ),
+        (
+            "A",
+            "struct A {\n    b: B\n}\nstruct B {\n    a: A\n}\nextern \"libt.so\" {\n    fn f(a: A) -> int\n}\n",
+        ),
     ] {
+        // The name as written, not the key `<module>::Node`.
+        let want = format!("struct '{name}' is recursively defined and cannot be C-marshallable");
         let errs = check_entry(src);
         assert!(
-            errs.iter().any(|e| e
-                .message
-                .contains("is recursively defined and cannot be C-marshallable")),
+            errs.iter().any(|e| e.message.contains(&want)),
             "expected a recursive-struct reject for {src:?}, got: {errs:?}"
         );
     }
@@ -1673,7 +1679,7 @@ fn generic_fn_value_pinned_by_sibling_at_coalesce_join() {
 /// without a call and must still reject. Every set cell rejects `Hashable` first (no fn is Hashable).
 #[test]
 fn generic_value_join_grid() {
-    let prelude = "import Add from std.ops\nstruct Bx[T](Add) {\n    v: T\n    fn add(self, other: Bx[T]) -> Bx[T] {\n        return other\n    }\n}\nfn g[T](x: T) -> T {\n    return x\n}\nfn h[T](x: T) -> T {\n    return x\n}\nfn inc(x: int) -> int {\n    return x + 1\n}\nfn main() {\n    o: (fn(int) -> int)? = ?inc\n    c := true\n    d := false\n    k := 1\n";
+    let prelude = "import Eq from std.cmp\nimport Add from std.ops\nstruct Bx[T](Add, Eq) {\n    v: T\n    fn add(self, other: Bx[T]) -> Bx[T] {\n        return other\n    }\n}\nfn g[T](x: T) -> T {\n    return x\n}\nfn h[T](x: T) -> T {\n    return x\n}\nfn inc(x: int) -> int {\n    return x + 1\n}\nfn main() {\n    o: (fn(int) -> int)? = ?inc\n    c := true\n    d := false\n    k := 1\n";
     // `{P}` is `(5)` in a pinning cell and empty in an `h` cell. `set` marks the Hashable cells.
     let joins: &[(&str, &str, bool)] = &[
         ("if", "f := if c: {A} else: {B}\n    print(f{P})\n", false),

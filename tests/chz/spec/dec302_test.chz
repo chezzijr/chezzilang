@@ -20,7 +20,7 @@ test "self field is the enclosing type" {
 
 # A defaulted field is re-resolved while its default is checked; `Self` must still resolve there.
 
-struct D {
+struct D(Eq) {
     next: Self? = None
     fn is_none(self) -> bool {
         return self.next == None
@@ -109,7 +109,7 @@ test "a type alias shadows the builtin type as a call head" {
 
 # ---- listing `Hashable` grants its parent `Eq`'s hook ----
 
-import Comparable, Hashable from std.cmp
+import Comparable, Hashable, Eq from std.cmp
 
 struct K(Hashable) {
     id: int

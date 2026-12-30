@@ -305,18 +305,23 @@ impl Checker {
         if !is_result && ok_fits(ret) {
             return None;
         }
-        // A user-facing hint, not a conformance decision: scan every protocol for a requirement of
-        // the same name whose return is `req.ret` as a result, sorted for a stable message.
+        // A user-facing hint, not a conformance decision: the requirement of the same module's
+        // protocols that takes what `req` takes and returns `req.ret` as a result.
+        let home = |key: &str| key.rsplit_once("::").map(|(m, _)| m.to_string());
         let twin = (is_result && ok_fits(ret_ok(ret)))
             .then(|| {
                 let mut keys: Vec<&String> = self.protocols.keys().collect();
                 keys.sort();
-                keys.into_iter().find_map(|key| {
-                    let p = self.protocols.get(key)?;
-                    p.methods.iter().find_map(|(n, s)| {
-                        matches!(&s.ret, Ty::Result(ok, _) if **ok == req.ret).then(|| n.clone())
+                keys.into_iter()
+                    .filter(|key| home(key) == home(&r.protocol))
+                    .find_map(|key| {
+                        self.protocols[key].methods.iter().find_map(|(n, s)| {
+                            (s.is_static == req.is_static
+                                && s.params == req.params
+                                && matches!(&s.ret, Ty::Result(ok, _) if **ok == req.ret))
+                            .then(|| n.clone())
+                        })
                     })
-                })
             })
             .flatten();
         let hint = twin

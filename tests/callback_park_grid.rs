@@ -15,15 +15,8 @@
 //! parks its task and never hands the worker's slot to a replacement thread (plan
 //! 2026-11-07-defer-drain-frames; Go parks a goroutine that waits in a deferred func).
 
-#[path = "support/child_end.rs"]
-mod child_end;
-#[path = "support/needed_imports.rs"]
-mod needed_imports;
-#[path = "support/grid_tests.rs"]
-#[macro_use]
-mod grid_tests;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
+use crate::support::needed_imports;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -524,7 +517,7 @@ const KINDS: &[Kind] = &[
     Kind {
         name: "assert_text",
         fix: Fix::Walk,
-        prelude: "struct T(Stringable) {\n    n: int\n    fn str(self) -> str { return \"s{w()}\" }\n}",
+        prelude: "struct T(Eq, Stringable) {\n    n: int\n    fn str(self) -> str { return \"s{w()}\" }\n}",
         act: "assert [T(1)] == [T(2)]",
         out: "",
         fault: Some("assertion failed: [s7] == [s7]"),
@@ -946,7 +939,7 @@ grid_tests!(KIND_ROWS x CALLER_ROWS: [
     nested_str_method, assert_text, key_text, nested_lt, sort_key, nested_min,
     nested_compare_method, native_fn_hof, native_fn_box, drain_channel, drain_chan_iter,
     drain_iter_hook, gen_next_off_loop, json_default, map_key_hash,
-] x [main, helper, toplevel, spawn, test_fn] => crate::run_cell);
+] x [main, helper, toplevel, spawn, test_fn] => crate::callback_park_grid::run_cell);
 
 /// A fault inside a generator body after the body parked: `recover` catches it (the generator
 /// is done), and the uncaught one prints the base binary's trace (`97012a20`), byte-identical,

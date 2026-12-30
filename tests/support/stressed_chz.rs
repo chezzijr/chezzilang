@@ -1,16 +1,12 @@
 //! A `chezzi test <file>` run under `CHEZZI_GC_STRESS=1` (every instruction boundary requests a
 //! collection), bounded by a deadline. A value that a collection should keep but frees reads back
 //! as a `dangling GcRef` panic or a reused slot, so the run fails. A run that outlives the bound is
-//! killed and FAILS. It is never retried. Include it with
-//! `#[path = "support/stressed_chz.rs"] mod stressed_chz;`.
+//! killed and FAILS. It is never retried.
 
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-#[path = "child_end.rs"]
-mod child_end;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
 
 /// The bound on one run. A stressed run of a spec file takes seconds in a debug build.
 const LIMIT: Duration = Duration::from_secs(120);

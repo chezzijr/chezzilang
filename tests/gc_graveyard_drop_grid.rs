@@ -20,13 +20,7 @@
 //! its golden stdout within [`LIMIT`]. A run that outlives the bound is killed and FAILS. It is
 //! never retried.
 
-#[path = "support/child_end.rs"]
-mod child_end;
-#[path = "support/grid_tests.rs"]
-#[macro_use]
-mod grid_tests;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -253,4 +247,4 @@ fn assert_cell(kind: &str, threads: &str) {
     assert_eq!(out, want, "{name}: stdout\nstderr:\n{err}");
 }
 
-grid_tests!(KINDS x THREADS: [rev, order, nested_order, create_no_gc] x [t1, t2, t4, tdefault] => crate::assert_cell);
+grid_tests!(KINDS x THREADS: [rev, order, nested_order, create_no_gc] x [t1, t2, t4, tdefault] => crate::gc_graveyard_drop_grid::assert_cell);

@@ -13,10 +13,7 @@
 
 use std::process::Command;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
 
 #[test]
 fn nested_nursery_deadlock_faults_at_one_worker_like_every_other_count() {

@@ -3,11 +3,8 @@
 //! of its own message-only rendering. Drives the real `env!("CARGO_BIN_EXE_chezzi")` binary, because
 //! the pre-fix drop happens in `test_runner.rs`'s CLI-facing print sites, not in an in-VM structure.
 
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-
+use crate::support::tmp_dir::TmpDir;
 use std::process::Command;
-use tmp_dir::TmpDir;
 
 fn run_test(args: &[&str]) -> (String, String) {
     run_cmd("test", args)

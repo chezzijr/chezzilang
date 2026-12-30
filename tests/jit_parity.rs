@@ -13,8 +13,11 @@
 //! engine is pulled in by `#[path]`, exactly as `tests/difftest.rs` does, so the generated corpus
 //! is the same one the semantic oracle uses.
 
-#[path = "support/chz_dirs.rs"]
-mod chz_dirs;
+#[path = "support/mod.rs"]
+mod support;
+
+use crate::support::chz_dirs;
+
 #[path = "../src/difftest/mod.rs"]
 mod difftest;
 
@@ -109,13 +112,14 @@ fn first_difference(a: &[u8], b: &[u8]) -> String {
 
 /// `chezzi test tests/chz` on both engines at one worker count. The report bytes are compared in
 /// full (`--show-output` includes what each passing test printed), so a divergence in output a test
-/// prints but does not assert also fails the gate. Both sides must also exit 0.
+/// prints but does not assert also fails the gate. Both sides must also exit 0. The report is the same
+/// for every `--jobs`, so the 8 only makes the run shorter.
 fn assert_suite(threads: Option<&str>) {
     let suite = root().join("tests/chz");
     let suite = suite.to_str().expect("utf-8 path");
     let args = [
         "test",
-        "--jobs=1",
+        "--jobs=8",
         "--timeout=120000",
         "--show-output",
         suite,

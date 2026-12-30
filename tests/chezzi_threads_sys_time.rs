@@ -22,9 +22,11 @@
 //! separate target costs nothing), but do not cite the 4.34 measurement as a live reason: re-measure
 //! before concluding anything about merging the files.
 
+#[path = "support/mod.rs"]
+mod support;
+
 #[cfg(unix)]
-#[path = "support/child_rusage.rs"]
-mod child_rusage;
+use crate::support::child_rusage;
 
 /// W8-7 — the worker count this gate drives. NOT the default (all cores): the herd is a function of
 /// how many workers sit idle while a fiber preempts, so a gate that inherits the core count measures
@@ -121,10 +123,10 @@ fn worker(lo: int, hi: int, out: Channel[int]) {\n    \
 fn main() {\n    \
     out := Channel[int]()\n    \
     parallel {\n        \
-        spawn worker(2, 32000, out)\n        \
-        spawn worker(32000, 64000, out)\n        \
-        spawn worker(64000, 96000, out)\n        \
-        spawn worker(96000, 128000, out)\n    }\n    \
+        spawn worker(2, 96000, out)\n        \
+        spawn worker(96000, 192000, out)\n        \
+        spawn worker(192000, 288000, out)\n        \
+        spawn worker(288000, 384000, out)\n    }\n    \
     total := 0\n    \
     for _ in 0..4 {\n        \
         v := out.recv() else: panic(\"out closed\")\n        \
@@ -148,6 +150,10 @@ main()\n",
     // `sys` (measured 0.0159 here against 0.0023 on an idle box). Take the best of three runs, the
     // same way the RSS gates take a minimum: the herd is deterministic when it exists, and the
     // pre-fix ratio (0.07-0.11) is far above every run's noise.
+    // The size of the ranges keeps `user` near the 3.8 s that the threshold was calibrated with. The
+    // `sys` of a fixed binary is the start of 32 threads (0.02 s) whatever the size, so a smaller
+    // fixture reads as a herd: at a third of this size the `suite` profile gave 0.84 s of user time
+    // and failed 9 of 12 runs (2026-12-30).
     let mut ratio = f64::INFINITY;
     for run in 0..3 {
         let (wall, user, sys, status, stdout) = child_rusage::run_timed_env(
@@ -161,7 +167,7 @@ main()\n",
         );
         assert_eq!(
             stdout.trim(),
-            "primes: 11987",
+            "primes: 32603",
             "wrong result — the fixture or the engine is broken, not just slow (run {run}, \
              wall={wall:?})"
         );

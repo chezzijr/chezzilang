@@ -12,10 +12,7 @@ use std::process::{Command, Stdio};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-#[path = "support/child_end.rs"]
-mod child_end;
-
-use child_end::drain;
+use crate::support::child_end::drain;
 
 /// Spawned tasks, and values the sender sends.
 const TASKS: usize = 2000;

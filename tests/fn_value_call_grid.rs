@@ -9,13 +9,9 @@
 //! native fn, struct ctor), plus an extern C variadic. The builtin rows come from
 //! `Builtin::ALL` filtered by `first_class()`, through the exhaustive `builtin_input`.
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-#[path = "support/needed_imports.rs"]
-mod needed_imports;
-
+use crate::support::grid_cell::{Cell, Expect, Twin, run_grid};
+use crate::support::needed_imports;
 use chezzi::base::builtin::Builtin;
-use grid_cell::{Cell, Expect, Twin, run_grid};
 
 const FN_VALUE_KW: &str = "keyword arguments through a function value need a binding";
 const BOUND_METHOD: &str = "a bound method is not a value";

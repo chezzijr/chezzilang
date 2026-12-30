@@ -10,12 +10,12 @@ use super::*;
 /// stack (per-fiber, swapped by `swap_ctx`), but `Vm::cut` lives on the worker-shell `Vm` and is
 /// not carried in `FiberCtx`. A floor left by the fiber that just died on this shell must not
 /// leak into the next fiber scheduled in here, or an unrelated `recover` in that fiber is wrongly
-/// bypassed by `run_until`'s `owner_bypass` check. `run_one_fiber` must reset it on every swap-in,
+/// dropped by `Vm::drop_cancelled_handlers`. `run_one_fiber` must reset it on every swap-in,
 /// exactly like a `Cut::Cancelled` (TICKET-195 merged both into `Vm::cut`).
 #[test]
 fn run_one_fiber_resets_a_delivered_cut_left_by_the_previous_fiber() {
     let mut vm = Vm::new(Arc::new(empty_program()));
-    // Simulate a floor left dangling by a fiber that died via the `owner_bypass` path (uncaught —
+    // Simulate a floor left dangling by a fiber that died of a child's fault (uncaught —
     // never reached the catch arm that clears it).
     vm.cut = Some(block::Cut::Delivered { floor: Some(3) });
     let mut fiber = mk_pending_fiber(0);

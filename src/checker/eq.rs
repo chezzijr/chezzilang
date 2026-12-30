@@ -581,6 +581,18 @@ impl Checker {
         hit
     }
 
+    /// While a declaration that lists `Eq` checks its members: does the member's own declaration
+    /// already decide its `Eq`? It does for a type with no parameters, and for one that lists `Eq`
+    /// itself, whose members were checked for every argument that is `Eq` (the caller has proven
+    /// `args`). Without this, each declaration of a chain walks the whole chain below it.
+    fn eq_decided_at_declaration(&self, listed: &[TyBound], args: &[Ty]) -> bool {
+        self.checking_eq_listing
+            && (args.is_empty()
+                || listed
+                    .iter()
+                    .any(|b| self.protocol_key(&b.name) == self.protocol_key("Eq")))
+    }
+
     /// [`Self::eq_bounds_unsatisfied`]'s recursive body. The cycle guard is the shared thread-local,
     /// entered by [`Self::walk_eq_members`], NOT a `stack` parameter — the walk and the outward hop
     /// through `satisfies` are the same recursion and must not keep two disagreeing views of it.
@@ -623,6 +635,9 @@ impl Checker {
                 let Some(info) = self.struct_shape(name) else {
                     return invisible(ty);
                 };
+                if strict && !self.declares_protocol(ty, "Eq") {
+                    return Some(self.unlisted_eq_text(name, false));
+                }
                 // A declared `eq` has its `where` bounds checked WHATEVER its shape — but only the
                 // HOOK shape ends the walk here.
                 //
@@ -650,6 +665,9 @@ impl Checker {
                 if let hit @ Some(_) = any(self, args) {
                     return hit;
                 }
+                if self.eq_decided_at_declaration(&info.listed, args) {
+                    return None;
+                }
                 // INSTANTIATED, not declared: a field is stored as `Box[T]` and must be walked as
                 // `Box[Tag]`. Leaving the decl-site `T` in place both over-rejected every generic
                 // nominal (nothing binds `T`, so the `Ty::Param` arm refused `Wrap[int]`) and
@@ -660,6 +678,9 @@ impl Checker {
                 self.walk_eq_members(ty, &fields, strict)
             }
             Ty::Enum(name, args) => {
+                if strict && !self.declares_protocol(ty, "Eq") {
+                    return Some(self.unlisted_eq_text(name, true));
+                }
                 // Bounds-then-hook, exactly as the struct arm above — see its comment for why a
                 // non-hook `eq`'s `where` clause must still be proven. (`.cloned()` because
                 // `enum_methods_of` borrows `self`, which `eq_where_unsatisfied` needs mutably-free.)
@@ -673,6 +694,9 @@ impl Checker {
                 }
                 if let hit @ Some(_) = any(self, args) {
                     return hit;
+                }
+                if self.eq_decided_at_declaration(self.enum_listed_of(name).map_or(&[], |l| l), args) {
+                    return None;
                 }
                 // Same two fixes as the struct arm: instantiated payloads, and the owning-module
                 // fallback `self.variants` alone does not have.
@@ -733,6 +757,15 @@ impl Checker {
             // never reaches this arm's runtime defer at all.
             Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Bytes | Ty::ByteArray | Ty::Nil | Ty::Never | Ty::Func { .. } | Ty::Param(_) | Ty::Channel(_) | Ty::Shared(_) | Ty::Atomic(_) | Ty::AtomicInt | Ty::RwShared(_) | Ty::Fd | Ty::Ptr | Ty::Width(_) | Ty::Protocol(..) | Ty::Module(_) | Ty::Unknown | Ty::Var(_) => None,
         }
+    }
+
+    /// The refusal for a struct or enum that lists neither `Eq` nor a protocol that builds on it.
+    fn unlisted_eq_text(&self, key: &str, is_enum: bool) -> String {
+        format!(
+            "{}{}",
+            super::satisfies::add_listing_text(key, "Eq", is_enum),
+            self.bound_hint("Eq")
+        )
     }
 
     /// The refusal for a type whose shape this walk cannot see. It is a REFUSAL, not a `None`: the

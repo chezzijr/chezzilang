@@ -9,11 +9,8 @@
 use std::fs;
 use std::process::Command;
 
-#[path = "support/spread.rs"]
-mod spread;
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-use tmp_dir::TmpDir;
+use crate::support::spread;
+use crate::support::tmp_dir::TmpDir;
 
 /// Doc paths bundled by `chezzi docs`, derived from `src/main.rs`'s `DOC_TOPICS` entries
 /// (`include_str!("../docs/reference/<topic>/<chapter>.md")`), so the guard tracks the real bundle

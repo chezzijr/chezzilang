@@ -2,9 +2,11 @@
 //! like Go's `GOMAXPROCS`. Before the fix each `Executor` got its own N (measured at T=2: 3.96 cores
 //! for two Executors with 4 CPU-burning jobs each).
 
+#[path = "support/mod.rs"]
+mod support;
+
 #[cfg(unix)]
-#[path = "support/child_rusage.rs"]
-mod child_rusage;
+use crate::support::child_rusage;
 
 /// The cells measure CPU against wall, so two of them at once would load each other's cores.
 #[cfg(unix)]

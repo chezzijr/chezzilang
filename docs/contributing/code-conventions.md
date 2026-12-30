@@ -46,10 +46,10 @@ The full text of every convention, moved out of `AGENTS.md` (which every agent t
   `Fd` (a syscall on the `Fd` it takes: a FIFO, a device or a child's exit waits as `HostWait`, a disk file does
   not wait, a socket or a child's pipe parks the task), or `InterceptFfi(FfiOp)` / `InterceptTest(TestOp)` (`std.ffi.pin`/`unpin`/`errno`, `std.testing.cleanup`/`skip`: the engine runs the op; the registered fn never executes). Getting it wrong is a live starvation bug, not
   a style nit; omitting it is a compile error, which is the point.
-- After merging a worktree branch (a pipeline ticket or a `kit` worktree): delete the branch + prune its worktree
+- After merging a worktree branch: delete the branch + prune its worktree
   (`git worktree remove --force <wt>; git worktree prune; git branch -D <branch>`). Stale worktree
   `target/` dirs (~1.6G each) accumulate and fill the disk. Delete rejected branches too.
-- **Two builds in parallel (worktrees, pipeline tickets) MUST NOT share a release target dir.** Both writing the same warm
+- **Two builds in parallel (two worktrees) MUST NOT share a release target dir.** Both writing the same warm
   `CARGO_TARGET_DIR` (e.g. `~/.cache/chezzi-target`) means one run's `release/chezzi` overwrites the
   other's, cargo then reports "up to date", and the binary you verify SILENTLY LACKS your change — a
   a green test run proving nothing (hit 2026-07-26). Give each concurrent run its own
@@ -62,6 +62,14 @@ The full text of every convention, moved out of `AGENTS.md` (which every agent t
   `src/compiler/tests/`): shared helpers live in its `mod.rs`, and **a new test goes in the file that
   owns its topic, next to its siblings — never appended to the end of an unrelated file** (appends at
   the end of one 42k-line file were the source of most merge conflicts). No fitting file: add one.
+- **A new `tests/x.rs` needs one line in a program.** `tests/programs/` holds about ten test programs;
+  each joins many `tests/*.rs` files, so an edit links few programs. Add
+  `#[path = "../x.rs"] mod x;` to the program whose first line names the topic
+  (`tests/test_programs.rs` fails until you do). Run it with `cargo test --test <program> x::`.
+  Shared helpers are in `tests/support/`: `use crate::support::spread::spread_cells;`. Files of one
+  program share a process under `cargo test`, so a temp name holds the file's own word and
+  `std::process::id()`. A file gets a `[[test]]` entry of its own in `Cargo.toml` only when it needs a
+  feature or must be alone in its process.
 - **Testing is HYBRID — write the test in Chezzi if you can, fall back to Rust only when you can't.**
   A test that asserts a program's **observable behavior** (a value, a collection, a fault message)
   belongs in the native suite **`tests/chz/`** as `test "name" { }` + `assert` (`spec/` = language behavior,

@@ -12,6 +12,7 @@
 # Deterministic golden — byte-identical at every worker count, no time-dependent behavior.
 
 import From from std.convert
+import Eq from std.cmp
 protocol Default {
     fn default() -> Self
 }
@@ -30,7 +31,7 @@ struct Tag(Default) {
     }
 }
 
-enum Color(Default) {
+enum Color(Default, Eq) {
     Red
     Blue
     fn default() -> Color {            # an enum hosts the static requirement too

@@ -1,0 +1,27 @@
+# tests/chz/spec/callee_filled_default_test.chz -- a call may leave out every parameter with a default, also
+# when one of them mentions a type parameter (the callee fills it) and a later one has a literal default.
+# Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
+
+fn none[T]() -> List[T]: []
+
+fn f[T](a: T, xs: List[T] = none(), k: int = 9, s: str = "s") -> str: "{a} {xs} {k} {s}"
+
+struct Box[T] {
+    v: T
+    fn with(self, xs: List[T] = none(), k: int = 9) -> str: "{self.v} {xs} {k}"
+}
+
+test "every tail of a function's defaults" {
+    assert f(1) == "1 [] 9 s"
+    assert f(1, [2]) == "1 [2] 9 s"
+    assert f(1, xs=[2]) == "1 [2] 9 s"
+    assert f(1, [2], 3) == "1 [2] 3 s"
+    assert f(1, [2], s="t") == "1 [2] 9 t"
+}
+
+test "every tail of a method's defaults" {
+    b := Box(1)
+    assert b.with() == "1 [] 9"
+    assert b.with([2]) == "1 [2] 9"
+    assert b.with([2], 3) == "1 [2] 3"
+}

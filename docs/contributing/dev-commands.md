@@ -5,8 +5,14 @@ The full command reference, moved out of `AGENTS.md` (which every agent turn rea
 ```sh
 cargo build --release    # compile (release; the VM is only fast optimized)
 # Tests: each layer is a crate (`crates/chezzi-{syntax,native,base,front,vm}`, sources under `src/`);
-# the root `chezzi` crate holds the CLI, `run` and the editor. `cargo test` is the normal full command.
-cargo test                       # FULL pre-commit suite: lib unit suite + goldens + conformance + integration
+# the root `chezzi` crate holds the CLI, `run` and the editor.
+cargo nextest run --cargo-profile suite   # FULL pre-commit suite: lib unit suite + goldens + conformance + integration + JIT parity
+# ^ 20 tests at once, 5.5 to 6 min ("Time of the full suite" below; config .config/nextest.toml).
+#   The `suite` profile (Cargo.toml) optimizes every crate a little: most tests start `chezzi`,
+#   which takes 122 ms to start in the dev profile and 34 ms there.
+#   The edit loop stays on dev: one edit rebuilds in 6 s there, in 35 s here.
+cargo test --profile suite       # the same tests, one program after the other (CI runs this)
+cargo test --test sched park_scale::   # one tests/*.rs file: its program (`tests/programs/`), then its name
 cargo test -p chezzi-front       # one crate's tests (also -p chezzi-syntax / chezzi-native / chezzi-base / chezzi-vm)
 # ^ `cargo test` includes `tests/chezzi_threads_cli.rs`: the standing schedule differential is
 #   `tests/chz` (the Chezzi behavioural suite) run at TWO worker counts (default + `CHEZZI_THREADS=2`)
@@ -17,7 +23,6 @@ cargo test -p chezzi-front       # one crate's tests (also -p chezzi-syntax / ch
 #   in-process version of this gate. Also NOT the Go paired-program oracle (`docs/contributing/backlog.md` "Tests and oracles"),
 #   which is still unbuilt and separately planned (the seeded/interleaving M:N mode shipped under
 #   TICKET-167 — see `CHEZZI_SCHED_SEED` and `schedfuzz` below).
-cargo nextest run               # SAME full suite, test binaries in parallel (~3 min vs ~13; config .config/nextest.toml; the pipeline's verifying gate uses this)
 # Test time: a test finishes well under 100 s, a third of nextest's 300 s `slow-timeout` (60 s x 5),
 #   so two suites at once on one box do not push it past the limit. `.config/nextest.toml` owns the
 #   300 s number. Nextest prints `SLOW [> 60.000s]` in the gate log for a test past 60 s, so a
@@ -29,7 +34,7 @@ cargo test --lib                 # INNER LOOP: just the lib unit suite (unit + g
 cargo test --lib checker::       # scope to the area you're editing → seconds (use while implementing)
 cargo test --features lsp --test lsp_smoke   # the feature-gated LSP server smoke test (off the default build)
 # Local shortcut: `.cargo/config.toml` (git-excluded) aliases these as `cargo tfast` / `tfull` / `tlsp`.
-cargo test conformance   # execute docs/reference/grammar.bnf, differential-test vs the parser
+cargo test --lib conformance   # execute docs/reference/grammar.bnf, differential-test vs the parser
 cargo clippy -- -D warnings   # lint (must be clean before commit)
 cargo run -- help        # CLI usage
 cargo run -- version     # print the toolchain version (also --version / -V)
@@ -74,8 +79,8 @@ cargo install --path . --features lsp --bin chezzi-lsp        # editor LSP serve
 # ^ RE-RUN this after ANY lexer/checker/grammar change: the installed binary is a snapshot, so
 #   editors keep serving stale diagnostics/highlighting until you reinstall (it's the auto-extend seam).
 cargo build --features lsp --bin chezzi-lsp                    # …or build in place → target/debug/chezzi-lsp (off the default build)
-cargo test --test editor_nvim         # the Neovim runtime files in editors/nvim, through a headless `nvim` (skipped with no `nvim` on PATH)
-UPDATE_EDITOR_ASSETS=1 cargo test --test editor_tmlanguage    # regenerate the VSCode TextMate grammar (single-sourced from the lexer)
+cargo test --test guards editor_nvim  # the Neovim runtime files in editors/nvim, through a headless `nvim` (skipped with no `nvim` on PATH)
+UPDATE_EDITOR_ASSETS=1 cargo test --test guards editor_tmlanguage    # regenerate the VSCode TextMate grammar (single-sourced from the lexer)
 
 # Cranelift JIT (DEC-301; the `chezzi` crate's default engine since 2026-12-08).
 cargo build --release                # includes the JIT; `CHEZZI_JIT=0` runs the interpreter
@@ -84,18 +89,18 @@ cargo build --release --no-default-features   # the small interpreter-only binar
 cargo test --no-default-features     # the interpreter-only suite (the parity gate compiles out)
 cargo run -- run fib.chz             # compiles hot code; the interpreter runs the ops without a lowering
 cargo test -p chezzi-vm --features jit --lib jit::tests  # fib parity, non-int bail, defer trampoline
-cargo test --features jit --test jit_parity  # both engines on tests/chz + the CPython corpus, default and T=2
-# ^ the root crate defaults `jit` on, so plain `cargo test` runs the parity gate too. The pipeline's
-#   `cargo nextest run` skips `binary(jit_parity)` (its chz-suite cells take 123-145 s); run the
-#   command above for the gate. `chezzi-vm` keeps the feature opt-in for a library embedder. The
-#   debug suite reads CHEZZI_TEST_DEBUG_BINARY=1.
+cargo test --profile suite --test jit_parity  # both engines on tests/chz + the CPython corpus, default and T=2
+# ^ the root crate defaults `jit` on, so the full suite runs the parity gate too (45 s alone).
+#   `chezzi-vm` keeps the feature opt-in for a library embedder. A test build has debug assertions in
+#   both profiles and reads CHEZZI_TEST_DEBUG_BINARY=1.
 ```
 
-CI (`.github/workflows/ci.yml`) runs three jobs. `test` is the default-feature clippy + `cargo test`
-(now with the JIT and the parity gate) + conformance + release build; `jit` spells the same
+CI (`.github/workflows/ci.yml`) runs three jobs. `test` is the default-feature clippy +
+`cargo test --profile suite` (with the JIT and the parity gate) + conformance + release build; `jit` spells the same
 configuration out with `--features jit` (feature clippy, parity gate, release build) and keeps the
 required status check name; `interpreter` runs clippy, `cargo test` and a release build with
-`--no-default-features`, so the small build is still gated. All run on every push/PR; branch
+`--no-default-features`, so the small build is still gated. It stays on the dev profile: there a stack
+overflow shows that the smaller frames of an optimized build hide. All run on every push/PR; branch
 protection must require them for a red gate to block a merge.
 
 > Flags go **before** the file path; anything after the file is passed to the program.
@@ -130,8 +135,8 @@ Target dir on `/home` (not tmpfs); `.cargo/config.toml` caps `jobs = 4`. Box: 28
 | `lexer/mod.rs` | 4.6 s | 9.6 s | | |
 
 - A `touch` with no content change gives about the same dev numbers (4.1–4.2 s): dev incremental
-  is already cheap. **The release build is the cost**: the pipeline gate and every `tests/chz`
-  run build `--release --bin chezzi`, and release has no incremental cache.
+  is already cheap. **The release build is the cost**: every `tests/chz`
+  run builds `--release --bin chezzi`, and release has no incremental cache.
 ## 2026-10-15 stage 1: `chezzi-syntax` crate (lexer, ast, parser, fmtspec, printable, slice)
 
 | Edited file | `cargo build --release` |
@@ -165,6 +170,29 @@ inside the repo and the split tree, one edit each in turn, so machine load hits 
   measured a test-file edit at 6.0 s (`checker/tests/basics.rs`) and 4.7 s (`vm/tests/lang_basics.rs`)
   against 18.3 s and 11.6 s before. The scoped loop `cargo test -p chezzi-front --no-run` after a checker edit is
   8.2 s.
+
+## 2026-12-30: 175 test programs joined into 14
+
+`cargo test --profile suite --no-run --tests -j 14` after the probe's edit of `checker/sig.rs`, load average 7 to 11:
+**56.3 s, 63.2 s, 70.0 s**. Before the join the same build took 144 s, 1,154 s of its 1,407 s of unit time in the
+integration test programs. After an edit of one `tests/*.rs` file, its program builds in 1.4 s (`sched`, 9,000 lines).
+
+# Time of the full suite (2026-12-30)
+
+`cargo nextest run --cargo-profile suite`, tests only, 28 cores, 15 GB. Another session worked on the box in most runs.
+
+| state | tests at once | time (s) |
+|---|---|---|
+| dev profile | 8 | 1,378 |
+| `suite` profile | 8 | 470, 550 |
+| and the slow grids split, a rejected program started once, the parity gate in the suite | 8 | 518 |
+| the same | 14 (4 in `timing`) | 466 |
+| and `timing` first | 14 (6 in `timing`) | 383 |
+| the same | **20 (6 in `timing`)** | 326, 327, 328, 357, 367 (all green) |
+| before `timing` first | 20, 24 | 367, 371 |
+
+At 20 the CPU is 94% busy, so more tests at once gain nothing: what is left is the CPU time of about 24 ms per start of
+`chezzi`. Peak memory 2.1 GB. The parity gate alone: 45 s, 803 s before (dev profile, `--jobs=1`).
 
 # Time of `chezzi test` with files at the same time (2026-12-29)
 

@@ -10,11 +10,8 @@ mod difftest;
 #[path = "../src/schedfuzz/mod.rs"]
 mod schedfuzz;
 
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-
+use crate::support::tmp_dir::TmpDir;
 use std::process::Command;
-use tmp_dir::TmpDir;
 
 /// A failing run under `CHEZZI_SCHED_SEED` must report the seed it used, so the failure can be
 /// replayed. Today the env var is read nowhere in the engine, so nothing prints it.

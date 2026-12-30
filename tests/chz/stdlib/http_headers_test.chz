@@ -70,3 +70,13 @@ test "a repeated request header reaches the handler as two values" {
         assert text.ends_with("\r\n\r\n1|2;1"), text
     })
 }
+
+test "two HTTP messages are equal when their parts are" {
+    h := Headers.of({"x": "1"})
+    same_h := Headers.of({"x": "1"})
+    assert http.Response(200, h, b"hi") == http.Response(200, same_h, b"hi")
+    assert http.Response(200, h, b"hi") != http.Response(404, h, b"hi")
+    assert http.Request("GET", "/", "", "HTTP/1.1", h, b"") == http.Request("GET", "/", "", "HTTP/1.1", same_h, b"")
+    assert request.ClientResponse(200, b"hi", h) == request.ClientResponse(200, b"hi", same_h)
+    assert request.ClientResponse(200, b"hi", h) != request.ClientResponse(200, b"ho", h)
+}

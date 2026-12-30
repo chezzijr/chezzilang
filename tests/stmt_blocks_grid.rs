@@ -5,10 +5,7 @@
 //! `ast::stmt_blocks` (`src/ast/mod.rs`). One generated program per cell, run through the built
 //! `chezzi` binary.
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-
-use grid_cell::{Cell, Expect, run_grid};
+use crate::support::grid_cell::{Cell, Expect, run_grid};
 
 #[derive(Clone, Copy, Debug)]
 enum Container {

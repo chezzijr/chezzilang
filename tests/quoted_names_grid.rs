@@ -1,10 +1,8 @@
 //! A free name in an `@quote` means the top-level name of the module that holds the quote: one
 //! program per (kind of name, where the caller is, what the caller itself binds under that name).
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-
-use grid_cell::{Cell, Expect, run_grid};
+use crate::support::grid_cell;
+use crate::support::grid_cell::{Cell, Expect, run_grid};
 
 struct Kind {
     label: &'static str,

@@ -7,6 +7,7 @@ import Item from std.meta
 import std.json
 import Shape, ShapeField from std.codec
 import Value, value_of, json_of_value from value_lib
+import Eq from std.cmp
 
 # The field-level `@rename("wire")` macro: its returned `Attr` is attached by the expander and read
 # by `wire_name` below. The argument is validated here, at the annotation.
@@ -32,7 +33,7 @@ protocol Schema {
     fn dump(self) -> Value
 }
 
-struct User(Schema) {
+struct User(Schema, Eq) {
     id: int
     name: str
     admin: bool
@@ -291,7 +292,7 @@ test "a missing field is a decode error" {
 
 # A renamed field: the JSON key is `user_name` while the Chezzi field stays `name`, so construction
 # and access keep the source spelling and only the wire is renamed.
-struct Account(Schema) {
+struct Account(Schema, Eq) {
     id: int
     @rename("user_name")
     name: str
@@ -346,7 +347,7 @@ test "dump uses the wire name" {
 
 # A field named `v` collides with the generated `build`'s own parameter (`v: Value`): the body reads
 # `v.field("v")`, so the local and the field never capture each other.
-struct Point(Schema) {
+struct Point(Schema, Eq) {
     v: int
     x: int
 }

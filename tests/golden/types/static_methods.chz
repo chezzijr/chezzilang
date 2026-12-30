@@ -5,6 +5,8 @@
 # VALIDATING constructors (returning `T!E`/`T?`) the positional ctor cannot express.
 # Deterministic golden — byte-identical at every worker count, no time-dependent behavior.
 
+import Eq from std.cmp
+
 # A named/alternative ctor: `Rect.square(s)` builds a Rect — the positional ctor can't name itself.
 struct Rect {
     w: int
@@ -30,7 +32,7 @@ struct Email {
 
 # An enum with a `from_str` static ctor returning a `T?` value — and a variant (Red) that always wins
 # over any static-method name (variant/static disjointness is enforced at declaration time).
-enum Color {
+enum Color(Eq) {
     Red
     Green
     Blue

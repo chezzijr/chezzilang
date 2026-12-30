@@ -7,10 +7,7 @@
 //! (`checker::CallPlanTable`); the compiler lowers from that plan. A red cell here means a second
 //! binder has come back, or the plan and the lowering disagree.
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-
-use grid_cell::{Cell, Expect, run_grid};
+use crate::support::grid_cell::{Cell, Expect, run_grid};
 
 /// Replace each `(key, value)` placeholder in `t`, in order.
 fn sub(t: &str, pairs: &[(&str, &str)]) -> String {

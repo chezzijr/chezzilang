@@ -7,10 +7,8 @@
 
 use std::process::{Command, Stdio};
 
-#[path = "support/spread.rs"]
-mod spread;
-
-use spread::spread_cells;
+use crate::support::grid_tests::assert_rows;
+use crate::support::spread::spread_cells;
 
 const THREADS: [Option<&str>; 3] = [Some("1"), Some("2"), None];
 
@@ -190,24 +188,33 @@ fn program(
     src
 }
 
+// One test per root and route: a wrapped name's write runs like the bare name's.
+grid_tests!(ROOT_ROWS x ROUTE_ROWS: [list, map, set, bytearray, tuple, r#struct]
+    x [r#yield, store, arg, ret, cstore] => crate::crossing_wrap_alias_grid::assert_root_and_route);
+
 #[test]
-fn wrapped_name_yield_writes_like_the_bare_name() {
+fn every_root_and_route_has_a_test() {
+    assert_rows(ROOT_ROWS, ROOTS.map(|r| r.0.to_lowercase()));
+    assert_rows(ROUTE_ROWS, ROUTES);
+}
+
+fn assert_root_and_route(root_row: &str, route: &str) {
+    let root = ROOTS
+        .into_iter()
+        .find(|r| r.0.to_lowercase() == root_row)
+        .expect("a root");
     let mut cells = Vec::new();
-    for root in ROOTS {
-        for form in FORMS {
-            for route in ROUTES {
-                for crossing in CROSSINGS {
-                    for t in THREADS {
-                        cells.push((root, form, route, crossing, t));
-                    }
-                }
+    for form in FORMS {
+        for crossing in CROSSINGS {
+            for t in THREADS {
+                cells.push((form, crossing, t));
             }
         }
     }
     let drift = spread_cells(4, cells.len(), |i| {
-        let &(root, form, route, crossing, t) = &cells[i];
+        let &(form, crossing, t) = &cells[i];
         let src = program(root, form, route, crossing.1);
-        let (code, out, err) = run(&format!("g{i}"), &src, t);
+        let (code, out, err) = run(&format!("g-{root_row}-{route}-{i}"), &src, t);
         let cell = format!(
             "{} / {} / {route} / {} / threads {t:?}",
             root.0, form.0, crossing.0

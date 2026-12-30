@@ -256,6 +256,8 @@ print(List.from_iter(it))              # [(2, 'b')]: the rest
 print(it.next())                       # None
 ```
 
+- `(0..5).iter()` gives a cursor over the values of a range. They are fixed at the start: a later change of the range,
+  also in a `for` over it, does not change them.
 - A cursor holds the collection and a place in it. It reads each item at its `next()`, by the rule of [the section
   above](#changing-a-collection-while-you-iterate-over-it).
 - A finished cursor stays finished, also when the collection grows. Call `.iter()` again for a new pass; the compiler does

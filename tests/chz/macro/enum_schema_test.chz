@@ -8,6 +8,7 @@ import Item from std.meta
 import std.json
 import Shape, ShapeVariant from std.codec
 import Value, value_of, json_of_value from value_lib
+import Eq from std.cmp
 
 # The variant-level `@rename("wire")` macro: its returned `Attr` is attached by the expander and read
 # by `wire_name` below. The argument is validated here, at the annotation.
@@ -33,12 +34,12 @@ protocol Schema {
     fn dump(self) -> Value
 }
 
-enum Status(Schema) {
+enum Status(Schema, Eq) {
     Active
     Suspended(int)
 }
 
-enum Choice(Schema) {
+enum Choice(Schema, Eq) {
     Nothing
     One(int)
     Both(int, str)
@@ -47,7 +48,7 @@ enum Choice(Schema) {
 
 # A renamed variant: the JSON tag is `suspended` while the Chezzi variant stays `Suspended`, so
 # construction and pattern matching keep the source spelling and only the wire is renamed.
-enum AccountState(Schema) {
+enum AccountState(Schema, Eq) {
     Active
     @rename("suspended")
     Suspended(int)

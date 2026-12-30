@@ -2,10 +2,7 @@
 //! (kind of name, place the macro's output goes). Each program builds the name from two halves, so
 //! no source text spells it.
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-
-use grid_cell::{Cell, Expect, run_grid};
+use crate::support::grid_cell::{Cell, Expect, run_grid};
 
 struct Name {
     label: &'static str,

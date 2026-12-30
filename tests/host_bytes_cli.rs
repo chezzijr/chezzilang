@@ -13,10 +13,7 @@ use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::process::{Command, Output};
 
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-
-use tmp_dir::TmpDir;
+use crate::support::tmp_dir::TmpDir;
 
 /// The three raw bytes `A \xff B` — valid as an OS string, never valid UTF-8.
 fn bad_bytes() -> OsString {

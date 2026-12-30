@@ -92,13 +92,16 @@ already, and `origin` needs no import. `!=` never calls your `ne`: it negates `e
 
 #### Which protocols a type has
 
-- **`Eq` and `Stringable` are free.** Every struct and enum has them: `==` compares the fields and `print` shows them. An
-  `eq(self, other: Self) -> bool` or a `str(self) -> str` replaces that, with or without the list.
-- A type lists every other protocol itself. A protocol that builds on another one needs that parent in the list too, except
-  the free two.
+- A type lists every protocol itself. A protocol that builds on another one needs that parent in the list too, except `Eq`
+  and `Stringable`: a listed protocol that builds on one of them brings it.
+- **Four std protocols need no method.** A type that lists `Eq`, `Stringable`, `Hashable` or `Comparable` and writes no method
+  of it gets it from its fields or payloads, and each of them must have the protocol too. A method that you write wins.
+- `print` and `"{x}"` work for every type, listed or not.
 - A built-in type satisfies only the std protocols that its declaration lists, and has their methods. It never satisfies a
   protocol of yours: `a built-in type satisfies only the std protocols it lists`.
-- A generic `struct Box[T](P)` satisfies `Comparable`, `Eq` and `Hashable` for `Box[X]` only when `X` does.
+- A generic `struct Box[T](P)` satisfies `Comparable`, `Eq`, `Hashable` and `Stringable` for `Box[X]` only when `X`
+  does. With an `eq` of its own it is `Eq` for every `X` that meets the `where` of that `eq`. An own `str` does the same for
+  `Stringable`.
 
 **Where the std protocols live.** A bound, a list or a type names a std protocol after an import. Without it:
 `unknown name 'Add'`. Operators and `for` need no import. `Any` and `Error` are global.
@@ -190,24 +193,26 @@ print(max(Point(1, 2), Point(3, 1)).x)   # 3
 | `int`, `float`, `bool`, `str`, `bytes`, `bytearray` | built in; `false < true` |
 | a tuple, `List[T]` | by the first element that differs, and a shorter prefix comes first; every element type must be `Comparable` |
 | a struct that lists `Comparable` with no `compare` | by the first field that differs; a field that is not `Comparable` is an error at that field |
-| an enum that lists `Comparable` | it must write `compare` |
+| an enum that lists `Comparable` with no `compare` | by the place of the variant in the declaration, then by the first payload that differs (Rust's derived order); a payload that is not `Comparable` is an error at that variant |
 | `T?`, `T!E`, `Map`, `Set` | none: `a < b` is `cannot compare int? and int?`, `xs.sort()` is `type int? does not satisfy Comparable` |
 
 - So `(1, 2) < (1, 3)` is `true`, and a tuple works as the key of `sort_by_key`.
-- `Comparable` has the parent `Eq`, which is free, so `compare` alone is enough. `==` does not use `compare`: without an `eq`
+- `Comparable` has the parent `Eq` and brings it, so `struct V(Comparable)` has `==` too. `==` does not use `compare`: without an `eq`
   it still compares the fields.
-- A struct that writes `eq` and lists `Comparable` must write `compare` too. That the two agree is your job; the checker
+- A struct or enum that writes `eq` and lists `Comparable` must write `compare` too. That the two agree is your job; the checker
   cannot see it.
 - With a `NaN` the operators are `false`, while `sort`, `min`, `max` and `compare` use one [total
   order](../spec/03-semantics-and-conversions.md#floats).
 
 ### Equality: `Eq`
 
-Without an `eq`, `==` compares two values field by field. A struct or enum that defines `eq(self, other: Self) -> bool`
-decides its own `==` and `!=`. No list is needed.
+A struct or enum has `==` and `!=` when it lists `Eq`, or `Hashable` or `Comparable`, which bring it. They compare two values
+field by field, or with the `eq(self, other: Self) -> bool` that the type writes.
 
 ```chezzi
-struct Ver {
+import Eq from std.cmp
+
+struct Ver(Eq) {
     maj: int
     pre: str
     fn eq(self, other: Ver) -> bool {
@@ -219,6 +224,9 @@ print(Ver(1, "alpha") == Ver(1, "beta"))         # true
 print(Ver(1, "alpha") != Ver(1, "beta"))         # false
 ```
 
+- For a `struct P` that lists none of them, `P(1) == P(1)` is a compile error: ``cannot compare P and P for equality — P does
+  not list Eq; add it: `struct P(Eq)` ``. The same holds for `in`, `contains`, `[p] == [q]` and a field of a type that lists `Eq`.
+- **`x == None` needs no `Eq`:** it only asks if a value is there. This holds for a `T?` with an unbounded `T` too.
 - With the hook, `a.eq(b)` is `a == b`.
 - Two values of different struct or enum types (behind an `Any`) are unequal, and no `eq` runs.
 - One `eq` of an enum answers for all variants, also for `Shape.Circle == Shape.Square`.
@@ -226,15 +234,16 @@ print(Ver(1, "alpha") != Ver(1, "beta"))         # false
   `hash`), and the `==` of a container, a struct or an enum that holds the value.
 
 **Only the exact parameter and return types make the hook.** An `eq` with no operand, an operand of another type, a type
-parameter of its own, or a return other than `bool` is an ordinary method, and `==` still compares the fields. There is no
-warning. With `Eq` in the list it is an error: `'A' lists Eq but does not satisfy it (method 'eq' has the wrong signature)`.
-A bound always uses the equality of the protocol:
+parameter of its own, or a return other than `bool` is an ordinary method. With `Eq` in the list it is an error: `'A' lists Eq
+but does not satisfy it (method 'eq' has the wrong signature)`. Next to a listed `Hashable` or `Comparable` it is legal, and
+`==` compares the fields. A bound always uses the equality of the protocol:
 
 ```chezzi
-import Eq from std.cmp
+import Eq, Hashable from std.cmp
 
-struct Key {
+struct Key(Hashable) {
     n: int
+    fn hash(self) -> int { return self.n }
     fn eq[U](self, o: U) -> bool {            # an ordinary method
         return true
     }
@@ -251,15 +260,16 @@ print(eqm(Key(1), Key(2)))                   # false: the equality of the protoc
 
 #### What has `Eq`
 
-`[T: Eq]` accepts every type that `==` works on: the scalars, `bytes`, tuples, `List`, `Map`, `Set`, `T?`, `T!E`, every
-struct and enum, functions, protocol values, and the handles `Channel`, `Shared`, `RwShared`, `Atomic` and `ptr`.
+`[T: Eq]` accepts every type that `==` works on: the scalars, `bytes`, tuples, `List`, `Map`, `Set`, `T?`, `T!E`,
+each struct and enum that lists it, functions, protocol values, and the handles `Channel`, `Shared`, `RwShared`, `Atomic` and `ptr`.
 
 - A handle is equal only to itself. It stays the same one after a `spawn`, a send or a store.
 - A function is equal to itself: `P.mk == P.mk`, `T.get == T.get`, `math.sqrt == math.sqrt`, `json.decode[int] ==
   json.decode[int]`, in every module and task. Two calls that each make a nested `fn` give two functions, and two closures
   are never equal, also with equal captures.
 - A native, builtin or `extern` function is an ordinary value: `g := math.sqrt; spawn g(9.0)`, `ex.submit(time.now_ms)`.
-- A protocol value uses the `eq` of the value inside. It satisfies `Stringable` too, but no other protocol that it does not
+- A protocol value uses the `eq` of the value inside. A value whose type does not list `Eq` is compared by its fields there: `x: Any = P(1)`
+  has `x == x`. A protocol value satisfies `Stringable` too, but no other protocol that it does not
   build on: `type Sz does not satisfy Hashable`.
 - An `eq` with a `where` that the instantiation fails takes `Eq` away, also when it is reached through an element or a field
   ([conditional methods](06-generics.md#conditional-methods-and-conformance)).

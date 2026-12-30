@@ -90,7 +90,7 @@ fn no_chz_test_divides_two_wall_clock_samples() {
 /// A name may join the list, but only deliberately, in the commit that adds the clock, with the
 /// reason in that commit message. A test converted to a counted measure must be DELETED from the
 /// list in the same commit that converts it.
-const CLOCK_READING_TESTS: [&str; 17] = [
+const CLOCK_READING_TESTS: [&str; 16] = [
     "a_chezzi_hang_python_survives_is_a_finding",
     // phase 4 Part B, `src/test_runner/tests.rs`. The `.elapsed()` is the whole point: a pool a test
     // never shuts down must be cancelled at the test's end, so the test returns well under the job's
@@ -104,9 +104,6 @@ const CLOCK_READING_TESTS: [&str; 17] = [
     "d5_blocking_sleeps_run_concurrently_not_serialized",
     "d5_owe3_path_c_sleep_in_callback_demotes_frees_worker",
     "deadline_past_fires_immediately",
-    // TICKET-205. The grid bounds how long a victim waits behind a spinner; a starved victim never
-    // acts, so there is no event to count. One absolute bound with 20x headroom (0.1 s vs 2 s).
-    "every_victim_acts_while_the_spinner_runs",
     "blocking_native_is_an_entry_cancellation_checkpoint",
     // TICKET-151 (W14-40): the bound is a LIVENESS deadline, not a cost measure -- the test
     // withholds stdin and asks whether a runnable sibling printed before the read returned.

@@ -273,6 +273,7 @@ pub(super) fn step(op: &Op, state: &mut State) {
         | Op::JsonDecode(_)
         | Op::Json(_)
         | Op::ErrorOrigin
+        | Op::RangeCursor
         | Op::NewList(_)
         | Op::NewMap(_)
         | Op::NewSet(_)

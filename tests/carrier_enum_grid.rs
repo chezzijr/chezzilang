@@ -8,10 +8,7 @@
 //! since TICKET-228 removed those names. The V cells pin variant import itself. One generated program per cell, run through the built `chezzi`
 //! binary.
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-
-use grid_cell::{Cell, Expect, run_grid};
+use crate::support::grid_cell::{Cell, Expect, run_grid};
 
 /// The two user enums, shaped like the prelude's carriers.
 const ENUMS: &str = "enum Opt1[T] {

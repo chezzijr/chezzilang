@@ -8,10 +8,7 @@
 //! where the later use soundly resolves), the same-statement solving cells, the direct `?x`
 //! readers, and the counted cascade cells, which count the `error` objects of `chezzi check --errors=json`.
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-
-use grid_cell::{Cell, Expect, run_cell};
+use crate::support::grid_cell::{Cell, Expect, run_cell};
 use std::process::Command;
 
 const PRELUDE: &str = "struct Cell[T] {

@@ -3,10 +3,7 @@
 //! requirement dispatches on the receiver. Also pins a protocol-typed receiver's default against a
 //! same-named method of another signature on the witness.
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-
-use grid_cell::{Cell, Expect, run_grid};
+use crate::support::grid_cell::{Cell, Expect, run_grid};
 
 const SHAPE: &str = "\
 protocol Shape {

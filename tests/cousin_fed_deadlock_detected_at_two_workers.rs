@@ -12,10 +12,7 @@
 
 use std::process::Command;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
 
 #[test]
 fn cousin_fed_recovered_deadlock_is_fatal_not_a_hang_at_two_and_four_workers() {

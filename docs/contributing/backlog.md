@@ -31,24 +31,9 @@ comment on generics or carriers are the rules of a finished design: `git log -- 
 - **W12-23 (P3, scheduler):** debug binary only: the 10k-fiber D3 program runs past 120 s at `CHEZZI_THREADS` = nproc while other
   builds use the box (0.3 s at 8 workers). The release binary takes 0.17 s beside 20 CPU hogs, and a 4-core `CPUQuota` did not
   stall it, so the trigger is contention on the whole box. Probable cause, not measured: a wait that spins instead of parking.
-- **An outer `recover` misses a child's fault (P1, scheduler):** when a child of a `parallel` faults while the block's owner is
-  inside another `recover`, the `recover` around the block is skipped and the program ends with the child's fault, at any worker
-  count. Repro: `r := recover { parallel { spawn { time.sleep_ms(50); panic("child") }; q := recover { time.sleep_ms(500) } } }`
-  (one statement per line). Without the inner `recover`, `r` is `!child`, as the [rule](../reference/concurrency/04-cancel.md) says.
-- **`chezzi test`, daemons (P2):** a panic in a `defer` of a daemon that the end of its test cancels is lost, and the test passes. The
-  same `defer` in a `parallel` child is reported. Repro: `fn bad() { defer panic("x") … time.sleep_ms(5000) }`, and a test that does
-  `spawn bad()`, then `time.sleep_ms(50)`.
-- **Wrong protocol in an overload error (P3, checker):** a `from` overload that returns `R!str` says `a fallible conversion is read`,
-  not `is try_from`. `src/checker/from_overload.rs` takes the first protocol by name whose method returns a `T!`.
-- **A default blamed on a parameter that nobody passed (P3, checker):** with `fn f[T](a: T, xs: List[T] = mkq(), k: int = 9)`,
-  `f(1)` is `the default for 'xs' … but 'k' is supplied after it`. The literal default of `k` is filled at the call site, so it
-  counts as supplied (`src/checker/expr.rs`).
 - **W8-19 (P2, std):** no `path.abs` and no `path.rel`. Helpers for `T?` are declined.
 - **`std.http` (P2):** `serve` has no limit on open connections.
 - **`CHEZZI_GC_STRESS=1` (tests):** some files of `tests/chz` ran into the time limit in 2026-10. Not re-measured.
-- **Raw key in an error (P3, checker):** a struct in an `extern` signature that is not C-marshallable is printed as
-  `struct 'main::RR' is recursively defined`, not `struct 'RR'` (`src/checker/hoist.rs`); a few other defensive errors print the
-  key too. Fix: wrap each in `bare_display(...)` (`crate::base::words`).
 
 From the special-case audit, run again on 2026-12-29 ([rules](special-cases.md)):
 
@@ -99,7 +84,7 @@ From the special-case audit, run again on 2026-12-29 ([rules](special-cases.md))
   lines where only the order can vary. Do not use it for nurseries, which Go does not have. Compare raw bytes, never decoded
   text: `from_utf8_lossy` turns `ff` and `fe` into the same text, so two different outputs would agree.
 - **Gates against a missed site:** grid tests that loop over the enum's variants, not a written list; a count of tests on a
-  user-facing name by string, and one of "mirrors" and "keep in sync" comments, which may only fall; a tree differential for the grammar (today `cargo test conformance`
+  user-facing name by string, and one of "mirrors" and "keep in sync" comments, which may only fall; a tree differential for the grammar (today `cargo test --lib conformance`
   compares accept and reject only).
 - **Ticket pipeline** (the owner fixes outside it for now): a gate that triage lists, by grep, each site that decides the fact; let the review and plan stages run `chezzi`; probe the neighbours of a
   fix on the merged release binary; let a stage that has not seen the fix write the family test.
@@ -164,8 +149,8 @@ Numbers: [`benchmarks.md`](benchmarks.md). The JIT contract: [`jit-abi.md`](../d
 
 | lever | verdict |
 |---|---|
-| A loop over a `Range` value | 5M steps take 1.76 s, against 0.05 s for the literal `a..b` (2026-12-29): the literal is a counter loop, the value steps an iterator |
-| Memory and time of an empty program | 23.5 MB, against 8.9 MB in 2026-07 and in Go; 21 ms on one CPU. Cause not measured. For std imports see `PROGRESS.md` |
+| A loop over a `Range` value | 5M steps take 0.09 s, against 0.04 s for the literal `a..b` (2026-12-30; 1.6 s before it had a cursor): the literal is a counter loop, the value steps a cursor |
+| Memory of an empty program | 15.6 MB (2026-12-30; 24 MB before the checker stopped decoding every std file): 3 MB is its own, the rest is pages of the 30 MB binary and libc |
 | Arena for short-lived objects (Go, V8) | good fit: `str` builds many short strings; an arena per safepoint window removes the free of each object |
 | Inline get and set for a `List[()]` and for a packed list's side table | open: each item calls the helper, 2 to 6 times slower than a word list. Numbers: [value structs](../design/value-structs.md) |
 | Find a `str` map key inline | open: the string object has no fixed layout, so it calls the helper; its hash is cached |

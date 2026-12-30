@@ -147,6 +147,7 @@ pub(super) fn op_class(op: &Op) -> OpClass {
         | Op::JsonDecode(_)
         | Op::Json(_)
         | Op::ErrorOrigin
+        | Op::RangeCursor
         | Op::NewSet(_)
         | Op::NewCell
         | Op::CellLoad

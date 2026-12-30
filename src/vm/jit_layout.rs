@@ -38,6 +38,7 @@ pub(super) struct IterLayout {
     pub(super) tag: u8,
     pub(super) src: i32,
     pub(super) pos: i32,
+    pub(super) last: i32,
     pub(super) limit: i32,
 }
 
@@ -135,7 +136,10 @@ impl ObjLayout {
             Obj::Map(map_table),
             Obj::Set(set_table),
             Obj::Iter {
-                src, pos, limit, ..
+                src,
+                pos,
+                last,
+                limit,
             },
         ) = (
             &inline, &spill, &list, &module, &small, &big, &map, &set, &cursor,
@@ -161,6 +165,7 @@ impl ObjLayout {
                 tag: tag(&cursor),
                 src: offset(&cursor, src),
                 pos: offset(&cursor, pos),
+                last: offset(&cursor, last),
                 limit: offset(&cursor, limit),
             },
         }
@@ -307,6 +312,7 @@ mod tests {
         assert_eq!(read::<u8>(&cursor, 0), l.iter.tag);
         assert_eq!(read::<u32>(&cursor, l.iter.src), 11);
         assert_eq!(read::<u64>(&cursor, l.iter.pos), 12);
+        assert_eq!(read::<u64>(&cursor, l.iter.last), 13);
         assert_eq!(read::<u64>(&cursor, l.iter.limit), 14);
         // The kinds differ, and a swept slot is none of them.
         let empty = read::<u8>(&Slot { obj: None }, 0);

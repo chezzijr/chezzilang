@@ -6,10 +6,7 @@
 
 use std::process::Command;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
 
 #[test]
 fn sibling_send_wakes_receiver_in_a_deeper_nursery_at_eight_workers() {

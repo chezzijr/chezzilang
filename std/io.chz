@@ -20,6 +20,7 @@
 import std._fd
 import Fd from std._fd
 import std.cmp
+import Eq from std.cmp
 
 # write `s` and a newline to stdout
 native fn print(s: str)
@@ -192,7 +193,7 @@ fn stdin() -> Stdin {
 # Reads lines and raw bytes from one stream: `io.BufReader(src)`. It keeps what it has read ahead,
 # so a `break` out of lines() or a read_bytes() after a read_line() loses nothing. One task at a
 # time may use it.
-struct BufReader(Reader) {
+struct BufReader(Reader, Eq) {
     _src: Reader
     # The last chunk of `_src`, given out up to `_pos`.
     _buf: bytes = b""
@@ -489,7 +490,7 @@ struct _FdReader(Reader) {
 # once and lands where the program has read up to; wrap a file with buffered() to batch
 # writes. Two are equal when they are the same open file. One task at a time may read lines;
 # without them, any number of tasks may use read_bytes() and write_bytes().
-struct File(Stringable, Reader, Writer) {
+struct File(Stringable, Reader, Writer, Eq) {
     _fd: Fd
     # The text reads, with what they took ahead.
     _in: BufReader
@@ -517,7 +518,8 @@ struct File(Stringable, Reader, Writer) {
         hint := " — read binary files with File.read_bytes"
         if r._bad > 0 { return "stream did not contain valid UTF-8" + hint }
         text := self._error("read_line on a closed reader", "", e)
-        if r._held() == 0 { return text }
+        # close() closes the fd before it replaces `_in`, so `r` can still hold part of a line.
+        if r._held() == 0 or not _fd.is_open(self._fd) { return text }
         r._bad = r._buf.len()
         self._cut = text + hint
         return self._cut

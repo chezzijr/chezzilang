@@ -5,6 +5,7 @@
 //! imports like any module" is derived, and a name the checker or the VM handles by its spelling
 //! (an import license, a rename veto, a bare name after a whole-module import) shows up as a red cell.
 
+use crate::support::grid_tests::assert_rows;
 use std::path::Path;
 use std::process::Command;
 
@@ -204,42 +205,61 @@ fn program(m: &Member, form: &Form, tag: &str) -> Option<String> {
     Some(format!("{}{body}", (form.import)(m.module, m.name)))
 }
 
+// One test per std member.
+grid_tests!(MEMBER_ROWS in a_std_member_imports_like_a_user_module_member: [timer, now, sqrt, shared, rwshared, atomic, atomicint, executor, socket, listener, file, ptr, int32, float32, r#match, fileinfo, token, deque] => crate::module_member_grid::assert_member);
+
 #[test]
-fn a_std_member_imports_like_a_user_module_member() {
-    let root = std::env::temp_dir().join(format!("chz-module-member-grid-{}", std::process::id()));
-    let mut failures = Vec::new();
-    let mut cells = 0;
-    for (mi, m) in MEMBERS.iter().enumerate() {
-        let r = reference(m);
-        for (fi, form) in FORMS.iter().enumerate() {
-            for (tag, _) in uses(&m.kind, m.name) {
-                let (Some(src), Some(ref_src)) = (program(m, form, tag), program(&r, form, tag))
-                else {
-                    continue;
-                };
-                cells += 1;
-                let got = run(&root.join(format!("m{mi}f{fi}{tag}")), &src);
-                let want = run(&root.join(format!("r{mi}f{fi}{tag}")), &ref_src);
-                if !same(&got, &want) {
-                    failures.push(format!(
-                        "{}.{} / {} / {tag}: {} but the user-module member {}: {:?}\n  program: {src:?}",
-                        m.module,
-                        m.name,
-                        form.tag,
-                        if got.0 { "accepted" } else { "rejected" },
-                        if want.0 { "is accepted" } else { "is rejected" },
-                        got.1
-                    ));
-                }
+fn every_member_has_a_test() {
+    assert_rows(MEMBER_ROWS, MEMBERS.iter().map(|m| m.name.to_lowercase()));
+    let cells: usize = MEMBERS.iter().map(|m| member_cells(m).len()).sum();
+    assert!(cells > 150, "the grid shrank to {cells} cells");
+}
+
+/// (form, use position, program, the same program for the user-module member) of each cell of `m`.
+fn member_cells(m: &Member) -> Vec<(&'static str, &'static str, String, String)> {
+    let r = reference(m);
+    let mut cells = Vec::new();
+    for form in FORMS {
+        for (tag, _) in uses(&m.kind, m.name) {
+            if let (Some(src), Some(ref_src)) = (program(m, form, tag), program(&r, form, tag)) {
+                cells.push((form.tag, tag, src, ref_src));
             }
         }
     }
+    cells
+}
+
+fn assert_member(row: &str) {
+    let root = std::env::temp_dir().join(format!(
+        "chz-module-member-grid-{row}-{}",
+        std::process::id()
+    ));
+    let m = MEMBERS
+        .iter()
+        .find(|m| m.name.to_lowercase() == row)
+        .expect("a member");
+    let cells = member_cells(m);
+    let mut failures = Vec::new();
+    for (i, (form, tag, src, ref_src)) in cells.iter().enumerate() {
+        let got = run(&root.join(format!("m{i}")), src);
+        let want = run(&root.join(format!("r{i}")), ref_src);
+        if !same(&got, &want) {
+            failures.push(format!(
+                "{}.{} / {form} / {tag}: {} but the user-module member {}: {:?}\n  program: {src:?}",
+                m.module,
+                m.name,
+                if got.0 { "accepted" } else { "rejected" },
+                if want.0 { "is accepted" } else { "is rejected" },
+                got.1
+            ));
+        }
+    }
     let _ = std::fs::remove_dir_all(&root);
-    assert!(cells > 150, "the grid shrank to {cells} cells");
     assert!(
         failures.is_empty(),
-        "{} of {cells} cells differ from the user-module reference:\n{}",
+        "{} of {} cells differ from the user-module reference:\n{}",
         failures.len(),
+        cells.len(),
         failures.join("\n")
     );
 }

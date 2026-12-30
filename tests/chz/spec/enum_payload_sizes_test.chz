@@ -2,11 +2,11 @@
 # of a payload must give the same answer on both sides of that line. Expected values: written by hand.
 
 import std.json
-import Hashable from std.cmp
+import Hashable, Eq from std.cmp
 import enum_payload_sizes_a_lib as a
 import enum_payload_sizes_b_lib as b
 
-enum V {
+enum V(Eq) {
     Zero
     One(int)
     Three(int, str, float)

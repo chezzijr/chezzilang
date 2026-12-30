@@ -37,7 +37,7 @@ fn struct_static_method_call_typechecks() {
 #[test]
 fn enum_static_method_call_typechecks() {
     ok(
-        "enum Color {\n    Red\n    Green\n    fn from_str(s: str) -> Color? {\n        if s == \"red\" {\n            return ?Color.Red\n        }\n        return None\n    }\n}\nfn main() {\n    c := Color.from_str(\"red\")\n    print(c == ?Color.Red)\n}\n",
+        "import Eq from std.cmp\nenum Color(Eq) {\n    Red\n    Green\n    fn from_str(s: str) -> Color? {\n        if s == \"red\" {\n            return ?Color.Red\n        }\n        return None\n    }\n}\nfn main() {\n    c := Color.from_str(\"red\")\n    print(c == ?Color.Red)\n}\n",
     );
 }
 
@@ -45,7 +45,7 @@ fn enum_static_method_call_typechecks() {
 #[test]
 fn enum_variant_wins_over_static() {
     ok(
-        "enum Color {\n    Red\n    Green\n    fn from_str(s: str) -> Color? {\n        return None\n    }\n}\nfn main() {\n    c := Color.Red\n    print(c == Color.Red)\n}\n",
+        "import Eq from std.cmp\nenum Color(Eq) {\n    Red\n    Green\n    fn from_str(s: str) -> Color? {\n        return None\n    }\n}\nfn main() {\n    c := Color.Red\n    print(c == Color.Red)\n}\n",
     );
 }
 

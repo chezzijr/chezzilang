@@ -4,14 +4,12 @@
 //! (default), unseeded and under two scheduler seeds. A `.chz` test cannot assert that a Rust
 //! panic is absent, so this runs the built binary and reads its stderr.
 
+use crate::support::grid_tests::assert_rows;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
 
 const LIMIT: Duration = Duration::from_secs(10);
 
@@ -234,22 +232,35 @@ fn judge(op: &WaitOp, outcome: Outcome, got: &Option<(i32, String, String)>) -> 
     (!ok).then(|| format!("rc={code} stdout={out:?} stderr={err:?}"))
 }
 
-/// Run every (op, form) cell of `outcome` at three worker counts, unseeded and under seeds 1 and
+// One test per outcome and op.
+grid_tests!(OUTCOMES x OP_ROWS: [done, sibling, cut] x [send_full, send_rdv, recv_empty, shared_update, rw_write, ex_shutdown, sleep, accept] => crate::spawn_form_wait_grid::assert_op);
+
+#[test]
+fn every_op_has_a_test() {
+    assert_rows(OP_ROWS, OPS.iter().map(|op| op.name));
+}
+
+/// Run every form of one op with one outcome at three worker counts, unseeded and under seeds 1 and
 /// 2, and fail once with every wrong run listed.
-fn grid(outcome: Outcome, tag: &str) {
+fn assert_op(tag: &str, op: &str) {
+    let outcome = match tag {
+        "done" => Outcome::Done,
+        "sibling" => Outcome::Sibling,
+        "cut" => Outcome::Cut,
+        other => panic!("unknown outcome {other}"),
+    };
+    let op = OPS.iter().find(|o| o.name == op).expect("an op");
     let mut bad = Vec::new();
-    for op in OPS {
-        for &(form, form_name) in FORMS {
-            let src = program(op, form, outcome);
-            let name = format!("{}-{form_name}-{tag}", op.name);
-            for t in ["1", "2", "0"] {
-                for seed in [None, Some(1), Some(2)] {
-                    let got = run_with(&name, &src, t, seed, LIMIT);
-                    if let Some(why) = judge(op, outcome, &got) {
-                        bad.push(format!(
-                            "cell {name} at CHEZZI_THREADS={t} seed={seed:?}: {why}"
-                        ));
-                    }
+    for &(form, form_name) in FORMS {
+        let src = program(op, form, outcome);
+        let name = format!("{}-{form_name}-{tag}", op.name);
+        for t in ["1", "2", "0"] {
+            for seed in [None, Some(1), Some(2)] {
+                let got = run_with(&name, &src, t, seed, LIMIT);
+                if let Some(why) = judge(op, outcome, &got) {
+                    bad.push(format!(
+                        "cell {name} at CHEZZI_THREADS={t} seed={seed:?}: {why}"
+                    ));
                 }
             }
         }
@@ -260,21 +271,6 @@ fn grid(outcome: Outcome, tag: &str) {
         bad.len(),
         bad.join("\n")
     );
-}
-
-#[test]
-fn grid_done() {
-    grid(Outcome::Done, "done");
-}
-
-#[test]
-fn grid_cancelled_by_a_sibling_fault() {
-    grid(Outcome::Sibling, "sibling");
-}
-
-#[test]
-fn grid_cut_by_cancel() {
-    grid(Outcome::Cut, "cut");
 }
 
 /// A native fn VALUE as the head: `ex.submit(fn(_): f())`, a local, and an indexed element.

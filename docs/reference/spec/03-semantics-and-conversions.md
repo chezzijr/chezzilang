@@ -75,8 +75,9 @@ y := [1, 2.5]      # list elements differ: int vs float — write 1.0 (or x.to_f
 - **Map keys and set elements** may be of any `Hashable` type. `Hashable` includes `Eq`, so a generic `[T: Hashable]` may use
   `Map[T, V]` and `Set[T]` and compare two `T`s.
 - **Methods and hooks.** An enum has methods as a struct has. A type that lists a protocol and writes its method gets the
-  operator: `Add` for `+`, `Comparable` for `<`. `==` and display are free. A struct that lists `Hashable` with no `hash`
-  gets one from its fields. See [hooks](../syntax/08-protocol-hooks.md#one-rule-for-every-hook).
+  operator: `Add` for `+`, `Comparable` for `<`. `Eq` for `==`. A type that lists `Eq`, `Stringable`,
+  `Hashable` or `Comparable` and does not write the method gets it from its fields or payloads. Printing needs no list. See
+  [hooks](../syntax/08-protocol-hooks.md#one-rule-for-every-hook).
 - **There is no `newtype`** (it is an ordinary name). For a distinct type, use a struct with one field:
 
 ```chezzi
@@ -188,7 +189,7 @@ A built-in type satisfies the std protocols that its declaration lists, and has 
 - **An operator accepts a built-in type exactly when the type satisfies the protocol:** `"a" + "b"`, `[1] + [2]` and
   `b"a" + b"b"` use `Add`, `{1} - {2}` uses `Sub`, `{1} | {2}` uses `BitOr`, `98 in b"abc"` uses `Contains`.
 - A method that your type defines itself always wins.
-- `eq(self, other: Self) -> bool` on your type is its `==`. An `eq` with a generic parameter is an ordinary method, but
+- `eq(self, other: Self) -> bool` on your type that lists `Eq` is its `==`. An `eq` with a generic parameter is an ordinary method, but
   `a.eq(b)` under a bound `[T: Eq]` is always `==`.
 - The number that `x.hash()` gives is not specified: it can be negative, and can change with the build. Equal values have
   equal hashes.

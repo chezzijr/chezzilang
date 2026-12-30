@@ -1,5 +1,5 @@
 //! One shared header for many generated programs imports more than each program uses, and an unused
-//! import warns. Include it with `#[path = "support/needed_imports.rs"] mod needed_imports;`.
+//! import warns.
 
 /// `src` without the imported names that stand nowhere else in it. A line that loses all its names
 /// stays as an empty line, so every line number is as before.

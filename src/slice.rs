@@ -28,6 +28,24 @@ pub struct RangeParts {
     pub inclusive: bool,
 }
 
+impl RangeParts {
+    /// The first value and how many values a loop over the range gives; `None` with a bound missing
+    /// or a step of 0. Counted in `i128`: a gap between two `i64` does not fit one. The one range
+    /// with more than `u64::MAX` values, all of `i64`, gives all but its last.
+    pub fn counted(&self) -> Option<(i64, u64)> {
+        let (start, end) = (self.start?, self.end?);
+        let (from, to, step) = (i128::from(start), i128::from(end), i128::from(self.step));
+        let gap = match step.signum() {
+            1 => to - from,
+            -1 => from - to,
+            _ => return None,
+        };
+        let last = if self.inclusive { gap } else { gap - 1 };
+        let n = if last < 0 { 0 } else { last / step.abs() + 1 };
+        Some((start, u64::try_from(n).unwrap_or(u64::MAX)))
+    }
+}
+
 /// The positions a `Range` selects, all below the length: a run of neighbours, which a slice copies as
 /// one block, or each position of another step.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -217,6 +235,31 @@ pub fn str_repr(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The counts are CPython's `len(range(start, end, step))`, the end moved one value on for an
+    /// inclusive range.
+    #[test]
+    fn a_range_counts_its_values() {
+        let count = |start, end, step, inclusive| {
+            let r = RangeParts {
+                start: Some(start),
+                end: Some(end),
+                step,
+                inclusive,
+            };
+            r.counted().map(|(_, n)| n)
+        };
+        assert_eq!(count(0, 10, 3, false), Some(4));
+        assert_eq!(count(0, 9, 3, false), Some(3));
+        assert_eq!(count(0, 9, 3, true), Some(4));
+        assert_eq!(count(5, 0, -2, false), Some(3));
+        assert_eq!(count(0, 5, -1, false), Some(0));
+        assert_eq!(count(5, 5, 1, true), Some(1));
+        assert_eq!(count(i64::MIN, i64::MAX, 1, false), Some(u64::MAX));
+        assert_eq!(count(i64::MIN, i64::MAX, 1, true), Some(u64::MAX));
+        assert_eq!(count(i64::MAX, i64::MIN, i64::MIN, true), Some(2));
+        assert_eq!(count(0, 5, 0, false), None);
+    }
 
     /// Cross-checked against CPython 3.14: `repr` of each of these strings is byte-identical.
     #[test]

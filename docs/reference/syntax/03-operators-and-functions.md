@@ -380,9 +380,8 @@ Holder(1)               # error: the default for field 'items' can only be fille
 - With a call as its default, such a field needs the written `Holder[int]`; an annotation on the binding is not enough. If
   the type parameter has a bound, the field stays required. A plain literal such as `[]` has neither limit.
 - Such a parameter of a function or method can be left out only at the end of the call: `the default for 'b' is filled by
-  the callee and can only be omitted from the END of a call, but 'c' is supplied after it — pass 'b' explicitly`. A
-  later parameter with a literal default (`c: int = 9`) counts as supplied, also when the call leaves it out. `Self` in a
-  struct with no type parameter has no such limit.
+  the callee and can only be omitted from the END of a call, but 'c' is supplied after it — pass 'b' explicitly`. A call
+  that leaves out every parameter from `b` on is fine. `Self` in a struct with no type parameter has no such limit.
 
 ### Variadic parameters (`...name: T`)
 

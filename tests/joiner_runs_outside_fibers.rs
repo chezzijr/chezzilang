@@ -1,12 +1,7 @@
 //! TICKET-287 (E1): a task whose `parallel` body faults while a child is parked must report the
 //! fault, not run an unrelated spinning sibling on the joiner's own stack forever.
 
-#[path = "support/hang_deadline.rs"]
-mod hang_deadline;
-
-#[path = "support/grid_tests.rs"]
-#[macro_use]
-mod grid_tests;
+use crate::support::hang_deadline;
 
 const PROGRAM: &str = "dead: Channel[int] = Channel()\nfn owner() {\n    parallel {\n        spawn {\n            print(dead.recv())\n        }\n        assert false, \"inner boom\"\n    }\n}\nparallel {\n    spawn {\n        owner()\n    }\n    spawn {\n        i := 0\n        while true {\n            i = i + 1\n        }\n    }\n}\nprint(\"end\")\n";
 
@@ -184,7 +179,7 @@ fn program(owner: &str, escape: &str, wait: &str, depth: usize, neighbours: &[&s
 
 // One `#[test]` per owner (TICKET-276: 2,205 cells is past nextest's 300 s row budget; a row that
 // outlives it is terminated instead of reporting). Each row is one owner's 441 cells.
-grid_tests!(OWNER_ROWS in owners: [task, main, job, ancestor, callback] => crate::assert_owner_grid);
+grid_tests!(OWNER_ROWS in owners: [task, main, job, ancestor, callback] => crate::joiner_runs_outside_fibers::assert_owner_grid);
 
 /// The grid for ONE owner: every escape, depth, child wait, neighbour and worker count.
 fn assert_owner_grid(owner: &str) {

@@ -19,13 +19,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-#[path = "support/spread.rs"]
-mod spread;
-
-use child_end::end_within;
-use spread::spread_cells;
+use crate::support::child_end::end_within;
+use crate::support::spread::spread_cells;
 
 const LIMIT: Duration = Duration::from_secs(30);
 

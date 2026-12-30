@@ -7,7 +7,7 @@ Two layers are single-sourced from the compiler, so language changes flow throug
 | --- | --- | --- |
 | `chezzi-lsp` (LSP server) | Diagnostics + semantic-token highlighting + hover types (`K`) + completion (members, imports, bare names) + go-to-definition (`gd`) + document highlight + signature help + parameter-name inlay hints + find references + rename in any LSP editor (neovim, VSCode, …) | The compiler front-end (lexer / parser / checker). A new keyword in the lexer highlights with **no** extra config. |
 | `vscode/syntaxes/chezzi.tmLanguage.json` (TextMate grammar) | Static syntax highlighting in VSCode (works with no server) | Generated from the lexer's `KEYWORDS` / `PUNCTUATION` tables — **never hand-edit it.** |
-| `nvim/` (Neovim runtime files) | The `.chz` filetype, comments (`gc`), and indentation (one step deeper inside an open bracket, 4 spaces) | Hand-written; tested by `cargo test --test editor_nvim`. |
+| `nvim/` (Neovim runtime files) | The `.chz` filetype, comments (`gc`), and indentation (one step deeper inside an open bracket, 4 spaces) | Hand-written; tested by `cargo test --test guards editor_nvim`. |
 
 The LSP is the primary, auto-extending path; the TextMate grammar is a static fallback for VSCode.
 
@@ -246,7 +246,7 @@ refinement.
 `tests/editor_tmlanguage.rs`. After adding a keyword/operator to the lexer:
 
 ```sh
-UPDATE_EDITOR_ASSETS=1 cargo test --test editor_tmlanguage
+UPDATE_EDITOR_ASSETS=1 cargo test --test guards editor_tmlanguage
 ```
 
 A plain `cargo test` **fails** if the committed grammar is stale, so regeneration is a script — never a

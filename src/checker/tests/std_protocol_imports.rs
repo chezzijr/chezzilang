@@ -282,6 +282,26 @@ fn std_protocol_decls_equal_a_full_parse() {
     assert_eq!(found, full);
 }
 
+/// `STD_STRUCTS` and `STD_ENUMS` name the types a full parse of every std file finds.
+#[test]
+fn std_type_names_equal_a_full_parse() {
+    use crate::native::std_embed::{STD_ENUMS, STD_FILES, STD_STRUCTS};
+    let (mut structs, mut enums) = (Vec::new(), Vec::new());
+    for (index, (_, src)) in STD_FILES.iter().enumerate() {
+        let (ast, _) = crate::parser::parse_module_source(src, index as u32 + 1, &|_: &str| false)
+            .expect("std parses");
+        for s in ast.stmts {
+            if let StmtKind::Struct { name, .. } | StmtKind::NativeStruct { name, .. } = s.kind {
+                structs.push(name);
+            } else if let StmtKind::Enum { name, .. } | StmtKind::NativeEnum { name, .. } = s.kind {
+                enums.push(name);
+            }
+        }
+    }
+    assert_eq!(STD_STRUCTS, structs);
+    assert_eq!(STD_ENUMS, enums);
+}
+
 /// A signature error in a struct or enum method points into that method's line, not at the type's
 /// header line.
 #[test]

@@ -1,6 +1,5 @@
-//! The one `TmpDir` fixture (`src/test_support.rs`), included by the `tests/*.rs` integration
-//! tests: include it with `#[path = "support/tmp_dir.rs"] mod tmp_dir;` and `use tmp_dir::TmpDir;`.
-#![allow(dead_code)]
+//! The one `TmpDir` fixture (`src/test_support.rs`), for the `tests/*.rs` integration tests.
+#![allow(dead_code, unused_imports)]
 
 #[path = "../../src/test_support.rs"]
 mod test_support;

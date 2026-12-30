@@ -15,7 +15,7 @@ cargo build --release
 ```
 
 `tests/judge.rs` runs `--samples-only` on every `cargo test`. The full sweep is
-`cargo test --release --test judge -- --ignored`.
+`cargo test --release --test guards judge -- --ignored`.
 
 Verdicts: `PASS`, `WRONG` (the first difference, or the checker's message), `FAULT` (Chezzi runtime
 error and exit code), `PANIC` (a Rust host panic: always a Chezzi bug), `TIME` (killed at the

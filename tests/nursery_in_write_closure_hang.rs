@@ -5,10 +5,7 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
 
 const SRC: &str = "import AtomicInt, RwShared from std.concurrency
 fn one(c: AtomicInt) {

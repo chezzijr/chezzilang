@@ -4,6 +4,7 @@
 # runs the inherited body through a value, a bound, a protocol value and a static call.
 
 import Named, Tagged from protocol_defaults_lib
+import Stringable from std.string
 
 protocol Shape {
     fn area(self) -> float
@@ -198,7 +199,7 @@ protocol Shout {
     }
 }
 
-struct Sh(Shout) {
+struct Sh(Shout, Stringable) {
     n: int
 }
 

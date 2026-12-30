@@ -83,11 +83,14 @@ print(Light.Red.next())      # Green
 
 **Protocols.** An enum satisfies a protocol only if it lists it, as a struct does (§7): `enum Col(Stringable)`,
 `enum Tree[T](Shape)`. It must write every method with the signature of the protocol, and satisfy the parents of the
-protocol.
+protocol. `Eq`, `Stringable`, `Hashable` and `Comparable` need no method: the enum gets it from its variants and payloads.
 
-- Printing and `==` by structure need nothing. A `fn str(self)` changes the printing, also when nothing is listed.
-- List `Hashable` (write `hash`) for a map key or a set element, `Comparable` (`compare`) for `<`, and `Add`, `Sub`,
-  `Mul`, `Div`, `Mod`, `Neg` for the operators. The enum then also fits a bound such as `[T: Add]`. There is no `derive`.
+- Printing needs nothing. `==` needs `Eq`: `enum Col(Eq)`. A `fn str(self) -> str` changes the printing when the enum lists
+  `Stringable`. `match` and `x == None` need no `Eq`.
+- List `Hashable` for a map key or a set element and `Comparable` for `<`: `enum Size(Hashable, Comparable) { S  M  L }` has
+  `Size.S < Size.L`. The order is the order of the variants, then of the payloads.
+- List `Add`, `Sub`, `Mul`, `Div`, `Mod`, `Neg` and write the method for an operator. The enum then also fits a bound such as
+  `[T: Add]`.
 
 ### Patterns
 

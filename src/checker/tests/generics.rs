@@ -1530,7 +1530,7 @@ fn channel_trip_gated_to_unit() {
 fn stringable_struct_satisfies_ok() {
     let src = "\
 import Stringable from std.string
-struct Point {
+struct Point(Stringable) {
     x: int
     y: int
     fn str(self) -> str {
@@ -1546,10 +1546,9 @@ s := show(Point(1, 2))
 }
 
 #[test]
-fn stringable_wrong_signature_is_invisible_to_the_bound() {
-    // `str` returns int, not str: it is not the hook, so `print` and the bound ignore it (the type
-    // is graded like one with no `str`; TICKET-257, pinned by `hook_conformance_grid`). The run
-    // prints the default display, never the int.
+fn stringable_wrong_signature_does_not_make_the_bound() {
+    // `str` returns int, not str: an ordinary method, so the type has no `Stringable` without a
+    // listing.
     let src = "\
 import Stringable from std.string
 struct Bad {
@@ -1563,17 +1562,16 @@ fn show[T: Stringable](v: T) -> str {
 }
 x := show(Bad(1))
 ";
-    ok(src);
+    rejects(src, "Bad does not list Stringable");
 }
 
 #[test]
-fn stringable_bare_struct_and_non_hook_str_accepted() {
-    // TICKET-257 (owner rule U5): `print`, `str()` and `"{x}"` accept every value, so a struct with
-    // NO `str` method satisfies `Stringable`, and so does one whose `str` is not the hook (a method
-    // that is not the hook is invisible to `print`; `hook_conformance_grid` pins the same).
+fn stringable_needs_a_listing_and_no_method() {
+    // `print` and `"{x}"` accept every value; the bound and `str()` need the listing. A struct that
+    // lists `Stringable` needs no `str` method, but one that it writes has the hook's shape.
     let bare = "\
 import Stringable from std.string
-struct Bare {
+struct Bare(Stringable) {
     a: int
 }
 fn show[T: Stringable](v: T) -> str {
@@ -1582,9 +1580,13 @@ fn show[T: Stringable](v: T) -> str {
 x := show(Bare(1))
 ";
     ok(bare);
+    rejects(
+        &bare.replace("Bare(Stringable)", "Bare"),
+        "Bare does not list Stringable",
+    );
     let wrong = "\
 import Stringable from std.string
-struct Bad {
+struct Bad(Stringable) {
     a: int
     fn str(self) -> int {
         return 1
@@ -1595,7 +1597,7 @@ fn show[T: Stringable](v: T) -> str {
 }
 x := show(Bad(1))
 ";
-    ok(wrong);
+    rejects(wrong, "'Bad' lists Stringable but does not satisfy it");
 }
 
 #[test]

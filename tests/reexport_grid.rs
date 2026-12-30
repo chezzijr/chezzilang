@@ -4,10 +4,7 @@
 //! declaration directly (path `direct`), so a re-exported name keeps its identity: its type, its
 //! defaults and keyword names, its witnesses.
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-
-use grid_cell::{Cell, Expect, run_grid};
+use crate::support::grid_cell::{Cell, Expect, run_grid};
 
 const LIB: &str = "\
 fn plain(x: int) -> int {

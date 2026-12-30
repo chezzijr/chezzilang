@@ -403,11 +403,15 @@ impl Vm {
         argc: usize,
         span: Span,
     ) -> Result<(), RuntimeError> {
-        let def = self
-            .program
-            .structs
-            .get(name)
-            .ok_or_else(|| self.err(format!("unknown struct type '{name}'"), span))?;
+        let def = self.program.structs.get(name).ok_or_else(|| {
+            self.err(
+                format!(
+                    "unknown struct type '{}'",
+                    crate::base::words::bare_display(name)
+                ),
+                span,
+            )
+        })?;
         let tid = def.tid;
         if argc != def.fields.len() {
             return Err(self.err(

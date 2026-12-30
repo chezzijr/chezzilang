@@ -4,21 +4,16 @@
 //! and the bound `T: P` must give the same answer in every cell, and a method that is not the
 //! hook must leave every use exactly as it is for the same owner with no such method.
 
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::process::Command;
-
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-#[path = "support/grid_tests.rs"]
-#[macro_use]
-mod grid_tests;
 
 // One test per (owner kind, hook), per hook of the conditional and declaration-verdict families,
 // and per remaining row group (TICKET-276); `every_grid_hook_has_a_test` ties the hook lists to
 // `hooks()`.
-grid_tests!(OWNERS x HOOK_NAMES: [r#struct, r#enum, gstruct, genum, zstruct] x [iter, next, index, set_index, slice, str, eq, hash, compare, add, sub, mul, div, r#mod, neg, contains, bitand, bitor, bitxor, shl, shr] => crate::assert_owner_hook);
-grid_tests!(CONDITIONAL_HOOKS in conditional: [iter, next, index, set_index, slice, str, eq, hash, compare, add, sub, mul, div, r#mod, neg, contains, bitand, bitor, bitxor, shl, shr] => crate::assert_conditional_hook);
-grid_tests!(DECLARATION_VERDICT_HOOKS in declaration_verdict: [iter, next, index, set_index, slice, str, eq, hash, compare, add, sub, mul, div, r#mod, neg, contains, bitand, bitor, bitxor, shl, shr] => crate::assert_declaration_verdict_hook);
+grid_tests!(OWNERS x HOOK_NAMES: [r#struct, r#enum, gstruct, genum, zstruct] x [iter, next, index, set_index, slice, str, eq, hash, compare, add, sub, mul, div, r#mod, neg, contains, bitand, bitor, bitxor, shl, shr] => crate::hook_conformance_grid::assert_owner_hook);
+grid_tests!(CONDITIONAL_HOOKS in conditional: [iter, next, index, set_index, slice, str, eq, hash, compare, add, sub, mul, div, r#mod, neg, contains, bitand, bitor, bitxor, shl, shr] => crate::hook_conformance_grid::assert_conditional_hook);
+grid_tests!(DECLARATION_VERDICT_HOOKS in declaration_verdict: [iter, next, index, set_index, slice, str, eq, hash, compare, add, sub, mul, div, r#mod, neg, contains, bitand, bitor, bitxor, shl, shr] => crate::hook_conformance_grid::assert_declaration_verdict_hook);
 
 /// The grid row of a hook, by its method name.
 fn hook_named(name: &str) -> Hook {
@@ -415,7 +410,13 @@ struct Outcome {
     text: String,
 }
 
+thread_local! {
+    /// How many times this test's thread started `chezzi`.
+    static STARTS: Cell<usize> = const { Cell::new(0) };
+}
+
 fn chezzi(sub: &str, name: &str, src: &str, threads: Option<&str>) -> Outcome {
+    STARTS.set(STARTS.get() + 1);
     let path = cell(name);
     std::fs::write(&path, src).expect("write the cell");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_chezzi"));
@@ -441,11 +442,24 @@ fn check(name: &str, src: &str) -> (bool, String) {
     (out.ok, out.text)
 }
 
+/// Did the checker or the parser reject the program, so that nothing of it ran?
+fn rejected(o: &Outcome) -> bool {
+    !o.ok
+        && o.stdout.is_empty()
+        && o.text
+            .lines()
+            .any(|l| l.starts_with("type error (") || l.starts_with("resolve error ("))
+}
+
 /// `chezzi run <src>` at `CHEZZI_THREADS` 1, 2 and default. The three runs must agree; a
-/// disagreement is reported in `bad` and the first run is returned.
+/// disagreement is reported in `bad` and the first run is returned. A rejected program runs once:
+/// the checker's answer cannot depend on `CHEZZI_THREADS`.
 fn run(name: &str, src: &str, bad: &mut Vec<String>) -> Outcome {
     let src = format!("{src}print(\"END\")\n");
     let first = chezzi("run", name, &src, Some("1"));
+    if rejected(&first) {
+        return first;
+    }
     for threads in [Some("2"), None] {
         let again = chezzi("run", name, &src, threads);
         if again.ok != first.ok || again.stdout != first.stdout {
@@ -463,6 +477,24 @@ fn run(name: &str, src: &str, bad: &mut Vec<String>) -> Outcome {
         ));
     }
     first
+}
+
+/// A rejected program starts once; a program that runs, or that faults at run time, starts at all
+/// three worker counts.
+#[test]
+fn only_a_program_that_runs_starts_again_at_other_thread_counts() {
+    for (name, src, starts) in [
+        ("starts_type", "x: int = \"s\"\n", 1),
+        ("starts_parse", "x := (\n", 1),
+        ("starts_fault", "panic(\"type error (\")\n", 3),
+        ("starts_ok", "x := 1\nprint(x)\n", 3),
+    ] {
+        let mut bad = Vec::new();
+        let before = STARTS.get();
+        run(name, src, &mut bad);
+        assert_eq!(STARTS.get() - before, starts, "{name}: starts");
+        assert!(bad.is_empty(), "{bad:?}");
+    }
 }
 
 const ITERATOR_IMPORT: &str = "import Iterator from std.iter\n";
@@ -685,16 +717,8 @@ fn iter_call_failures() -> Vec<String> {
 fn eq_failures() -> Vec<String> {
     let mut bad = Vec::new();
     let user = |operand: &str| {
-        // `Eq` is listed only when the operand is named `other`: a wrong name is a declaration
-        // error for `Eq`, while `MyEq` declares `operand` itself.
-        let eq = if operand == "other" { ", Eq" } else { "" };
-        let import = if operand == "other" {
-            "import Eq from std.cmp\n"
-        } else {
-            ""
-        };
         format!(
-            "{import}protocol MyEq {{\n    fn eq(self, {operand}: Self) -> bool\n}}\nstruct P(MyEq{eq}) {{\n    v: int\n    fn eq(self, {operand}: P) -> bool {{\n        return true\n    }}\n}}\nfn f[T: MyEq](a: T, b: T) -> bool {{\n    return a.eq(b)\n}}\nprint(f(P(1), P(2)), P(1) == P(2))\n"
+            "import Eq from std.cmp\nprotocol MyEq {{\n    fn eq(self, {operand}: Self) -> bool\n}}\nstruct P(MyEq, Eq) {{\n    v: int\n    fn eq(self, {operand}: P) -> bool {{\n        return true\n    }}\n}}\nfn f[T: MyEq](a: T, b: T) -> bool {{\n    return a.eq(b)\n}}\nprint(f(P(1), P(2)), P(1) == P(2))\n"
         )
     };
     for (row, src, want) in [
@@ -719,14 +743,14 @@ fn eq_failures() -> Vec<String> {
     }
     // `StructuralEq` (D5): a payload reaches a generic `Atomic[T]` only through the sealed bound.
     // A type with the `eq` hook does not satisfy it. A type whose `eq` is not the hook does, and
-    // then `==` and `cas` give the same answer.
+    // then `==` (which its `Hashable` brings) and `cas` give the same answer.
     for (kind, decl, one, two) in [
         ("struct", "struct P{LIST} {\n    v: int\n", "P(1)", "P(2)"),
         ("enum", "enum P{LIST} {\n    A(int)\n", "P.A(1)", "P.A(2)"),
     ] {
         for (shape, sig, hook, listed) in [
             ("conforming", "fn eq(self, other: P) -> bool", true, true),
-            // A listing is optional: the exact-shape method is the hook without `(Eq)`.
+            // `Hashable` brings `Eq`, so the exact-shape method is the hook through it too.
             (
                 "conforming_unlisted",
                 "fn eq(self, other: P) -> bool",
@@ -744,15 +768,16 @@ fn eq_failures() -> Vec<String> {
             ("wrongtype", "fn eq(self, o: int) -> bool", false, false),
             ("generic", "fn eq[U](self, other: U) -> bool", false, false),
         ] {
-            // `eq` is the hook when its parameter TYPES match `Eq.eq` (a listing is optional); the
-            // other shapes leave it an ordinary method and stay structurally equal.
-            let list = if listed { "(Eq)" } else { "" };
-            let head = decl.replace("{LIST}", list);
-            let eq_import = if listed {
-                "import Eq from std.cmp\n"
-            } else {
-                ""
-            };
+            // `eq` is the hook when its parameter TYPES match `Eq.eq`; the other shapes leave it an
+            // ordinary method and stay structurally equal.
+            let list = if listed { "(Eq)" } else { "(Hashable)" };
+            let head = decl.replace("{LIST}", list)
+                + if listed {
+                    ""
+                } else {
+                    "    fn hash(self) -> int {\n        return 1\n    }\n"
+                };
+            let eq_import = "import Eq, Hashable from std.cmp\n";
             let src = format!(
                 "import Atomic, StructuralEq from std.concurrency\n{eq_import}{head}    {sig} {{\n        return true\n    }}\n}}\nfn mk[T: StructuralEq](v: T) -> Atomic[T] {{\n    return Atomic(v)\n}}\na := mk({one})\nprint(a.load() == {two}, a.cas({two}, {two}))\n"
             );
@@ -789,7 +814,7 @@ fn conditional_hook_failures(hook: &Hook) -> Vec<String> {
             .sum();
         let (imports, rest) = src.split_at(imports_len);
         format!(
-            "{imports}struct N {{\n    w: int\n}}\n{}",
+            "{imports}import std.cmp\nstruct N(cmp.Eq) {{\n    w: int\n}}\n{}",
             rest.replace("X(1)", "X(N(1))")
                 .replace("X(2)", "X(N(2))")
                 .replace("X.A(1)", "X.A(N(1))")

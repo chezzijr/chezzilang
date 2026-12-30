@@ -28,6 +28,7 @@ use super::heap::{Fields, Obj};
 use super::heap_slab::{BLOCK, Slab, SlabAppend, Slot, SlotBits};
 use super::rvec::RetireList;
 use super::value::{GcRef, Value};
+use crate::base::hooks::{Hook, Unhooked};
 use crate::base::method_table::MethodEntry;
 use crate::base::op::{Program, VID_OK, VID_SOME};
 use crate::lexer::Span;
@@ -137,7 +138,8 @@ impl Empty {
             (Some(id), Empty::Variant(vid) | Empty::Unit(vid)) => methods.of_enum(vid, id),
             (None, _) => MethodEntry::Miss,
         };
-        entry("error") != MethodEntry::Miss || matches!(entry("eq"), MethodEntry::Proto { .. })
+        entry(Unhooked::Error.method()) != MethodEntry::Miss
+            || matches!(entry(Hook::Eq.method()), MethodEntry::Proto { .. })
     }
 
     /// A new object of this value.

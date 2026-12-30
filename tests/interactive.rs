@@ -11,13 +11,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-
-use child_end::{drain, end_within};
-use tmp_dir::TmpDir;
+use crate::support::child_end::{drain, end_within};
+use crate::support::tmp_dir::TmpDir;
 
 /// A run that must end on its own by then. Only a hang reaches it.
 const LIMIT: Duration = Duration::from_secs(20);

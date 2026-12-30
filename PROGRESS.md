@@ -17,7 +17,7 @@ change. What each part does is in its own document:
 
 | part | state | read |
 |---|---|---|
-| language | complete through M24: `{ }` blocks, `T?` / `T!E`, nominal protocols with default methods, a protocol that a built-in lists is a method of it (`xs.index(0)`), an override of a default runs through the protocol too, a protocol's type arguments inferred from the type's list in every position (2026-12-27), loops and list callbacks that read a collection live (2026-12-26), generics with local inference, `match`, closures, generators, macros and derives, a macro that rewrites the `fn` below it and can add bindings and functions next to it (`@timed`, `@cached`, 2026-12-29), packages | [`docs/reference/`](docs/reference/) |
+| language | complete through M24: `{ }` blocks, `T?` / `T!E`, nominal protocols with default methods, `==` only for a type that lists `Eq` and `str()` only for one that lists `Stringable` (`print` works for every type; a listing needs no method, on structs and enums, 2026-12-30), a protocol that a built-in lists is a method of it (`xs.index(0)`), an override of a default runs through the protocol too, a protocol's type arguments inferred from the type's list in every position (2026-12-27), loops and list callbacks that read a collection live (2026-12-26), generics with local inference, `match`, closures, generators, macros and derives, a macro that rewrites the `fn` below it and can add bindings and functions next to it (`@timed`, `@cached`, 2026-12-29), packages | [`docs/reference/`](docs/reference/) |
 | std | files, processes, signals, TCP/UDP/Unix sockets, HTTP client and server, JSON and `Schema`, crypto, compression, time zones, logging; every byte stream is an `io.Reader` or an `io.Writer` (2026-12-26) | `chezzi docs std`, `chezzi docs std.<module>` |
 | concurrency | Go's model: one shared heap, an M:N scheduler, every wait parks its task, a deadlock ends the run, a cancel is a wake; `spawn` outside `parallel` is a daemon; `Executor` is plain Chezzi | [`docs/reference/concurrency/`](docs/reference/concurrency/) |
 | engine | one bytecode VM, the engine of record. The JIT (Cranelift) is on by default since 2026-12-08; ABI revision 6 | [`docs/design/jit-abi.md`](docs/design/jit-abi.md) |
@@ -81,7 +81,7 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
    - `limit(n)` trusts a user `Reader` that gives more than `n` bytes.
    - A broken stdout ends the program; `copy_to(io.stdout())` cannot give it as an error.
    - A line that is not UTF-8 in `BufReader.lines()` gives an error position inside `std.io` first.
-4. **Grammar vs parser** (`owners.md` DUPLICATE): `cargo test conformance` compares accept and reject only.
+4. **Grammar vs parser** (`owners.md` DUPLICATE): `cargo test --lib conformance` compares accept and reject only.
 5. **Wave 24 leftovers.** F3 Q4: a full module path hidden by a binder is judged in the checker alone. F8, the numeral
    grammar, waits for the owner's answers below. Report: `~/.claude/plans/2026-11-09-bug-hunt-w24/report.md`.
 6. **U5 sibling gaps** (the rest of TICKET-265, builtin types and protocols).
@@ -112,7 +112,11 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
 Rerun a test that fails on a busy box alone before you blame a branch, then add it here with its rate. Delete an entry
 when its test is fixed.
 
-None is known (2026-12-28).
+Both failed only inside the full suite, passed 5 of 5 alone, and measure the same on `7d8863910` under load (2026-12-30):
+
+- `chezzi_threads_cli::threads_eight_scales_nested_eager_parallel_tasks_in_body`: 2 of 3 full runs. It needs 3.5 cores; a full
+  box gives about 3.1.
+- `exit_status::eager_job_os_exit_kills_a_main_inside_a_native_hof`: 1 of 3 full runs. Its limit is 1500 ms.
 
 ### Open questions for the owner
 

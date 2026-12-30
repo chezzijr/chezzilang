@@ -253,9 +253,8 @@ impl Vm {
             let Some(scope) = take_scope(core) else {
                 return Ok(());
             };
-            // `shutdown()` raises no job fault (TICKET-289): an ordinary job fault, and the `defer`
-            // fault of a cancelled job, are the job's `Task.get()` outcome, so the slot reduces as
-            // a cancelled job. A hard halt (`--max-heap`, `--timeout`), a `skip`, a deadlock and an exit still
+            // A daemon's ordinary fault, and the `defer` fault of a cancelled one, were published at
+            // its end (`MnSched::publish_halt_fault`), so the slot reduces as a cancelled job. A hard halt (`--max-heap`, `--timeout`), a `skip`, a deadlock and an exit still
             // raise: a hard abort is never a Task outcome.
             let cancelled = core.cancel.load(Ordering::Relaxed);
             let slots: Vec<_> = scope

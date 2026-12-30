@@ -3,13 +3,15 @@
 # and the runtime output must match the golden. A generic enum is included to pin that
 # the qualifier resolves to the right variant across type parameters.
 
-enum Color {
+import Eq from std.cmp
+
+enum Color(Eq) {
     Red
     Green
     Blue
 }
 
-enum Shape {
+enum Shape(Eq) {
     Circle(int)
     Rect(int, int)
     Dot

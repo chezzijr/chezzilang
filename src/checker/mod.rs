@@ -1076,6 +1076,9 @@ struct Checker {
     /// building/checking a generic fn's signature and body. Save/restore to nest. Bounds carry their
     /// type args (`Iterator[T]`) so element-type recovery can read them in scope.
     type_params: HashMap<String, Vec<TyBound>>,
+    /// True while a declaration that lists `Eq` checks its members
+    /// ([`Checker::eq_decided_at_declaration`]).
+    checking_eq_listing: bool,
     /// enum name → its variant names, in declaration order (for exhaustiveness).
     enums: HashMap<String, Vec<String>>,
     /// enum name → its generic type parameters (empty for a non-generic enum). Used to build the

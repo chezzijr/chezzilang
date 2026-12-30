@@ -4,11 +4,7 @@
 //! in a Rust local across a drain, a collection freed it: a `dangling GcRef` panic or a reused slot
 //! (`cannot match on List`).
 
-#[path = "support/grid_tests.rs"]
-#[macro_use]
-mod grid_tests;
-#[path = "support/stressed_chz.rs"]
-mod stressed_chz;
+use crate::support::stressed_chz;
 
 fn assert_threads(threads: &str) {
     stressed_chz::assert_stressed_pass(
@@ -18,4 +14,4 @@ fn assert_threads(threads: &str) {
     );
 }
 
-grid_tests!(THREADS in threads: [t1, t2] => crate::assert_threads);
+grid_tests!(THREADS in threads: [t1, t2] => crate::try_drain_rooting::assert_threads);

@@ -9,15 +9,12 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-
 #[cfg(unix)]
 use std::sync::mpsc;
 #[cfg(unix)]
 use std::time::Duration;
 
-use tmp_dir::TmpDir;
+use crate::support::tmp_dir::TmpDir;
 
 /// Pipe `source` into `chezzi <subcmd> /dev/stdin` and return (stdout, stderr, exit code).
 fn piped(subcmd: &str, source: &str) -> (String, String, i32) {

@@ -7,8 +7,9 @@
 import Position, Tone, UserRef, IntBox, Spot, show, uid from type_alias_expr_pattern_lib
 import Position as Pos from type_alias_expr_pattern_lib
 import type_alias_expr_pattern_lib as tl
+import Eq from std.cmp
 
-enum E {
+enum E(Eq) {
     A(int)
     B
 }

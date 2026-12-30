@@ -8,11 +8,8 @@
 //! Invariant under test: a single `chezzi` run computes its module-graph root exactly ONCE and uses
 //! that SAME root for both (a) locating the entrypoint file and (b) resolving every `import`.
 
-#[path = "support/tmp_dir.rs"]
-mod tmp_dir;
-
+use crate::support::tmp_dir::TmpDir;
 use std::process::Command;
-use tmp_dir::TmpDir;
 
 /// Build the `proj_silent` tree: an OUTER project whose manifest entrypoint lives beneath a NESTED
 /// `chezzi.toml`, with a same-named `shared` module at BOTH roots. The nested marker is the trap.

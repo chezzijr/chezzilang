@@ -1031,6 +1031,15 @@ fn bind_call_reports_each_named_argument_error() {
     );
 }
 
+/// Nobody passed the variadic parameter in `f(1)`, so the error does not say that it was supplied.
+#[test]
+fn a_callee_filled_default_before_a_variadic_names_the_variadic() {
+    rejects(
+        "fn none[T]() -> List[T] { return [] }\nfn f[T](a: T, xs: List[T] = none(), ...rest: int) -> int { return rest.len() }\nprint(f(1))\n",
+        "the default for 'xs' is filled by the callee and cannot be left out before the variadic parameter 'rest' — pass 'xs' explicitly",
+    );
+}
+
 /// A native binds named arguments by its decl's parameter names, like a user fn (owner ruling
 /// 2026-11-03, which lifts DEC-182's refusal); a builtin with no decl (`Set[int](..)`) still takes
 /// none and says so by name.

@@ -47,7 +47,7 @@
 //! (C5) and the pool's cancel rules by `tests/chz/stdlib/executor_std_test.chz`. The over-memory
 //! trip on a pool job's output is `tests/spawn_daemon_grid.rs::a_live_daemons_output_trips_the_heap_cap`.
 //!
-//! Goldens: `CANCEL_WAKE_GRID_BASE=<base chezzi> cargo test --test cancel_wake_grid` runs that
+//! Goldens: `CANCEL_WAKE_GRID_BASE=<base chezzi> cargo test --test cancel cancel_wake_grid` runs that
 //! binary instead and prints the table [`GOLDEN`] is pasted from.
 
 use std::process::{Command, Stdio};
@@ -55,15 +55,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-#[path = "support/needed_imports.rs"]
-mod needed_imports;
-#[path = "support/spread.rs"]
-mod spread;
-
-use child_end::end_within;
-use spread::spread_cells;
+use crate::support::child_end::end_within;
+use crate::support::needed_imports;
+use crate::support::spread::spread_cells;
 
 /// One wait kind.
 struct Kind {

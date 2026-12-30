@@ -1,6 +1,6 @@
-//! `Hashable` derive grid: a struct that LISTS `Hashable` and writes no `hash` derives one from its
-//! fields. A member that is not `Hashable` is rejected AT THE FIELD, and a custom `eq` without a
-//! custom `hash` is refused (the derived hash would disagree with the custom equality).
+//! `Hashable` derive grid: a struct or enum that LISTS `Hashable` and writes no `hash` derives one
+//! from its fields or payloads. A member that is not `Hashable` is rejected AT THE FIELD, and a custom
+//! `eq` without a custom `hash` is refused (the derived hash would disagree with the custom equality).
 
 use std::process::Command;
 
@@ -75,9 +75,21 @@ fn derive_hash_grid() {
             Want::Err("field 'v' is not Hashable"),
         ),
         (
-            "reject_enum",
+            "ok_enum",
             format!("{HEAD}enum U(Hashable) {{\n    A(int)\n    B\n}}\nprint(U.A(1).hash())\n"),
-            Want::Err("missing method 'hash'"),
+            Want::Ok,
+        ),
+        (
+            "reject_enum_payload",
+            format!("{HEAD}enum U(Hashable) {{\n    A(List[int])\n    B\n}}\nprint(1)\n"),
+            Want::Err("variant 'A' payload 0 is not Hashable"),
+        ),
+        (
+            "reject_enum_custom_eq",
+            format!(
+                "{HEAD}enum U(Hashable) {{\n    A\n    fn eq(self, other: U) -> bool {{\n        return true\n    }}\n}}\nprint(1)\n"
+            ),
+            Want::Err("but writes `eq`"),
         ),
         (
             "reject_custom_eq",

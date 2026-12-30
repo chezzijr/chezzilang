@@ -1,7 +1,7 @@
 # Chezzi — Agent Guide
 
 Chezzi is a fast, statically-typed, Python-feel scripting language, hand-built in Rust.
-Docs index (every doc, by audience): **[`docs/README.md`](docs/README.md)**. Language reference, one folder of chapter files per topic: **[`docs/reference/`](docs/reference/)** (`spec/`, `syntax/`, `concurrency/`); the stdlib reference is generated from `std/**/*.chz` by `chezzi docs std` / `chezzi docs std.<module>`. Canonical grammar: **[`docs/reference/grammar.bnf`](docs/reference/grammar.bnf)** (executed + drift-checked by `cargo test conformance`). Progress tracker: **[`PROGRESS.md`](PROGRESS.md)**. Bug-discovery strategy (fuzzing / CPython differential / sanitizers, pre-JIT): **[`docs/contributing/bug-discovery.md`](docs/contributing/bug-discovery.md)**. Hard-won engineering rules (distilled from working memory — read the section for the area you touch): **[`docs/contributing/lessons.md`](docs/contributing/lessons.md)**. **Where each fact lives (its one owner) and which file owns each topic: [`docs/contributing/owners.md`](docs/contributing/owners.md) — read it before you grep.** The docs are also emitted by the CLI: `chezzi docs <topic>` / `chezzi docs` (full LLM bundle).
+Docs index (every doc, by audience): **[`docs/README.md`](docs/README.md)**. Language reference, one folder of chapter files per topic: **[`docs/reference/`](docs/reference/)** (`spec/`, `syntax/`, `concurrency/`); the stdlib reference is generated from `std/**/*.chz` by `chezzi docs std` / `chezzi docs std.<module>`. Canonical grammar: **[`docs/reference/grammar.bnf`](docs/reference/grammar.bnf)** (executed + drift-checked by `cargo test --lib conformance`). Progress tracker: **[`PROGRESS.md`](PROGRESS.md)**. Bug-discovery strategy (fuzzing / CPython differential / sanitizers, pre-JIT): **[`docs/contributing/bug-discovery.md`](docs/contributing/bug-discovery.md)**. Hard-won engineering rules (distilled from working memory — read the section for the area you touch): **[`docs/contributing/lessons.md`](docs/contributing/lessons.md)**. **Where each fact lives (its one owner) and which file owns each topic: [`docs/contributing/owners.md`](docs/contributing/owners.md) — read it before you grep.** The docs are also emitted by the CLI: `chezzi docs <topic>` / `chezzi docs` (full LLM bundle).
 
 This file is the one owner of project agent instructions. `CLAUDE.md` is a symlink to it, so
 Claude Code and OpenCode read the same text. Global rules (commit hygiene, plan/session rules)
@@ -59,14 +59,15 @@ The agent implements directly. Ship working, tested code each session.
 
 ```sh
 cargo build --release            # compile (the VM is only fast optimized)
-cargo test                       # FULL pre-commit suite: lib + goldens + conformance + integration
-cargo nextest run                # the same suite, binaries in parallel (~3 min vs ~13; the pipeline's verifying gate uses this)
+cargo nextest run --cargo-profile suite   # FULL pre-commit suite: lib + goldens + integration + JIT parity
+cargo test --profile suite       # the same suite, one test program after the other (CI runs this)
+cargo test --test sched park_scale::      # one tests/*.rs file: its program (tests/programs/), then its name
 cargo test --lib                 # inner loop: the lib unit suite
 cargo test --lib checker::       # scope to the area you edit -> seconds
 cargo test -p chezzi-syntax      # one crate's tests: chezzi-syntax (lexer, ast, parser), chezzi-native,
 cargo test -p chezzi-front       #   chezzi-base, chezzi-front (resolver, desugar, checker, compiler),
 cargo test -p chezzi-vm          #   chezzi-vm; the root `chezzi` crate holds the CLI, `run`, the editor
-cargo test conformance           # execute docs/reference/grammar.bnf, differential-test vs the parser
+cargo test --lib conformance     # execute docs/reference/grammar.bnf, differential-test vs the parser
 cargo clippy -- -D warnings      # lint (must be clean before commit)
 cargo run -- check examples/hello.chz   # type-check only; also: run <file>, test <file|dir>
 ```
@@ -83,25 +84,17 @@ read that rule's entry there.
 
 - Commits: single-line conventional (`feat:`, `fix:`, `chore:`, `docs:`, `test:`). No body.
 - Each compiler phase is its own module under `src/`: `lexer` → `parser` → `ast` → `desugar` → `checker` → `compiler` → `vm` (the engine of record), plus `native` (builtins / std), `resolver` (module paths), `base` (what both the front end and the VM read: bytecode, hooks, message words) and `run` (the CLI's run drivers). The VM never calls the checker or the compiler; a driver hands it a `Program`. Each layer is its own crate (`crates/chezzi-{syntax,native,base,front,vm}`, sources still under `src/`, included by `#[path]`): an edit rebuilds only its crate and the crates above it. A test that must run a program lives in `chezzi-vm` (it dev-depends on the front end) or calls `compiler::run_for_tests` in the front end. Each phase is split into one file per topic: `docs/contributing/owners.md` maps each area to its files.
-- Keep modules small and single-purpose: one topic per file, a first line that names it, at most 2,500 lines (3,500 for a test file). `cargo test --test source_layout` enforces it and checks `docs/contributing/owners.md`.
+- Keep modules small and single-purpose: one topic per file, a first line that names it, at most 2,500 lines (3,500 for a test file). `cargo test --test guards source_layout` enforces it and checks `docs/contributing/owners.md`.
 - **No wildcard arm on an enum in library or binary code.**
 - **New builtin types/ctors/fns go in their owning `std.*` module (import-gated), NOT the global namespace.** (No name but a keyword is reserved: a module declaration shadows a builtin. An import binds only the names it lists, for a std module too.)
 - **A new native fn's `MEMBERS` entry is `(name, fn, Kind)` — the third element is not paperwork.**
-- After merging a worktree branch (a pipeline ticket or a local worktree): delete the branch + prune its worktree (`git worktree remove --force <wt>; git worktree prune; git branch -D <branch>`).
-- **Two builds in parallel (worktrees, pipeline tickets) MUST NOT share a release target dir.**
+- After merging a worktree branch: delete the branch + prune its worktree (`git worktree remove --force <wt>; git worktree prune; git branch -D <branch>`).
+- **Two builds in parallel (two worktrees) MUST NOT share a release target dir.**
 - Unit tests live next to the code in `#[cfg(test)] mod tests`.
 - **Testing is HYBRID — write the test in Chezzi if you can, fall back to Rust only when you can't.**
 - **ONE ENGINE.** The bytecode VM on its M:N scheduler is the only engine: a test compares against a literal golden, never against a second run.
 - **A CHECKER WARNING'S GATE IS DERIVED FROM THE RUNTIME, ONE PROGRAM PER SHAPE — never from the plausible-looking checker flag.**
 - **CORRECTNESS IS JUDGED AGAINST THE ANCESTOR — there is no engine agreement to hide behind.**
-
-## Tickets and the pipeline
-
-- Tickets live in `.project/tickets/TICKET-<n>.md`; the pipeline config is
-  `.project/pipeline.toml`. Use the `file-ticket` skill to file one (it interviews for the few
-  facts only a human knows) and the `pipeline-config` skill to fix test commands or stage budgets.
-- A ticket branch is `ticket/<n>` from `main`. Worktree builds get their own target dir; never
-  share one with another live build.
 
 ## Worktrees
 

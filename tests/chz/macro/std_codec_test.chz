@@ -8,8 +8,9 @@
 import std.json
 import Schema, Decoder, Encoder, json_decoder, rename, rename_all from std.codec
 import Shaped, Shape, ShapeField, ShapeVariant from std.codec
+import Eq from std.cmp
 
-struct User(Schema, Shaped) {
+struct User(Schema, Shaped, Eq) {
     id: int
     name: str
 }
@@ -72,7 +73,7 @@ test "a std schema type round trips through json" {
 }
 
 # Overriding one generated member still wins over the std marking; the other two still generate.
-struct Custom(Schema, Shaped) {
+struct Custom(Schema, Shaped, Eq) {
     id: int
     name: str
 
@@ -103,7 +104,7 @@ test "a user written member wins over the std marking" {
 
 # ----- enums: unit, one payload, many payloads, a renamed variant -----------------------------
 
-enum Event(Schema, Shaped) {
+enum Event(Schema, Shaped, Eq) {
     Started
     Stopped(int)
     Moved(int, int)
@@ -164,7 +165,7 @@ test "an unknown enum tag is a read error" {
 }
 
 @rename_all("camelCase")
-enum Phase(Schema, Shaped) {
+enum Phase(Schema, Shaped, Eq) {
     AllAtOnce
     EmptySlot(int)
 }

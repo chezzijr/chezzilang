@@ -631,7 +631,7 @@ fn witness_member_not_reachable_by_fixed_arity_dispatch_rejected() {
     // a witness-taking `eq` is not the `Eq` hook (TICKET-250): an ordinary method, and `==` stays
     // structural, so no operand is ever read as the type key
     entry_ok(&format!(
-        "{head}struct S {{\n    n: int\n    fn eq[T: Default](self, o: S) -> bool {{\n        c := T.default()\n        return true\n    }}\n}}\nfn main() {{\n    print(S(1) == S(2))\n}}\nmain()\n"
+        "import Hashable from std.cmp\n{head}struct S(Hashable) {{\n    n: int\n    fn hash(self) -> int {{\n        return 1\n    }}\n    fn eq[T: Default](self, o: S) -> bool {{\n        c := T.default()\n        return true\n    }}\n}}\nfn main() {{\n    print(S(1) == S(2))\n}}\nmain()\n"
     ));
 }
 

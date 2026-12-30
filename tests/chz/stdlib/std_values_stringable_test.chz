@@ -1,0 +1,52 @@
+# tests/chz/stdlib/std_values_stringable_test.chz — the data types of std list `Stringable`, so they have
+# `str()`, meet the bound, and can be a member of a type that lists it.
+
+import Stringable from std.string
+import BroadcastError, Lagged from std.concurrency.broadcast
+import std.codec
+import std.datetime
+import std.http
+import std.json
+import std.meta
+import std.process
+import std.request
+import std.signal
+import Headers from std.request
+
+fn text[T: Stringable](x: T) -> str {
+    return x.str()
+}
+
+struct Report(Stringable) {
+    at: Location?
+    recv: RecvError
+    send: TrySendError
+    value: json.Json
+    lag: Lagged
+    cast: BroadcastError
+    sig: signal.Signal
+    proc: process.ProcResult?
+    zone: datetime.Zone?
+    shape: codec.Shape?
+    request: http.Request?
+    response: http.Response?
+    client: request.ClientResponse?
+    item: meta.Item?
+    code: meta.Code?
+}
+
+test "a data type of std has str() and meets the bound" {
+    assert text(json.Json.Int(1)) == "Int(1)" and text([json.Json.Null]) == "[Null]"
+    assert text(Location(1, 2, "a.chz")) == "Location(line=1, col=2, file='a.chz')"
+    assert text(RecvError()) == "{RecvError()}" and text(TrySendError.Full) == "{TrySendError.Full}"
+    r := http.Response(200, Headers.of({"x": "1"}), b"hi")
+    assert text(r) == "{r}"
+}
+
+test "a type that lists Stringable holds each of them" {
+    r := Report(
+        None, RecvError(), TrySendError.Closed, json.Json.Null, Lagged(2), BroadcastError.Closed,
+        signal.Signal.TERM, None, None, None, None, None, None, None, None,
+    )
+    assert text(r) == "{r}"
+}

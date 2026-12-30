@@ -4,10 +4,7 @@
 //! open when its sibling is read. The extra rows hold the inline-only neighbours: joins in both
 //! orders, an inline body, a `T!E` parameter, and the constant-width check under one carrier.
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-
-use grid_cell::{Cell, Expect, run_grid};
+use crate::support::grid_cell::{Cell, Expect, run_grid};
 
 const LOCATED: &str = "protocol Located {\n    fn line(self) -> int\n}\nstruct Tok {\n    n: int\n    fn line(self) -> int {\n        return self.n\n    }\n}\n";
 const NC: &str = "struct NC {\n    n: int\n}\n";

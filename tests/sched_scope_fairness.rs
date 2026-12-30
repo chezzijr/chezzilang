@@ -6,13 +6,7 @@
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-#[path = "support/grid_tests.rs"]
-#[macro_use]
-mod grid_tests;
-
-use child_end::end_within;
+use crate::support::child_end::end_within;
 
 fn run(src: &str, threads: &str, tag: &str) -> Option<(String, String, Option<i32>)> {
     run_env(src, threads, None, tag)
@@ -300,7 +294,7 @@ fn h1_program(nest: &str, cancel: &str) -> (String, &'static str) {
 }
 
 // One test per H1 (nest, cancel) cell (TICKET-276): `<nest>::<cancel>` calls `assert_h1_cell`.
-grid_tests!(NESTS x CANCELS: [spawn, recover, job, two_deep] x [child, sibling, executor_cancel, exit] => crate::assert_h1_cell);
+grid_tests!(NESTS x CANCELS: [spawn, recover, job, two_deep] x [child, sibling, executor_cancel, exit] => crate::sched_scope_fairness::assert_h1_cell);
 
 /// One H1 grid cell: three worker counts x 20 runs, each exiting clean.
 fn assert_h1_cell(nest: &str, cancel: &str) {

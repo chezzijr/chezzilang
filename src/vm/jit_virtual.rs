@@ -241,6 +241,7 @@ fn role(op: &Op) -> Role<'_> {
         | Op::JsonDecode(_)
         | Op::Json(_)
         | Op::ErrorOrigin
+        | Op::RangeCursor
         | Op::NewList(_)
         | Op::NewMap(_)
         | Op::NewSet(_)
@@ -420,6 +421,7 @@ fn reads(op: &Op, mut visit: impl FnMut(usize)) {
         | Op::JsonDecode(_)
         | Op::Json(_)
         | Op::ErrorOrigin
+        | Op::RangeCursor
         | Op::NewList(_)
         | Op::NewTuple(_)
         | Op::NewMap(_)

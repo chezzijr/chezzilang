@@ -455,7 +455,7 @@ impl Lower<'_, '_> {
         self.vst = below;
     }
 
-    /// `IterNext`: a cursor over a list steps by plain loads and stores, as `Vm::cursor_step` does. Any
+    /// `IterNext`: a cursor over a list or a `Range` steps by plain loads and stores, as `Vm::cursor_step` does. Any
     /// other cursor calls the helper, and a step that needs a frame deopts.
     pub(super) fn lower_iter_next(&mut self, slot: usize, exit: usize, ip: usize) {
         let exit = self.block(exit);
@@ -471,13 +471,17 @@ impl Lower<'_, '_> {
             let src = self.load(types::I32, (cursor, l.iter.src));
             let src = self.bcx.ins().uextend(types::I64, src);
             let src = (self.bcx.ins()).ishl_imm_u(src, i64::from(Value::OBJ_SHIFT));
-            let list = self.object(src, l.list_tag, slow);
-            let (block, len) = self.list_block(list);
             let pos = self.load(types::I64, (cursor, l.iter.pos));
             let limit = self.load(types::I64, (cursor, l.iter.limit));
-            let end = self.bcx.ins().umin(limit, len);
+            let (source, tag) = self.any_object(src, slow);
             let (item, over) = (self.bcx.create_block(), self.bcx.create_block());
             let (packed, bytes) = (self.cold_block(), self.cold_block());
+            let (list, range) = (self.bcx.create_block(), self.bcx.create_block());
+            let is_list = (self.bcx.ins()).icmp_imm_u(IntCC::Equal, tag, i64::from(l.list_tag));
+            self.bcx.ins().brif(is_list, list, &[], range, &[]);
+            self.bcx.switch_to_block(list);
+            let (block, len) = self.list_block(source);
+            let end = self.bcx.ins().umin(limit, len);
             let live = (self.bcx.ins()).icmp(IntCC::UnsignedLessThan, pos, end);
             self.bcx.ins().brif(live, item, &[], packed, &[]);
             // Past the `len` in the header: the end of a list of words, or a packed list.
@@ -506,6 +510,28 @@ impl Lower<'_, '_> {
             self.store(next, (cursor, l.iter.pos));
             let place = self.word_at(block, pos);
             let word = self.load(types::I64, place);
+            self.bcx.ins().jump(done, &[barg(word)]);
+            self.bcx.switch_to_block(range);
+            let other = (self.bcx.ins()).icmp_imm_u(IntCC::NotEqual, tag, i64::from(l.struct_tag));
+            self.slow_if(other, slow);
+            let live = (self.bcx.ins()).icmp(IntCC::UnsignedLessThan, pos, limit);
+            let value = self.bcx.create_block();
+            self.bcx.ins().brif(live, value, &[], over, &[]);
+            self.bcx.switch_to_block(value);
+            // The value is `first + pos * step`; the helper boxes one that is no inline int. A
+            // `Range` has four fields, so they are on a block.
+            const { assert!(Fields::INLINE_MAX < 4) };
+            let fields = self.rvec_block((source, l.struct_spill));
+            let step = self.load(types::I64, (fields, RVec::<Value>::DATA as i32 + 2 * SLOT));
+            let (step, not_int) = int_of(self.bcx, step);
+            self.slow_if(not_int, slow);
+            let first = self.load(types::I64, (cursor, l.iter.last));
+            let gap = self.bcx.ins().imul(pos, step);
+            let n = self.bcx.ins().iadd(first, gap);
+            let (word, wide) = encode_int_checked(self.bcx, n);
+            self.slow_if(wide, slow);
+            let next = self.bcx.ins().iadd_imm_s(pos, 1);
+            self.store(next, (cursor, l.iter.pos));
             self.bcx.ins().jump(done, &[barg(word)]);
             self.bcx.switch_to_block(slow);
         }

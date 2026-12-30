@@ -189,18 +189,18 @@ test "defer and spawn run the override or the default" {
     assert c.xs == [1, 1, 1, 1]
 }
 
-# ---- std defaults, on built-ins and on types that list nothing ----
+# ---- std defaults, on built-ins and on types that write no `eq` ----
 
-struct Free {
+struct Free(Eq) {
     n: int
 }
 
-struct FreeNe {
+struct FreeNe(Eq) {
     n: int
     fn ne(self, other: FreeNe) -> bool { return true }
 }
 
-struct FreeOther {
+struct FreeOther(Eq) {
     n: int
     fn ne(self) -> str { return "own" }
 }
@@ -217,7 +217,7 @@ fn empty_value(x: Sized) -> bool { return x.is_empty() }
 test "the std defaults follow the same rule" {
     assert [differ(1, 1), differ(1, 2), differ("a", "b"), differ([1], [1])] == [false, true, true, false]
     assert [differ(Free(1), Free(1)), differ(Free(1), Free(2))] == [false, true]
-    assert differ(FreeNe(1), FreeNe(1)), "`Eq` is free, so an own `ne` overrides with nothing listed"
+    assert differ(FreeNe(1), FreeNe(1)), "an own `ne` overrides the default of the listed `Eq`"
     assert [differ(FreeOther(1), FreeOther(1)), differ(FreeOther(1), FreeOther(2))] == [false, true]
     assert [empty(""), empty([1]), empty({"a": 1}), empty(Full())] == [true, false, false, false]
     assert [empty_value(""), empty_value([1]), empty_value(Full())] == [true, false, false]
@@ -238,7 +238,7 @@ struct Always[T: Sized](B) {
     fn a(self) -> int where T: Sized { return self.v.len() }
 }
 
-struct CondNe[T] {
+struct CondNe[T](Eq) {
     v: T
     fn ne(self, other: CondNe[T]) -> bool where T: Sized { return self.v.len() != other.v.len() }
 }

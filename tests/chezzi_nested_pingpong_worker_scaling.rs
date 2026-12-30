@@ -20,9 +20,9 @@
 //! (voluntary context switches). This avoids `tests/no_wall_clock_ratio_gates.rs`'s ban on dividing
 //! two wall-clock samples.
 //!
-//! **Deliberately its own target**, same reasoning as `chezzi_pingpong_worker_scaling.rs`: this
-//! fixture burns real wall time at the high worker count, which would destabilize timing gates
-//! sharing a target under `RUST_TEST_THREADS`.
+//! **Deliberately not in the `timing` program**, same reasoning as
+//! `chezzi_pingpong_worker_scaling.rs`: this fixture burns real wall time at the high worker count,
+//! which would destabilize timing gates sharing a program under `RUST_TEST_THREADS`.
 //!
 //! **Self-contained on purpose.** The pipeline gate copies only this file onto a checkout of base to
 //! prove the bug is not already fixed there, so it does not reach into `tests/support/` or reuse

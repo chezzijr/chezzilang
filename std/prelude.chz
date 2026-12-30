@@ -824,7 +824,7 @@ native fn _origin_of(e: Error) -> Location?
 
 # `Location` — where an error was first made one (`Error.origin`): the 1-based line and column and
 # the display path of the file. The runtime builds it.
-struct Location {
+struct Location(Eq, Stringable) {
     # 1-based source line
     line: int
     # 1-based source column
@@ -835,7 +835,7 @@ struct Location {
 
 # `RecvError` — what `Channel.recv` returns once the channel is closed and drained (Rust std
 # `mpsc::RecvError`, same message). Like `Range`, every module sees it with no import.
-struct RecvError(Error) {
+struct RecvError(Error, Eq, Stringable) {
     # the message `"receiving on a closed channel"`
     fn error(self) -> str {
         return "receiving on a closed channel"
@@ -844,7 +844,7 @@ struct RecvError(Error) {
 
 # `TrySendError` — why `Channel.try_send` did not send (Rust std `mpsc::TrySendError`, same
 # messages). Like `Range`, every module sees it with no import.
-enum TrySendError(Error) {
+enum TrySendError(Error, Eq, Stringable) {
     # The channel is at its bound, or a rendezvous channel has no receiver waiting.
     Full
     # The channel is closed, so no later send can succeed.
@@ -858,6 +858,10 @@ enum TrySendError(Error) {
         }
     }
 }
+
+# the runtime seam behind `Range.iter`: the values of a range with both bounds, with no frame per step.
+# The cursor reads `r` at each step, so it gets a range that nobody else holds.
+native fn _range_cursor(r: Range) -> Iterator[int]
 
 # `Range` — a range of ints as a value. `a..b`, `a..=b`, `..b`, `a..` and `..` build one, and
 # `.by(step)` sets a step (a negative step counts down). A range iterates any number of times, is
@@ -914,52 +918,32 @@ struct Range(Sized, Iterable[int], Contains[int], Hashable, Eq, Stringable) {
         return gap + self.step > 0 or (self.inclusive and gap + self.step == 0)
     }
 
-    # the values of the range, in order; a range with no start faults here
+    # The values of the range, in order. They are fixed here: a change of the range while a loop
+    # runs over it does not change the loop.
     fn iter(self) -> Iterator[int] {
-        if self.step == 0 {
+        if self.step == 0 or self.start == None or self.end == None {
+            return self._count_on()
+        }
+        return _range_cursor(Range(self.start, self.end, self.step, self.inclusive))
+    }
+
+    # The values of a range with no end: it stops only when the next one does not fit. A range with
+    # no start, or a step of 0, faults at the first value.
+    fn _count_on(self) -> Iterator[int] {
+        step := self.step
+        if step == 0 {
             panic("Range() step cannot be zero")
         }
-        cur := 0
         match self.start {
             ?s {
-                cur = s
+                cur := s
+                while true {
+                    yield cur
+                    cur = cur + step
+                }
             }
             None {
                 panic("a range with no start cannot be iterated")
-            }
-        }
-        match self.end {
-            ?e {
-                if self.step == 1 {
-                    # The common case with no method call per step: `cur < e` bounds `cur + 1`, so
-                    # the add cannot overflow.
-                    if self.inclusive {
-                        if cur <= e {
-                            yield cur
-                            while cur < e {
-                                cur = cur + 1
-                                yield cur
-                            }
-                        }
-                    } else {
-                        while cur < e {
-                            yield cur
-                            cur = cur + 1
-                        }
-                    }
-                } elif self._in(cur, e) {
-                    yield cur
-                    while self._has_next(cur, e) {
-                        cur = cur + self.step
-                        yield cur
-                    }
-                }
-            }
-            None {
-                while true {
-                    yield cur
-                    cur = cur + self.step
-                }
             }
         }
     }

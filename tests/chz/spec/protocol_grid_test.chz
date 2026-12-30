@@ -679,7 +679,7 @@ test "eq is free on a protocol value" {
     assert [Eq.eq(OwnEq(1), OwnEq(1)), Eq.eq(OwnEq(1), other=OwnEq(2)), eq_inside(h, h)] == [true, false, true]
 }
 
-struct OwnEq(P[int]) {
+struct OwnEq(P[int], Eq) {
     m: int
     fn get(self) -> int { return self.m }
     fn eq(self, other: OwnEq) -> bool { return self.m == other.m }

@@ -84,10 +84,9 @@ fn judge_samples_pass() {
     );
 }
 
-/// The gate must test the binary cargo just built. `.project/run-test.sh` builds into
-/// `~/.cache/chezzi-target-pipeline/<key>`, so the harness's default
-/// `./target/release/chezzi` is a stale, unrelated binary there - and in a fresh ticket
-/// worktree it is absent entirely. A non-zero exit and the string `exit 127` are therefore
+/// The harness must test the binary cargo just built. With another `CARGO_TARGET_DIR` its default
+/// `./target/release/chezzi` is a stale, unrelated binary - and in a fresh worktree it is
+/// absent entirely. A non-zero exit and the string `exit 127` are therefore
 /// facts BOTH branches produce, so neither can falsify this. The falsifying evidence is the
 /// PATH: `judge_case` builds its FAULT detail as `exit {r.code}: {first_line(r.stderr)}`
 /// and `main` prints that detail to stdout, so a harness that read CHEZZI_BIN names
@@ -111,7 +110,7 @@ fn judge_harness_honours_chezzi_bin() {
 /// The full sweep: the committed samples plus every `judge/lc/<problem>` solution against its
 /// Library Checker cases and checker. Off the default `cargo test` path: the first run clones the
 /// pinned Library Checker commit into `judge/vendor/` and builds the cases with g++. Run
-/// `cargo test --release --test judge -- --ignored`.
+/// `cargo test --release --test guards judge -- --ignored`.
 #[test]
 #[ignore]
 fn judge_full_sweep_heavy() {

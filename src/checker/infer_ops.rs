@@ -716,7 +716,14 @@ impl Checker {
         {
             self.report_const_fault(f, span);
         }
-        self.binary_result(op, l, r, lhs.span, rhs.span)
+        self.binary_result(
+            op,
+            l,
+            r,
+            lhs.span,
+            rhs.span,
+            Self::either_none_lit(lhs, rhs),
+        )
     }
 
     /// Report the first int fault in the constant expression `expr`, once per span, and note each
@@ -788,6 +795,8 @@ impl Checker {
     /// The type of `l OP r` for two inferred operand types; a bad pair reports at `lspan`. The one
     /// owner of the binary-operator typing rules: `infer_binary` calls it, and so does a compound
     /// assignment, because `x OP= v` is `x = x OP v` (owner rule U15).
+    ///
+    /// `none_lit`: one operand is a literal `None` ([`Self::either_none_lit`]).
     pub(super) fn binary_result(
         &mut self,
         op: BinaryOp,
@@ -795,6 +804,7 @@ impl Checker {
         r: Ty,
         lspan: Span,
         rspan: Span,
+        none_lit: bool,
     ) -> Ty {
         use BinaryOp::*;
         // TICKET-239: an operand that is a same-statement type variable (`?1 < ?2`) is read here.
@@ -930,7 +940,9 @@ impl Checker {
                     Ty::Unknown
                 }
             }
-            Lt | LtEq | Gt | GtEq | Eq | NotEq | In => self.compare_pair(op, &l, &r, lspan, rspan),
+            Lt | LtEq | Gt | GtEq | Eq | NotEq | In => {
+                self.compare_pair(op, &l, &r, lspan, rspan, none_lit)
+            }
             // Bitwise/shift ops are int-only (gap #13), EXCEPT `| & ^` also do set algebra
             // (gap #3): union / intersection / symmetric-difference on two `set[T]`. Shifts
             // (`<< >>`) stay strictly int-only.
@@ -962,6 +974,11 @@ impl Checker {
         }
     }
 
+    /// Whether `lhs == rhs` compares with a literal `None`.
+    fn either_none_lit(lhs: &Expr, rhs: &Expr) -> bool {
+        Self::is_none_lit(lhs) || Self::is_none_lit(rhs)
+    }
+
     /// A Python-style chained comparison (`a < b <= c`, TICKET-077): infers each operand exactly
     /// once, then judges every adjacent pair through [`Self::binary_result`], as one `a < b`. Per DEC-034, the
     /// expected-type hint is re-installed before EVERY operand, uniformly, exactly as
@@ -980,7 +997,9 @@ impl Checker {
             // `binary_result` gives `bool`, or `Unknown` once it reported an operand of unknown type:
             // the next pair reads that same operand.
             let (l, r) = (tys[i].clone(), tys[i + 1].clone());
-            let t = self.binary_result(ops[i], l, r, operands[i].span, operands[i + 1].span);
+            let (lhs, rhs) = (&operands[i], &operands[i + 1]);
+            let none_lit = Self::either_none_lit(lhs, rhs);
+            let t = self.binary_result(ops[i], l, r, lhs.span, rhs.span, none_lit);
             if t.is_unknown() {
                 break;
             }
@@ -1002,6 +1021,7 @@ impl Checker {
         r: &Ty,
         lspan: Span,
         rspan: Span,
+        none_lit: bool,
     ) -> Ty {
         use BinaryOp::*;
         let either_unknown = l.is_unknown() || r.is_unknown();
@@ -1098,7 +1118,9 @@ impl Checker {
                 // `n == m` plus co-inhabitable args is NOT identical args — `may_be_equal`'s int/float
                 // and bytes/bytearray cross arms recurse in, so a left-only gate would give
                 // `Box(1) == Box(1.0)` and its mirror different verdicts off one hook (W7-41 trap 2).
+                // A literal `None` only asks if a value is there, so no payload `eq` runs.
                 if !either_unknown
+                    && !none_lit
                     && let Some(why) = self
                         .eq_bounds_unsatisfied(&l)
                         .or_else(|| self.eq_bounds_unsatisfied(&r))

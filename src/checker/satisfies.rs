@@ -358,7 +358,7 @@ impl Checker {
             return Ok(Grant::no_intrinsic_method());
         }
         // A USER struct/enum satisfies P only when its declaration lists P (exact name + args),
-        // or it is free `Eq`/`Stringable`, or P is a pure bundle its parts satisfy (above).
+        // or a protocol that brings `Eq`/`Stringable`, or P is a pure bundle its parts satisfy (above).
         if let Some(verdict) = self.user_nominal_satisfies(ty, &want_key, args, pinfo) {
             // A value of a protocol is a value of each parent (a call of the parent's method, an
             // `Iterator[T]` slot), so this instantiation meets the parents too.
@@ -586,7 +586,12 @@ impl Checker {
             // Rust's derive rule for the element-derived protocols: `Box[X]` meets P only when
             // `X` does (a concrete `Box[Pt]` is not `Comparable` when `Pt` is not). An abstract
             // argument (`Box[T]` inside its own declaration) defers.
-            if is_element_derived(want) {
+            // A written `eq` or `str` needs nothing of its arguments but its own `where`: the walk
+            // behind `==` ends at it too.
+            let written = [Hook::Eq, Hook::Str].iter().any(|h| {
+                h.protocol() == want && methods.is_some_and(|m| m.contains_key(h.method()))
+            });
+            if is_element_derived(want) && !written {
                 for targ in targs {
                     if matches!(targ, Ty::Unknown) {
                         continue;
@@ -602,29 +607,23 @@ impl Checker {
             }
             return Some(Ok(Grant::no_intrinsic_method()));
         }
-        // Free conformance: every struct/enum is `Eq` and `Stringable` with nothing listed; it
-        // lists one only to write its own hook.
-        if want == "Eq" {
-            // The free grant still revokes when the structural `==` walk reaches a declared `eq`
-            // whose `where` bound fails: `==` on the field would fault at runtime. A generic
-            // owner still being checked (`X[T]`, its argument a rigid param) defers.
-            if !targs.iter().any(|t| matches!(t, Ty::Param(_)))
-                && let Some(why) = self.eq_bounds_unsatisfied(ty)
-            {
-                return Some(Err(format!("type {ty} does not satisfy Eq ({why})")));
-            }
-            return Some(Ok(Grant::no_intrinsic_method()));
-        }
-        if want == "Stringable" {
-            // The display hook is free too, so an explicit `Stringable` slot must revoke when the
-            // instantiation cannot run a CONDITIONAL `str` (the same rule as Eq's `eq`). A generic
-            // owner's rigid argument defers, as in the Eq branch above.
-            if !targs.iter().any(|t| matches!(t, Ty::Param(_)))
-                && let Err(HookMiss::Bound(why)) = self.hook_verdict(ty, Hook::Str)
-            {
-                return Some(Err(format!(
-                    "type {ty} does not satisfy Stringable ({why})"
-                )));
+        // `Eq` or `Stringable` through a listed protocol that builds on it (`Hashable`), which asks no
+        // method: the walk over the members answers.
+        if matches!(want, "Eq" | "Stringable") && self.lists_protocol(ty, want) {
+            // The grant still revokes when the `==` walk reaches a member it may not compare, or
+            // when a conditional `str` fails this instantiation. A generic owner still being
+            // checked (`X[T]`, its argument a rigid param) defers.
+            if !targs.iter().any(|t| matches!(t, Ty::Param(_))) {
+                let miss = if want == "Eq" {
+                    self.eq_bounds_unsatisfied(ty)
+                } else if let Err(HookMiss::Bound(why)) = self.hook_verdict(ty, Hook::Str) {
+                    Some(why)
+                } else {
+                    None
+                };
+                if let Some(why) = miss {
+                    return Some(Err(format!("type {ty} does not satisfy {want} ({why})")));
+                }
             }
             return Some(Ok(Grant::no_intrinsic_method()));
         }
@@ -799,22 +798,17 @@ impl Checker {
                 Ok(Grant::no_intrinsic_method())
             }
         };
-        // Free conformance for every struct, native or user: `Eq`/`Stringable` with nothing
-        // listed. A field-backed native struct (`Match`, `FileInfo`) is compared by
-        // the runtime's structural `==` and displayed like any struct, so its empty list must not
-        // revoke the hand row; a USER struct reached this far was refused above.
-        if matches!(want, "Eq" | "Stringable")
-            && matches!(ty.scalar(), Ty::Struct(..))
-            && Self::has_intrinsic_row(want, ty)
-        {
-            return self.grant_intrinsic(want, ty);
-        }
         if self.builtin_has_decl_list(ty) {
             let targs = own_type_args(ty);
             let Some(name) = self.builtin_decl_name(ty) else {
                 return Err(format!("type {ty} does not satisfy {protocol_display}"));
             };
             let Some(info) = self.struct_shape(name) else {
+                // `std.prelude` checks its own structs before these tables exist: ask the rows that
+                // the build generates from the same lists.
+                if Self::has_intrinsic_row(want, ty) {
+                    return self.grant_intrinsic(want, ty);
+                }
                 return Err(format!("type {ty} does not satisfy {protocol_display}"));
             };
             if self.lists_bound(&info.listed, &info.type_params, &targs, want, args) {
@@ -906,7 +900,7 @@ fn arg_matches(listed: &Ty, required: &Ty, join: impl Fn(&Ty, &Ty) -> bool) -> b
 /// (`List[int]` is `Iterable[int]` though `int` is not iterable). A blanket derive would make
 /// `Heap[T](Sized, Iterable[T])` unsatisfiable for `Heap[int]` and `List[int]` non-iterable.
 fn is_element_derived(protocol: &str) -> bool {
-    matches!(protocol, "Comparable" | "Eq" | "Hashable")
+    matches!(protocol, "Comparable" | "Eq" | "Hashable" | "Stringable")
 }
 
 /// The element types an element-derived protocol is derived from: `List`/`Set`/`T?` yield one,
@@ -1008,11 +1002,17 @@ pub(super) fn listings_text(protocol: &str, all: &[Vec<Ty>]) -> String {
 /// The nominal rejection of a user type that does not list `want`: the reason and the fix (as Rust
 /// names the missing `impl P for T`).
 fn missing_list_text(ty: &Ty, key: &str, want: &str, is_enum: bool) -> String {
+    let proto = crate::base::words::bare_display(want);
+    format!(
+        "type {ty} does not satisfy {proto} ({})",
+        add_listing_text(key, want, is_enum)
+    )
+}
+
+/// `P does not list Eq; add it: `struct P(Eq)``: the fix for a type that lacks a listing.
+pub(super) fn add_listing_text(key: &str, want: &str, is_enum: bool) -> String {
     let name = crate::base::words::bare_display(key);
     let proto = crate::base::words::bare_display(want);
     let kw = if is_enum { "enum" } else { "struct" };
-    format!(
-        "type {ty} does not satisfy {proto} \
-         ({name} does not list {proto}; add it: `{kw} {name}({proto})`)"
-    )
+    format!("{name} does not list {proto}; add it: `{kw} {name}({proto})`")
 }

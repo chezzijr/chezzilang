@@ -2,9 +2,10 @@
 # conversions from and to `std.json`. (No tests of its own; `chezzi test` ignores it.)
 
 import std.json
+import Eq from std.cmp
 
 # A decoded JSON value.
-enum Value {
+enum Value(Eq) {
     # JSON null.
     Null
     # JSON boolean.

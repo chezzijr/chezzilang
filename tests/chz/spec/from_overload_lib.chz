@@ -5,6 +5,7 @@
 # needs no import to call them.
 
 import From from std.convert
+import Eq from std.cmp
 
 struct Temp(From[int], From[float]) {
     c: int
@@ -16,7 +17,7 @@ struct Temp(From[int], From[float]) {
     }
 }
 
-enum Level(From[int], From[str]) {
+enum Level(From[int], From[str], Eq) {
     Low
     High
     fn from(x: int) -> Level {

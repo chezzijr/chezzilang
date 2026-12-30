@@ -1,0 +1,169 @@
+# tests/chz/spec/child_fault_past_inner_recover_test.chz -- a child's fault ends its `parallel` block, and
+# the nearest `recover` OUTSIDE that block catches it, wherever the block's owner is at that moment. A
+# `recover` inside the block is in the cancelled scope: it neither catches the fault nor hides the outer
+# one (docs/reference/concurrency/04-cancel.md).
+# Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
+
+# Faults once the owner says where it is.
+fn boom(at: Channel[int]) {
+    _ := at.recv()
+    panic("child")
+}
+
+fn forever() {
+    _ := Channel[int]().recv()
+}
+
+fn nap(at: Channel[int]) {
+    at.send(0)
+    forever()
+}
+
+fn text(r: !) -> str {
+    return match r {
+        ?_: "ok"
+        !e: e.error()
+    }
+}
+
+test "the owner waits in an inner recover block" {
+    at := Channel[int]()
+    after := false
+    r := recover {
+        parallel {
+            spawn boom(at)
+            _ := recover {
+                nap(at)
+            }
+            after = true
+        }
+    }
+    assert text(r) == "child"
+    assert not after
+}
+
+test "the owner waits in two inner recovers, in a callee" {
+    at := Channel[int]()
+    after := false
+    inner := fn() {
+        _ := recover {
+            _ := recover: nap(at)
+            after = true
+        }
+        after = true
+    }
+    r := recover {
+        parallel {
+            spawn boom(at)
+            inner()
+        }
+    }
+    assert text(r) == "child"
+    assert not after
+}
+
+test "the owner waits in an inner recover inside a sort comparator" {
+    at := Channel[int]()
+    r := recover {
+        parallel {
+            spawn boom(at)
+            _ := [3, 1, 2].map(fn(x: int) -> int {
+                _ := recover: nap(at)
+                return x
+            })
+        }
+    }
+    assert text(r) == "child"
+}
+
+test "the owner loops with no wait in an inner recover" {
+    at := Channel[int]()
+    r := recover {
+        parallel {
+            spawn boom(at)
+            _ := recover {
+                at.send(0)
+                while true {}
+            }
+        }
+    }
+    assert text(r) == "child"
+}
+
+test "a recover between two blocks catches only the inner block's child" {
+    at := Channel[int]()
+    seen: List[str] = []
+    r := recover {
+        parallel {
+            q := recover {
+                parallel {
+                    spawn boom(at)
+                    _ := recover: nap(at)
+                }
+            }
+            seen.push(text(q))
+        }
+    }
+    assert text(r) == "ok"
+    assert seen == ["child"]
+}
+
+test "the outer block's child passes the recover around the inner block" {
+    at := Channel[int]()
+    after := false
+    r := recover {
+        parallel {
+            spawn boom(at)
+            _ := recover {
+                parallel {
+                    spawn forever()
+                    _ := recover: nap(at)
+                }
+            }
+            after = true
+        }
+    }
+    assert text(r) == "child"
+    assert not after
+}
+
+test "the defers on the way run, and a recover in one catches its own fault" {
+    at := Channel[int]()
+    seen: List[str] = []
+    r := recover {
+        defer seen.push("outer")
+        parallel {
+            spawn boom(at)
+            defer {
+                own := recover: panic("cleanup")
+                seen.push(text(own))
+            }
+            _ := recover {
+                defer seen.push("inner")
+                nap(at)
+            }
+        }
+    }
+    assert text(r) == "child"
+    assert seen == ["inner", "cleanup", "outer"]
+}
+
+test "a caught child fault leaves later recovers working" {
+    at := Channel[int]()
+    for _ in 0..3 {
+        r := recover {
+            parallel {
+                spawn boom(at)
+                _ := recover: nap(at)
+            }
+        }
+        assert text(r) == "child"
+        own := recover {
+            parallel {
+                q := recover: panic("mine")
+                assert text(q) == "mine"
+            }
+        }
+        assert text(own) == "ok"
+    }
+}

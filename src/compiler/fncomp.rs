@@ -297,6 +297,7 @@ impl FnComp {
             | other @ Op::JsonDecode(_)
             | other @ Op::Json(_)
             | other @ Op::ErrorOrigin
+            | other @ Op::RangeCursor
             | other @ Op::NewList(_)
             | other @ Op::NewTuple(_)
             | other @ Op::NewMap(_)
@@ -438,6 +439,7 @@ impl FnComp {
             | other @ Op::JsonDecode(_)
             | other @ Op::Json(_)
             | other @ Op::ErrorOrigin
+            | other @ Op::RangeCursor
             | other @ Op::NewList(_)
             | other @ Op::NewTuple(_)
             | other @ Op::NewMap(_)

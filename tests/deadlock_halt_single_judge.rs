@@ -5,13 +5,8 @@
 
 use std::process::Command;
 
-#[path = "support/child_end.rs"]
-mod child_end;
-#[path = "support/spread.rs"]
-mod spread;
-
-use child_end::end_within;
-use spread::spread_cells;
+use crate::support::child_end::end_within;
+use crate::support::spread::spread_cells;
 
 /// The one deadlock header (plan 2026-11-17): every task of the run is blocked. Every row of this
 /// file ends with every task asleep (Go twin: fatal `all goroutines are asleep`); the report's
@@ -47,53 +42,43 @@ main()
 /// runs), load 2.3-3.3: serial batches of 300 gave 2, 1 and 5 bad runs; four concurrent streams of
 /// 300 gave 3, 5, 2 and 3; this test at 4 x 600 gave 18, 14 and 20 of 2400 in three sessions. That
 /// is 52 of 7200, 0.72% (the release binary is 12-17%). At 0.72%, 3000 runs all pass on base with
-/// probability 4e-10; at 0.54%, the low end of that sample's 95% interval, 9e-8. Four streams keep
-/// the wall time near 75 s and did not lower the rate.
-const STREAMS: usize = 4;
-const RUNS_PER_STREAM: usize = 750;
+/// probability 4e-10; at 0.54%, the low end of that sample's 95% interval, 9e-8. Each stream is a test
+/// of its own, so 8 streams of 375 are those 3000 runs. Streams at the same time did not lower the
+/// rate.
+const RUNS_PER_STREAM: usize = 375;
+
+grid_tests!(STREAMS in deadlock_on_a_held_guard_ends_the_run_at_the_first_party_site: [s1, s2, s3, s4, s5, s6, s7, s8] => crate::deadlock_halt_single_judge::assert_stream);
 
 #[test]
-fn deadlock_on_a_held_guard_ends_the_run_at_the_first_party_site() {
-    let dir = std::env::temp_dir().join(format!("chz-ticket223-{}", std::process::id()));
+fn the_streams_make_3000_runs() {
+    assert_eq!(STREAMS.len() * RUNS_PER_STREAM, 3000);
+}
+
+fn assert_stream(stream: &str) {
+    let dir = std::env::temp_dir().join(format!("chz-ticket223-{stream}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create fixture dir");
     let path = dir.join("G.chz");
     std::fs::write(&path, SRC).expect("write fixture");
-    let runs = STREAMS * RUNS_PER_STREAM;
     let mut bad = Vec::new();
-    std::thread::scope(|s| {
-        let streams: Vec<_> = (0..STREAMS)
-            .map(|k| {
-                let path = &path;
-                s.spawn(move || {
-                    let mut bad = Vec::new();
-                    for i in 0..RUNS_PER_STREAM {
-                        let run = k * RUNS_PER_STREAM + i;
-                        let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
-                            .arg("run")
-                            .arg(path)
-                            .env("CHEZZI_THREADS", "1")
-                            .output()
-                            .expect("run chezzi");
-                        let stdout = String::from_utf8_lossy(&out.stdout);
-                        let stderr = String::from_utf8_lossy(&out.stderr);
-                        if stdout.contains("main: past the guard")
-                            || !stderr.contains("G.chz:16:5")
-                            || !stderr.contains(HEADER)
-                        {
-                            bad.push(format!("run {run}: stdout {stdout:?}"));
-                        }
-                    }
-                    bad
-                })
-            })
-            .collect();
-        for h in streams {
-            bad.extend(h.join().expect("repro stream panicked"));
+    for run in 0..RUNS_PER_STREAM {
+        let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+            .arg("run")
+            .arg(&path)
+            .env("CHEZZI_THREADS", "1")
+            .output()
+            .expect("run chezzi");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if stdout.contains("main: past the guard")
+            || !stderr.contains("G.chz:16:5")
+            || !stderr.contains(HEADER)
+        {
+            bad.push(format!("run {run}: stdout {stdout:?}"));
         }
-    });
+    }
     assert!(
         bad.is_empty(),
-        "deadlock verdict did not end the run at main's site in {} of {runs} runs; first: {}",
+        "deadlock verdict did not end the run at main's site in {} of {RUNS_PER_STREAM} runs; first: {}",
         bad.len(),
         bad[0]
     );

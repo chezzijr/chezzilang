@@ -1,9 +1,11 @@
 # `eq` and `str` with the protocol requirement's exact parameter TYPES are the `==` and display
-# hooks without listing Eq / Stringable. Parameter NAMES are surface-only (labels): a method that
-# names its operand `o` is the hook. A wrong shape stays an ordinary method: `==` is structural,
-# display is the default. No `import Eq` / `import Stringable` appears in this file.
+# hooks of a type that lists Eq / Stringable. Parameter NAMES are surface-only (labels): a method
+# that names its operand `o` is the hook. An `eq` of another shape stays an ordinary method.
 
-struct P {
+import Eq, Hashable from std.cmp
+import Stringable from std.string
+
+struct P(Eq, Stringable) {
     n: int
     fn eq(self, o: P) -> bool {
         return true
@@ -17,7 +19,7 @@ assert P(1) == P(2)
 assert "{P(1)}" == "P!"
 assert "{([P(1)])}" == "[P!]"
 
-enum E {
+enum E(Eq, Stringable) {
     A
     B
     fn eq(self, x: E) -> bool {
@@ -31,7 +33,7 @@ enum E {
 assert E.A == E.B
 assert "{E.A}" == "E!"
 
-struct Box[T] {
+struct Box[T](Eq, Stringable) {
     v: T
     fn eq(self, o: Box[T]) -> bool {
         return true
@@ -44,9 +46,12 @@ struct Box[T] {
 assert Box(1) == Box(2)
 assert "{Box(3)}" == "box 3"
 
-# A wrong arity is not the hook: `==` stays structural and display stays the default.
-struct W {
+# A wrong arity is not the hook: `==` (through `Hashable`) compares the fields.
+struct W(Hashable) {
     n: int
+    fn hash(self) -> int {
+        return self.n
+    }
     fn eq(self, other: W, extra: int) -> bool {
         return true
     }
@@ -55,7 +60,7 @@ struct W {
 assert W(1) != W(2)
 assert "{W(1)}" == "W(n=1)"
 
-test "free eq and str are hooks without listing" {
+test "eq and str are hooks whatever the operand is called" {
     assert P(1) == P(2)
     assert E.A == E.B
     assert Box(1) == Box(2)

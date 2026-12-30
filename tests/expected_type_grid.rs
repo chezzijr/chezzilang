@@ -25,10 +25,7 @@
 //! 10. `coalesce_right_grid` — the right side of `??` takes the type of the left side's payload, for
 //!     a `T?` and a `T!E` left side.
 
-#[path = "support/grid_cell.rs"]
-mod grid_cell;
-
-use grid_cell::{Cell, Expect, run_grid};
+use crate::support::grid_cell::{Cell, Expect, run_grid};
 
 fn main_only(name: String, src: String, expect: Expect) -> Cell {
     Cell {
