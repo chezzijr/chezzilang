@@ -210,6 +210,11 @@ fn from_overload_declaration_grid() {
             "method 'from' is already defined",
         ),
         (
+            "a fallible from in a type that lists From",
+            format!("import From from std.convert\nstruct Rat(From[int], From[str]) {{\n    n: int\n{to_int}    fn from(x: str) -> Rat!str {{\n        return ?Rat(0)\n    }}\n}}\n"),
+            "an overloaded from returns Self, found Rat!str; a fallible conversion is try_from",
+        ),
+        (
             "a try_from returning Self",
             rat("    fn try_from(x: int) -> Rat {\n        return Rat(x)\n    }\n    fn try_from(x: str) -> Rat!str {\n        return Rat(0)\n    }\n"),
             "an overloaded try_from returns Self!E, found Rat",

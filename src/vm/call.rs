@@ -932,7 +932,8 @@ impl Vm {
                             .find(|(k, _)| !order.iter().any(|f| f.as_str() == k.as_ref()))
                         {
                             return Err(format!(
-                                "internal: native struct '{name}' has no layout field '{k}'"
+                                "internal: native struct '{}' has no layout field '{k}'",
+                                crate::base::words::bare_display(&name)
                             ));
                         }
                         order
@@ -944,7 +945,8 @@ impl Vm {
                                     .map(|(_, v)| *v)
                                     .ok_or_else(|| {
                                         format!(
-                                            "internal: native struct '{name}' has no field '{fname}'"
+                                            "internal: native struct '{}' has no field '{fname}'",
+                                            crate::base::words::bare_display(&name)
                                         )
                                     })
                             })

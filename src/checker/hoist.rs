@@ -1666,8 +1666,9 @@ impl Checker {
             self.error(
                 span,
                 format!(
-                    "struct '{name}' is recursively defined and cannot be C-marshallable in extern \
-                     fn '{fn_name}'"
+                    "struct '{}' is recursively defined and cannot be C-marshallable in extern \
+                     fn '{fn_name}'",
+                    crate::base::words::bare_display(name)
                 ),
             );
             return false;
@@ -1715,9 +1716,10 @@ impl Checker {
                 self.error(
                     span,
                     format!(
-                        "struct '{name}' field '{fname}' of type '{fty}' is not C-marshallable \
+                        "struct '{}' field '{fname}' of type '{fty}' is not C-marshallable \
                          (extern struct fields must be C scalars or C-marshallable structs; str \
-                         fields are not supported) in extern fn '{fn_name}'"
+                         fields are not supported) in extern fn '{fn_name}'",
+                        crate::base::words::bare_display(name)
                     ),
                 );
             }

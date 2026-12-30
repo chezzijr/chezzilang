@@ -1393,18 +1393,25 @@ impl Checker {
                 }
             }
         }
-        // A trailing run of callee-filled slots is what a short call encodes.
-        while matches!(out.last(), Some(None)) {
-            out.pop();
-        }
-        // Anything still unfilled sits BEFORE a supplied argument, which a short call cannot
-        // express: it pushes fewer values, it cannot leave a gap.
+        // A short call omits a suffix, and the callee's prologue fills all of it. So the call ends
+        // before its first callee-filled slot, unless the caller wrote a later argument: the call
+        // pushes fewer values, it cannot leave a gap.
         if let Some(i) = out.iter().position(Option::is_none) {
-            let later = (i + 1..out.len())
-                .find(|&j| out[j].is_some())
-                .map(slot_name)
-                .unwrap_or_default();
             let p = slot_name(i);
+            // Every call site supplies the pack. It is empty here: a positional argument fills the
+            // slots before it first.
+            if let Some(v) = variadic.filter(|&v| v > i) {
+                let msg = format!(
+                    "the default for '{p}' is filled by the callee and cannot be left out before the variadic parameter '{}' — pass '{p}' explicitly",
+                    slot_name(v)
+                );
+                return Err((msg, span));
+            }
+            let later = (i + 1..out.len()).find(|&j| matches!(out[j], Some(ArgFill::Arg(_))));
+            let Some(later) = later.map(slot_name) else {
+                out.truncate(i);
+                return Ok(Some(out.into_iter().flatten().collect()));
+            };
             return Err((
                 format!(
                     "the default for '{p}' is filled by the callee and can only be omitted from the END of a call, but '{later}' is supplied after it — pass '{p}' explicitly"

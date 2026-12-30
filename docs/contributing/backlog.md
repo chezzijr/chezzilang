@@ -31,17 +31,9 @@ comment on generics or carriers are the rules of a finished design: `git log -- 
 - **W12-23 (P3, scheduler):** debug binary only: the 10k-fiber D3 program runs past 120 s at `CHEZZI_THREADS` = nproc while other
   builds use the box (0.3 s at 8 workers). The release binary takes 0.17 s beside 20 CPU hogs, and a 4-core `CPUQuota` did not
   stall it, so the trigger is contention on the whole box. Probable cause, not measured: a wait that spins instead of parking.
-- **Wrong protocol in an overload error (P3, checker):** a `from` overload that returns `R!str` says `a fallible conversion is read`,
-  not `is try_from`. `src/checker/from_overload.rs` takes the first protocol by name whose method returns a `T!`.
-- **A default blamed on a parameter that nobody passed (P3, checker):** with `fn f[T](a: T, xs: List[T] = mkq(), k: int = 9)`,
-  `f(1)` is `the default for 'xs' … but 'k' is supplied after it`. The literal default of `k` is filled at the call site, so it
-  counts as supplied (`src/checker/expr.rs`).
 - **W8-19 (P2, std):** no `path.abs` and no `path.rel`. Helpers for `T?` are declined.
 - **`std.http` (P2):** `serve` has no limit on open connections.
 - **`CHEZZI_GC_STRESS=1` (tests):** some files of `tests/chz` ran into the time limit in 2026-10. Not re-measured.
-- **Raw key in an error (P3, checker):** a struct in an `extern` signature that is not C-marshallable is printed as
-  `struct 'main::RR' is recursively defined`, not `struct 'RR'` (`src/checker/hoist.rs`); a few other defensive errors print the
-  key too. Fix: wrap each in `bare_display(...)` (`crate::base::words`).
 
 From the special-case audit, run again on 2026-12-29 ([rules](special-cases.md)):
 
