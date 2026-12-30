@@ -969,14 +969,10 @@ fn same[T: Eq](a: T, b: T) -> bool {
     );
     // A SATISFYING instantiation still works — the rule is conditional conformance, not a ban.
     entry_ok(&format!("{COND}print(same(Box(1), Box(2)))\n"));
-    // NOMINAL derive rule: `Plain[X]` is `Eq` only when `X` is, even though `Plain`'s own `eq`
-    // ignores the field. `Box[Tag]` is not `Eq`, so `Plain[Box[Tag]]` is not either.
-    entry_rejects(
-        &format!(
-            "{COND}struct Plain[T](Eq) {{\n    v: T\n    fn eq(self, other: Self) -> bool {{\n        return true\n    }}\n}}\nprint(same(Plain(Box(Tag(1))), Plain(Box(Tag(2)))))\n"
-        ),
-        "does not satisfy Eq",
-    );
+    // An `eq` with no `where` asks nothing of the arguments, as Rust's `impl<T> PartialEq for Plain<T>`.
+    entry_ok(&format!(
+        "{COND}struct Plain[T](Eq) {{\n    v: T\n    fn eq(self, other: Self) -> bool {{\n        return true\n    }}\n}}\nprint(same(Plain(Box(Tag(1))), Plain(Box(Tag(2)))))\n"
+    ));
 }
 
 /// The `where T: Eq` bound check hops OUT of the structural walk (`satisfies` → the walk →

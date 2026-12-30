@@ -100,7 +100,8 @@ already, and `origin` needs no import. `!=` never calls your `ne`: it negates `e
 - A built-in type satisfies only the std protocols that its declaration lists, and has their methods. It never satisfies a
   protocol of yours: `a built-in type satisfies only the std protocols it lists`.
 - A generic `struct Box[T](P)` satisfies `Comparable`, `Eq`, `Hashable` and `Stringable` for `Box[X]` only when `X`
-  does. With a `str` of its own, it is `Stringable` for every `X`.
+  does. With an `eq` of its own it is `Eq` for every `X` that meets the `where` of that `eq`. An own `str` does the same for
+  `Stringable`.
 
 **Where the std protocols live.** A bound, a list or a type names a std protocol after an import. Without it:
 `unknown name 'Add'`. Operators and `for` need no import. `Any` and `Error` are global.

@@ -138,3 +138,37 @@ test "a recursive type" {
 test "a literal None needs no Eq" {
     assert absent[int](None) and not absent(?1)
 }
+
+struct Plain {
+    x: int
+}
+
+struct OwnBox[T](Eq) {
+    v: T
+
+    fn eq(self, other: OwnBox[T]) -> bool {
+        return true
+    }
+}
+
+enum OwnOpt[T](Eq) {
+    No
+    Yes(T)
+
+    fn eq(self, other: OwnOpt[T]) -> bool {
+        return true
+    }
+}
+
+struct Holder(Eq) {
+    b: OwnBox[Plain]
+    o: OwnOpt[Plain]
+}
+
+test "a written eq asks nothing of the type arguments" {
+    a := OwnBox(Plain(1))
+    b := OwnBox(Plain(2))
+    assert a == b and same(a, b) and same([a], [b]) and same(?a, ?b)
+    assert same(OwnOpt.Yes(Plain(1)), OwnOpt[Plain].No)
+    assert same(Holder(a, OwnOpt.Yes(Plain(1))), Holder(b, OwnOpt[Plain].No))
+}

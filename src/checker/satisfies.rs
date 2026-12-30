@@ -586,9 +586,12 @@ impl Checker {
             // Rust's derive rule for the element-derived protocols: `Box[X]` meets P only when
             // `X` does (a concrete `Box[Pt]` is not `Comparable` when `Pt` is not). An abstract
             // argument (`Box[T]` inside its own declaration) defers.
-            // A written `str` needs nothing of its arguments but its own `where`.
-            let own_str = want == "Stringable" && methods.is_some_and(|m| m.contains_key("str"));
-            if is_element_derived(want) && !own_str {
+            // A written `eq` or `str` needs nothing of its arguments but its own `where`: the walk
+            // behind `==` ends at it too.
+            let written = [Hook::Eq, Hook::Str].iter().any(|h| {
+                h.protocol() == want && methods.is_some_and(|m| m.contains_key(h.method()))
+            });
+            if is_element_derived(want) && !written {
                 for targ in targs {
                     if matches!(targ, Ty::Unknown) {
                         continue;
