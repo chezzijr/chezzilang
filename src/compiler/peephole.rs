@@ -91,6 +91,7 @@ fn bin_kind(op: &Op) -> Option<BinKind> {
         | Op::JsonDecode(_)
         | Op::Json(_)
         | Op::ErrorOrigin
+        | Op::RangeCursor
         | Op::NewList(_)
         | Op::NewTuple(_)
         | Op::NewMap(_)
@@ -212,6 +213,7 @@ fn jump_target_mut(op: &mut Op) -> Option<&mut usize> {
         | Op::JsonDecode(_)
         | Op::Json(_)
         | Op::ErrorOrigin
+        | Op::RangeCursor
         | Op::NewList(_)
         | Op::NewTuple(_)
         | Op::NewMap(_)
@@ -338,6 +340,7 @@ fn try_fold_tail(out: &[Op]) -> Option<Fold> {
             | Op::JsonDecode(_)
             | Op::Json(_)
             | Op::ErrorOrigin
+            | Op::RangeCursor
             | Op::NewList(_)
             | Op::NewTuple(_)
             | Op::NewMap(_)

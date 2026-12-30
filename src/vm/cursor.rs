@@ -160,6 +160,20 @@ impl Vm {
         })))
     }
 
+    /// `Op::RangeCursor`: a cursor over the values of the `Range` `r`, which `Range.iter`
+    /// (`std/prelude.chz`) gives only with both bounds and a step.
+    pub(super) fn range_cursor(&mut self, r: Value, span: Span) -> Result<Value, RuntimeError> {
+        let Some((start, count)) = self.as_range(r).and_then(|parts| parts.counted()) else {
+            return Err(self.err("a range with no bounds has no cursor".to_string(), span));
+        };
+        Ok(Value::obj(self.heap.alloc(Obj::Iter {
+            src: r.as_gcref(),
+            pos: RCell::new(0),
+            last: RCell::new(start as u64),
+            limit: count,
+        })))
+    }
+
     /// The channel that `v`, a cursor over one, receives from.
     pub(super) fn cursor_channel(&self, v: Value) -> Option<Value> {
         let Obj::Iter { src, .. } = self.heap.get(v.as_obj()?) else {
@@ -173,7 +187,8 @@ impl Vm {
     /// - a list or `bytearray` gives the items it holds now, up to its length at the start;
     /// - a map gives `(key, value)` and a set its elements, each entry it had at the start that is
     ///   not removed yet, once;
-    /// - a `str` gives its characters and a `bytes` its ints.
+    /// - a `str` gives its characters and a `bytes` its ints;
+    /// - a `Range` gives the values it held when the cursor was made ([`Vm::range_cursor`]).
     ///
     /// M3.0a: each read checks the bound it uses, so a racing step or change can repeat or skip an
     /// item, as in Go, and nothing worse.
@@ -220,11 +235,21 @@ impl Vm {
             },
             Obj::Map(_) | Obj::Set(_) => None,
             Obj::Channel(_) => return Step::Recv(Value::obj(*src)),
+            Obj::Struct { fields, .. } => {
+                let step = fields.get(2).and_then(|s| self.int_val(s));
+                let Some(step) = step.filter(|_| live) else {
+                    pos.set(ITER_DONE);
+                    return Step::End;
+                };
+                pos.set(at + 1);
+                // `at < limit`, so the value is inside the bounds: a wrapped product and sum give it.
+                let v = (last.get() as i64).wrapping_add((at as i64).wrapping_mul(step));
+                return Step::Item(self.make_int(v));
+            }
             Obj::BigInt(_)
             | Obj::FloatBox(_)
             | Obj::Iter { .. }
             | Obj::Tuple(_)
-            | Obj::Struct { .. }
             | Obj::Enum { .. }
             | Obj::Cell(_)
             | Obj::Func { .. }

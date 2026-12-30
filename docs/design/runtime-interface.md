@@ -91,7 +91,7 @@ it. The 2x rule decides a move too: a row that says "moves" is measured before t
 
 Two std modules have native functions with no `MEMBERS` row. `std.json` (`_parse`, `_stringify`, `_escape`, `_encode`, `_nested`)
 compiles to its own op: **stays**, it builds and walks heap values, one call per text. The functions of `std/prelude.chz`
-(`print`, `ord`, `chr`, `panic`, `_origin_of`) are the language itself: **stays**.
+(`print`, `ord`, `chr`, `panic`, `_origin_of`, `_range_cursor`) are the language itself: **stays**.
 
 ## 4. Every native type
 

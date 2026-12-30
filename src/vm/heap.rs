@@ -182,15 +182,17 @@ pub enum Obj {
     /// A cursor: what `.iter()` gives, behind the type `Iterator[T]`. It holds the collection and a
     /// place in it, and reads each item when it is asked for ([`Vm::cursor_step`]): no copy.
     Iter {
-        /// The list, map, set, `str`, `bytes`, `bytearray` or channel.
+        /// The list, map, set, `str`, `bytes`, `bytearray`, channel or `Range`.
         src: GcRef,
         /// Where the next item is: an index, a byte offset of a `str`, a position in a table's
         /// block. [`ITER_DONE`] once the cursor gave its last item. Advanced in place (`&self`), so
         /// two threads can step one cursor.
         pos: RCell<usize>,
         /// Map and set: the number of the entry given last ([`Table::resume`](super::map_data::Table::resume)).
+        /// `Range`: its first value, an `i64`.
         last: RCell<u64>,
-        /// The end, fixed at the start: a list's or bytearray's length, a table's counter.
+        /// The end, fixed at the start: a list's or bytearray's length, a table's counter, the count
+        /// of a `Range`'s values.
         limit: u64,
     },
     /// `[a, b, …]` — a growable list on a retiring vector (`vm/rvec.rs`): a grow retires the old

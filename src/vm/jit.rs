@@ -1840,6 +1840,7 @@ impl Lower<'_, '_> {
             | Op::JsonDecode(_)
             | Op::Json(_)
             | Op::ErrorOrigin
+            | Op::RangeCursor
             | Op::NewSet(_)
             | Op::NewCell
             | Op::CellLoad

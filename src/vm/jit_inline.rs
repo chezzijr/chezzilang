@@ -128,6 +128,7 @@ pub(super) fn effect(op: &Op) -> Option<(usize, usize, Kind)> {
         | Op::JsonDecode(_)
         | Op::Json(_)
         | Op::ErrorOrigin
+        | Op::RangeCursor
         | Op::NewTuple(_)
         | Op::NewSet(_)
         | Op::NewCell

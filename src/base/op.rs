@@ -158,6 +158,7 @@ pub fn native_decl_op(name: &str) -> Option<Op> {
         "_encode" => Some(Op::Json(JsonOp::Encode)),
         "_nested" => Some(Op::Json(JsonOp::Nested)),
         "_origin_of" => Some(Op::ErrorOrigin),
+        "_range_cursor" => Some(Op::RangeCursor),
         _ => None,
     }
 }
@@ -405,6 +406,10 @@ pub enum Op {
     /// receiver and pushes its stored first-error stamp as `Location?` — `Some(Location(line, col,
     /// file))`, or `None` when it was never made an error (or was made inside the stdlib).
     ErrorOrigin,
+    /// `Range.iter`'s engine seam (`std/prelude.chz`'s bodyless `native fn _range_cursor`). Pops a
+    /// `Range` with both bounds and a step other than 0, which no other code holds, and pushes a
+    /// cursor over its values.
+    RangeCursor,
 
     // ----- construction -----
     NewList(usize),
@@ -723,6 +728,7 @@ impl Op {
             | Op::JsonDecode(_)
             | Op::Json(_)
             | Op::ErrorOrigin
+            | Op::RangeCursor
             | Op::NewList(_)
             | Op::NewTuple(_)
             | Op::NewMap(_)

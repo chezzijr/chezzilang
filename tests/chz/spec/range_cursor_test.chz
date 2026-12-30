@@ -1,0 +1,115 @@
+# tests/chz/spec/range_cursor_test.chz -- a loop over a `Range` value steps a cursor (`_range_cursor`), in
+# compiled code too. The expected values are the ones of the same CPython `range`; a loop long enough to be
+# compiled reaches each edge. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
+
+fn all(r: Range) -> List[int] {
+    out: List[int] = []
+    for i in r {
+        out.push(i)
+    }
+    return out
+}
+
+test "each step and bound" {
+    # Many rounds, so `all` is compiled.
+    for _ in 0..300 {
+        assert all(0..5) == [0, 1, 2, 3, 4]
+        assert all(0..=5) == [0, 1, 2, 3, 4, 5]
+        assert all((0..10).by(3)) == [0, 3, 6, 9]
+        assert all((0..=9).by(3)) == [0, 3, 6, 9]
+        assert all((0..9).by(3)) == [0, 3, 6]
+        assert all((5..0).by(-2)) == [5, 3, 1]
+        assert all((5..=1).by(-2)) == [5, 3, 1]
+        assert all(5..5) == []
+        assert all(5..=5) == [5]
+        assert all(5..0) == []
+        assert all((0..5).by(-1)) == []
+    }
+}
+
+test "values and steps past the inline int" {
+    max := 9223372036854775807
+    min := -max - 1
+    for _ in 0..300 {
+        assert all((max - 2)..max) == [max - 2, max - 1]
+        assert all((max - 1)..=max) == [max - 1, max]
+        assert all(min..(min + 2)) == [min, min + 1]
+        assert all(4611686018427387902..4611686018427387906) == [4611686018427387902, 4611686018427387903, 4611686018427387904, 4611686018427387905]
+        assert all((min..=max).by(max)) == [min, -1, max - 1]
+        assert all((max..=min).by(min)) == [max, -1]
+        assert all((0..=max).by(max)) == [0, max]
+    }
+}
+
+test "a long loop, a break and a nested loop" {
+    n := 200000
+    r := 0..n
+    s := 0
+    for i in r { s += i }
+    assert s == n * (n - 1) / 2
+    seen := 0
+    for i in r {
+        if i == 150000 { break }
+        seen += 1
+    }
+    assert seen == 150000
+    few := 0..3
+    total := 0
+    for i in few {
+        for j in few { total += i * 10 + j }
+    }
+    assert total == 99
+}
+
+test "an open range faults at the last int" {
+    max := 9223372036854775807
+    seen: List[int] = []
+    r := recover {
+        o := (max - 1)..
+        for i in o { seen.push(i) }
+    }
+    assert seen == [max - 1, max]
+    match r {
+        ?_ { assert false, "the add past the last int must fault" }
+        !e { assert e.error().contains("overflow"), e.error() }
+    }
+}
+
+test "an iterator stays at its end" {
+    it := (0..2).iter()
+    assert it.next() == ?0
+    assert it.next() == ?1
+    assert it.next() == None
+    assert it.next() == None
+}
+
+test "a change of the range does not change a running loop" {
+    # Rust and CPython ranges cannot change under a loop at all.
+    for _ in 0..300 {
+        r := (0..10).by(3)
+        seen: List[int] = []
+        for i in r {
+            seen.push(i)
+            r.step = 1
+            r.end = ?100
+            r.start = None
+        }
+        assert seen == [0, 3, 6, 9]
+    }
+    o := 5..
+    it := o.iter()
+    assert it.next() == ?5
+    o.step = 0
+    assert it.next() == ?6
+}
+
+test "a range with no start faults at the first value, not at iter" {
+    it := (..5).iter()
+    r := recover {
+        _ := it.next()
+    }
+    match r {
+        ?_ { assert false, "no start must fault" }
+        !e { assert e.error() == "a range with no start cannot be iterated" }
+    }
+}
