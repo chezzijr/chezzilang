@@ -7,6 +7,8 @@ mod support;
 
 #[path = "../bom_source.rs"]
 mod bom_source;
+#[path = "../build_cli.rs"]
+mod build_cli;
 #[path = "../check_errors_json.rs"]
 mod check_errors_json;
 #[path = "../child_end.rs"]

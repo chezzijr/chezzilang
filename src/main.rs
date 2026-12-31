@@ -18,9 +18,9 @@ use std::process::ExitCode;
 
 /// The command names `did_you_mean` suggests from and `USAGE`'s `COMMANDS:` block documents — kept
 /// in step: a command added to one and not the other is either undocumented or unsuggestable.
-const COMMAND_NAMES: [&str; 13] = [
-    "init", "run", "test", "check", "add", "fetch", "vendor", "tokens", "ast", "expand", "docs",
-    "version", "help",
+const COMMAND_NAMES: [&str; 14] = [
+    "init", "run", "test", "check", "build", "add", "fetch", "vendor", "tokens", "ast", "expand",
+    "docs", "version", "help",
 ];
 
 const USAGE: &str = "\
@@ -35,6 +35,8 @@ COMMANDS:
     run     [file]   Type-check, then run on the bytecode VM (no file → manifest entrypoint)
     test    [path]   Run every test in *_test.chz files
     check   <file>   Type-check only; report errors
+    build   [file]   Write the program and chezzi to one file that runs without both (Linux only; no
+                     file → manifest entrypoint); flag: -o <name>
     add     <spec>   Add a dependency (`../dir`, `https://…`, `URL@v1.2.3`); flags: --as <name>
     fetch            Download dependencies and write chezzi.lock; flags: --locked, --force
     vendor           Copy dependencies into vendor/ for offline builds; flag: --locked
@@ -82,6 +84,10 @@ NOTE: flags must come BEFORE the file path. Anything after the file is passed
 ";
 
 fn main() -> ExitCode {
+    #[cfg(target_os = "linux")]
+    if let Some(program) = chezzi::build::own_program() {
+        return report_sched_stats(report_sched_seed(run_built_program(program)));
+    }
     // `args_os`, not `args`: `std::env::args()` PANICS on a non-UTF-8 argument, so hostile bytes in
     // argv (or in the script path) aborted the CLI with rc=101 before the program ever started.
     // Decoding is LOSSY (invalid bytes → U+FFFD) — argv reaches Chezzi as `str`; documented in
@@ -108,6 +114,7 @@ fn main() -> ExitCode {
         "ast" => cmd_ast(args.get(1)),
         "expand" => cmd_expand(args.get(1)),
         "check" => cmd_check(&args[1..]),
+        "build" => cmd_build(&args[1..]),
         "add" => cmd_add(&args[1..]),
         "fetch" => cmd_fetch(&args[1..]),
         "vendor" => cmd_vendor(&args[1..]),
@@ -376,7 +383,7 @@ fn cmd_run(args: &[String]) -> ExitCode {
     let (path, entry_fn, root_override): (String, Option<String>, Option<std::path::PathBuf>) =
         match path {
             Some(p) => (p, None, None),
-            None => match resolve_entrypoint() {
+            None => match resolve_entrypoint("run") {
                 Ok((p, f, root)) => (p, f, Some(root)),
                 Err(msg) => {
                     chezzi::errln!("{msg}");
@@ -394,14 +401,34 @@ fn cmd_run(args: &[String]) -> ExitCode {
     }
     apply_env_sched_seed(Some("run"));
 
-    let Some(source) = read_source(&path) else {
+    let checked = checked_program(
+        "run",
+        &path,
+        entry_fn.as_deref(),
+        root_override.as_deref(),
+        json,
+    );
+    let Some((graph, _)) = checked else {
         return ExitCode::FAILURE;
     };
+    run_program(graph, prog_args, entry_fn.as_deref(), "chezzi run")
+}
+
+/// The checked program at `path` and its source, for `chezzi run` and `chezzi build` (`cmd`). `None` when it
+/// has an error, which is printed.
+fn checked_program(
+    cmd: &str,
+    path: &str,
+    entry_fn: Option<&str>,
+    root: Option<&std::path::Path>,
+    json: bool,
+) -> Option<(resolver::ModuleGraph, String)> {
+    let source = read_source(path)?;
     // A zero-byte entry is an ERROR, not an empty program — see `## Decisions` in TICKET-001: this is
     // a deliberate divergence from CPython, confined to this CLI layer (never `resolver`/`vm`).
     if source.is_empty() {
-        chezzi::errln!("chezzi run: '{path}' is empty - there is no program to run");
-        return ExitCode::FAILURE;
+        chezzi::errln!("chezzi {cmd}: '{path}' is empty - there is no program to run");
+        return None;
     }
 
     // Pre-run type check: type errors block execution (no partial output). Pins the SAME root the VM
@@ -409,13 +436,12 @@ fn cmd_run(args: &[String]) -> ExitCode {
     // Bare `chezzi run` gates on the entrypoint it resolved; an explicit `chezzi run <file>` is
     // SCRIPT mode — it runs the top level and invokes nothing, so the gate is not its business even
     // when the file happens to be the manifest's entry module (`chezzi check` still reports it).
-    let gate = match &entry_fn {
+    let gate = match entry_fn {
         Some(f) => EntryGate::Named(f),
         None => EntryGate::Script,
     };
-    let entry_path = std::path::Path::new(&path);
-    let (outcome, warns, files, graph) =
-        type_check(&path, root_override.as_deref(), gate, Some(source.clone()));
+    let entry_path = std::path::Path::new(path);
+    let (outcome, warns, files, graph) = type_check(path, root, gate, Some(source.clone()));
     // In JSON mode `run`'s warnings ride the one stdout array, the same shape `check --errors=json`
     // uses, since stdout's first line is always the document a consumer reads. In plain text they
     // stay on stderr, printed here unguarded, ahead of the program's own output. A `Fatal` below is
@@ -423,17 +449,17 @@ fn cmd_run(args: &[String]) -> ExitCode {
     if !json {
         report_check_warnings(&warns, &files, Some((entry_path, &source)));
     }
-    let graph = match outcome {
+    match outcome {
         CheckOutcome::Ok => {
             if json {
                 chezzi::outln!("{}", diags_json(&warns, &files));
             }
             // `type_check` returns the graph exactly when the outcome is `Ok`.
-            graph.expect("a checked run carries its graph")
+            Some((graph.expect("a checked run carries its graph"), source))
         }
         CheckOutcome::Errors(errs) => {
             report_check_errors(&errs, &warns, &files, json, Some((entry_path, &source)));
-            return ExitCode::FAILURE;
+            None
         }
         CheckOutcome::Fatal {
             text,
@@ -448,10 +474,18 @@ fn cmd_run(args: &[String]) -> ExitCode {
                 json,
                 Some((entry_path, &source)),
             );
-            return ExitCode::FAILURE;
+            None
         }
-    };
+    }
+}
 
+/// Run the checked `graph` with the arguments `prog_args`. `name` starts the message of a failed write.
+fn run_program(
+    graph: resolver::ModuleGraph,
+    prog_args: Vec<String>,
+    entry_fn: Option<&str>,
+    name: &str,
+) -> ExitCode {
     // The CLI STREAMS: the VM writes each `print` straight to the real stdout as it happens (see
     // `HostConfig::stream`), so a prompt appears before its `read_line`, a long-running program is
     // not silent, and a spawned task's log is visible before its nursery joins. The lib helpers keep
@@ -460,7 +494,7 @@ fn cmd_run(args: &[String]) -> ExitCode {
     let mut cfg = native::HostConfig::from_process(prog_args);
     cfg.stream = true;
     let (errored, exit_code) = {
-        let (_out, _err, result, code) = run::run_graph_with_entry(graph, cfg, entry_fn.as_deref());
+        let (_out, _err, result, code) = run::run_graph_with_entry(graph, cfg, entry_fn);
         (result.err().map(|e| vm::format_trace(&e)), code)
     };
     // Drain + flush the stream writers before ANY exit path, so a trailing `print(…, end="")`, an
@@ -474,7 +508,7 @@ fn cmd_run(args: &[String]) -> ExitCode {
     // output is truncated, so the run must not report success. A closed READER (`| head -1`) is a
     // clean end — the VM halted itself at its next `print` and its own status stands.
     if let Some(e) = vm::stream_error() {
-        chezzi::errln!("chezzi run: cannot write stdout: {e}");
+        chezzi::errln!("{name}: cannot write stdout: {e}");
         return ExitCode::FAILURE;
     }
     // A last `print` into a just-closed pipe drops bytes but has NO next print site to fault at, so
@@ -488,7 +522,7 @@ fn cmd_run(args: &[String]) -> ExitCode {
         && exit_code.is_none()
         && let Some(why) = vm::out_dead_reason()
     {
-        chezzi::errln!("chezzi run: {why}");
+        chezzi::errln!("{name}: {why}");
         return ExitCode::FAILURE;
     }
     // `std.os.exit(code)` takes precedence: a clean halt with the requested status.
@@ -499,6 +533,119 @@ fn cmd_run(args: &[String]) -> ExitCode {
         None => ExitCode::SUCCESS,
         Some(_) => ExitCode::FAILURE,
     }
+}
+
+/// Run the program that this binary holds: every argument is the program's.
+#[cfg(target_os = "linux")]
+fn run_built_program(program: Result<resolver::Bundle, String>) -> ExitCode {
+    let mut args = std::env::args_os().map(|a| a.to_string_lossy().into_owned());
+    let name = args.next().unwrap_or_default();
+    let name = name.rsplit('/').next().unwrap_or_default();
+    let program = match program {
+        Ok(program) => program,
+        Err(why) => {
+            chezzi::errln!("{name}: {why}");
+            return ExitCode::FAILURE;
+        }
+    };
+    native::process::raise_open_files();
+    apply_env_worker_count(None);
+    apply_env_sched_seed(None);
+    let program = program.install();
+    match chezzi::build::graph_of(program) {
+        Ok(graph) => run_program(graph, args.collect(), program.entry_fn.as_deref(), name),
+        Err(e) => {
+            chezzi::errln!("{name}: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `chezzi build [file] [-o name]`: type-check, then write the program to one file (`chezzi::build`). The
+/// program is the one that `chezzi run [file]` runs.
+#[cfg(target_os = "linux")]
+fn cmd_build(args: &[String]) -> ExitCode {
+    match build_program(args) {
+        Ok(Some(said)) => {
+            chezzi::outln!("{said}");
+            ExitCode::SUCCESS
+        }
+        Ok(None) => ExitCode::FAILURE,
+        Err(msg) => {
+            chezzi::errln!("chezzi build: {msg}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn cmd_build(_args: &[String]) -> ExitCode {
+    chezzi::errln!("chezzi build: only Linux is supported");
+    ExitCode::FAILURE
+}
+
+/// What to print after a build. `Ok(None)` when the program has an error, which is printed already.
+#[cfg(target_os = "linux")]
+fn build_program(args: &[String]) -> Result<Option<String>, String> {
+    let (mut file, mut out) = (None, None);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-o" => out = Some(args.next().ok_or("-o expects a file name")?.clone()),
+            flag if flag.starts_with('-') => return Err(format!("unknown flag '{flag}'")),
+            path if file.is_none() => file = Some(path.to_string()),
+            extra => return Err(format!("unexpected extra argument '{extra}'")),
+        }
+    }
+    if resolver::std_override_root().is_some() {
+        return Err("CHEZZI_STD is set, and a built program has the std of its chezzi".to_string());
+    }
+    let (path, entry_fn, root) = match file {
+        Some(path) => (path, None, None),
+        None => match resolve_entrypoint("build") {
+            Ok((path, entry_fn, root)) => (path, entry_fn, Some(root)),
+            Err(msg) => {
+                chezzi::errln!("{msg}");
+                return Ok(None);
+            }
+        },
+    };
+    let out = match (out, &root) {
+        (Some(out), _) => out,
+        (None, Some(root)) => project_name(root)?,
+        (None, None) => stem_of(std::path::Path::new(&path)),
+    };
+    let out = std::path::Path::new(&out);
+    if let Some(why) = chezzi::build::refuse_target(out) {
+        return Err(why);
+    }
+    let checked = checked_program("build", &path, entry_fn.as_deref(), root.as_deref(), false);
+    let Some((graph, source)) = checked else {
+        return Ok(None);
+    };
+    let bundle = resolver::Bundle::of(&graph, &source, entry_fn.as_deref())?;
+    let size = chezzi::build::write(bundle, out)?;
+    let mb = size as f64 / 1e6;
+    Ok(Some(format!("built {} ({mb:.1} MB)", out.display())))
+}
+
+/// The name of the program of the project at `root`: `[project] name`, or the name of the directory.
+#[cfg(target_os = "linux")]
+fn project_name(root: &std::path::Path) -> Result<String, String> {
+    let name = packages::read_manifest(&root.join("chezzi.toml"))?.name;
+    let name = name.unwrap_or_else(|| stem_of(root));
+    if name.is_empty() || name.contains('/') {
+        return Err(format!(
+            "the project name {name:?} is no file name; name the program with -o"
+        ));
+    }
+    Ok(name)
+}
+
+#[cfg(target_os = "linux")]
+fn stem_of(path: &std::path::Path) -> String {
+    let stem = path.file_stem().unwrap_or_default();
+    stem.to_string_lossy().into_owned()
 }
 
 /// Parse a raw `CHEZZI_THREADS` value (as read from the env, or `None` if unset) into a worker
@@ -589,7 +736,7 @@ fn report_sched_seed(code: ExitCode) -> ExitCode {
     code
 }
 
-/// Resolve what to run for a bare `chezzi run` (no file argument): find the project root by walking
+/// Resolve what to run for a bare `chezzi run` or `chezzi build` (`cmd`, no file argument): find the project root by walking
 /// up from the cwd for `chezzi.toml`, parse the manifest, require a `[project] entrypoint`, and map
 /// it to a file root-relatively. The entrypoint is a dotted module path optionally suffixed with
 /// `:function` (e.g. `"src.main:main"`) — when a function is named, the VM calls it after the
@@ -598,27 +745,27 @@ fn report_sched_seed(code: ExitCode) -> ExitCode {
 /// top-level only. The `project_root` (the dir holding the manifest, found by walking up from the
 /// cwd) is returned so the caller can pin it as the ONE module-graph root for the whole run — the
 /// entry file was located relative to it, so every `import` must resolve relative to it too.
-fn resolve_entrypoint() -> Result<(String, Option<String>, std::path::PathBuf), String> {
+fn resolve_entrypoint(cmd: &str) -> Result<(String, Option<String>, std::path::PathBuf), String> {
     let cwd = std::env::current_dir()
-        .map_err(|e| format!("chezzi run: cannot read current directory: {e}"))?;
+        .map_err(|e| format!("chezzi {cmd}: cannot read current directory: {e}"))?;
     let root = resolver::find_root_from_dir(&cwd).ok_or_else(|| {
-        "chezzi run: no file given and no chezzi.toml found (run from inside a project, or pass a file: chezzi run <file.chz>)".to_string()
+        format!("chezzi {cmd}: no file given and no chezzi.toml found (run from inside a project, or pass a file: chezzi {cmd} <file.chz>)")
     })?;
     let manifest_path = root.join("chezzi.toml");
     let src = std::fs::read_to_string(&manifest_path)
-        .map_err(|e| format!("chezzi run: cannot read {}: {e}", manifest_path.display()))?;
+        .map_err(|e| format!("chezzi {cmd}: cannot read {}: {e}", manifest_path.display()))?;
     let manifest = manifest::parse(&src)
-        .map_err(|e| format!("chezzi run: invalid {}: {e}", manifest_path.display()))?;
+        .map_err(|e| format!("chezzi {cmd}: invalid {}: {e}", manifest_path.display()))?;
     let entrypoint = manifest.entrypoint.ok_or_else(|| {
         format!(
-            "chezzi run: {} has no [project] entrypoint; add entrypoint = \"src.main:main\" or pass a file",
+            "chezzi {cmd}: {} has no [project] entrypoint; add entrypoint = \"src.main:main\" or pass a file",
             manifest_path.display()
         )
     })?;
     let (module_path, entry_fn) = manifest::split_entrypoint(&entrypoint)
-        .map_err(|e| format!("chezzi run: {} {e}", manifest_path.display()))?;
+        .map_err(|e| format!("chezzi {cmd}: {} {e}", manifest_path.display()))?;
     let file = manifest::entrypoint_file(module_path, &root)
-        .map_err(|e| format!("chezzi run: {} {e}", manifest_path.display()))?;
+        .map_err(|e| format!("chezzi {cmd}: {} {e}", manifest_path.display()))?;
     Ok((
         file.to_string_lossy().into_owned(),
         entry_fn.map(str::to_string),

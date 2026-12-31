@@ -61,6 +61,7 @@ cargo run -- run    examples/hello.chz   # type-check + run on the VM, OS-thread
 # ^ --errors=json puts warnings AND errors in the one check-shaped array, as stdout's FIRST line,
 #   ahead of the program's own output; plain-text `run` keeps warnings on stderr, unchanged
 cargo run -- run                         # no file → run the manifest [project] entrypoint (walks up for chezzi.toml)
+cargo run -- build examples/hello.chz -o target/hello   # one file with chezzi and the program (Linux); the tests are `cargo test --test cli build_cli::`
 cargo run -- run --parallel examples/concurrency/primes_parallel.chz   # accepted no-op alias (the M:N engine is the only engine)
 cargo run -- run --threads=4 examples/concurrency/primes_parallel.chz  # size the OS-thread pool (0/omitted = all cores; env CHEZZI_THREADS)
 cargo run -- test tests/chz/             # run every test in *_test.chz (M20); file or dir, default cwd

@@ -1,0 +1,70 @@
+import std.fs
+import std.http
+import std.io
+import make_temp_dir from std.testing
+import answer from src.main
+import Store from src.store
+
+fn ask(store: Store, method: str, path: str, body: str = "") -> http.Response {
+    q := http.Request(method, path, "", "HTTP/1.1", http.Headers.of({}), bytes.from_iter(body.encode()))
+    return answer(store, "https://sho.rt", q)
+}
+
+test "a link leads to its URL, also after a restart" {
+    file := "{make_temp_dir()}/links.json"
+    made := ask(Store.open(file).unwrap(), "POST", "/", " HTTPS://Example.com/a b\n")
+    assert made.status == 201
+    link := made.body.decode().unwrap().trim()
+    assert link.starts_with("https://sho.rt/")
+
+    again := Store.open(file).unwrap()
+    r := ask(again, "GET", link["https://sho.rt".len()..])
+    assert r.status == 302
+    assert r.headers.get("location") == ?"https://example.com/a%20b"
+}
+
+test "a request that is no use changes nothing" {
+    file := "{make_temp_dir()}/links.json"
+    store := Store.open(file).unwrap()
+    for body in ["", "example.com", "javascript:alert(1)", "file:///etc/passwd", "http://"] {
+        assert ask(store, "POST", "/", body).status == 400, body
+    }
+    assert ask(store, "POST", "/", "http://a.test/" + "x".repeat(3000)).status == 413
+    assert ask(store, "GET", "/").status == 405
+    assert ask(store, "DELETE", "/x").status == 405
+    assert ask(store, "GET", "/x").status == 404
+    assert Store.open(file).unwrap().get("x") == None
+}
+
+test "links that are made at the same time are all kept" {
+    file := "{make_temp_dir()}/links.json"
+    store := Store.open(file).unwrap()
+    ids := Channel[str](20)
+    parallel {
+        for i in 0..20 {
+            spawn ids.send(store.add("http://a.test/{i}").unwrap())
+        }
+    }
+    again := Store.open(file).unwrap()
+    for _ in 0..20 { assert again.get(ids.recv().unwrap()) != None }
+}
+
+test "a link that cannot be saved is an error, and is not kept" {
+    dir := "{make_temp_dir()}/later"
+    store := Store.open("{dir}/links.json").unwrap()
+    assert ask(store, "POST", "/", "http://a.test/").status == 500
+    fs.mkdir(dir).unwrap()
+    assert ask(store, "POST", "/", "http://b.test/").status == 201
+    assert not ("a.test" in io.read_file("{dir}/links.json").unwrap())
+}
+
+test "a wrong file is an error at the start" {
+    file := "{make_temp_dir()}/links.json"
+    for text in ["", "[]", "{{\"a\": 1}}"] {
+        io.write_file(file, text).unwrap()
+        match Store.open(file) {
+            ?_ { assert false, text }
+            !_ {}
+        }
+    }
+}

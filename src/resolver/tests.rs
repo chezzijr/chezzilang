@@ -998,3 +998,108 @@ fn library_ref_is_rewritten_for_its_package() {
         vec![so.to_string_lossy().into_owned(), "libm".to_string()]
     );
 }
+
+/// A project with a module, a front file, a relative import and two dependencies, one below the other.
+fn packed_project(t: &TmpDir) -> (PathBuf, PackageSet) {
+    t.write("app/chezzi.toml", "");
+    t.write(
+        "app/src/main.chz",
+        "import src.shapes\nimport greet.hello\nfn main() { hello.hi() }\n",
+    );
+    t.write("app/src/shapes/mod.chz", "import .circle\n");
+    t.write("app/src/shapes/circle.chz", "import std.math\n");
+    t.write("app/lib/greet/hello.chz", "import low.hello\nfn hi() {}\n");
+    t.write("low/hello.chz", "fn low() {}\n");
+    let root = |rel: &str| std::fs::canonicalize(t.join(rel)).unwrap();
+    let (app, greet, low) = (root("app"), root("app/lib/greet"), root("low"));
+    let package = |root: &PathBuf, deps: &[(&str, &PathBuf)]| Package {
+        deps: deps
+            .iter()
+            .map(|(a, r)| (a.to_string(), r.to_path_buf()))
+            .collect(),
+        ..Package::single(root.clone())
+    };
+    let packages = vec![
+        package(&app, &[("greet", &greet)]),
+        package(&greet, &[("low", &low)]),
+        package(&low, &[]),
+    ];
+    (app, PackageSet { packages })
+}
+
+#[test]
+fn a_bundle_has_made_up_paths_and_survives_its_bytes() {
+    let t = TmpDir::new();
+    let (app, packages) = packed_project(&t);
+    let entry = app.join("src/main.chz");
+    let graph = build_graph_with_root_and_packages(&entry, app, packages).unwrap();
+    let bundle = Bundle::of(&graph, "the checked text", Some("main")).unwrap();
+
+    assert_eq!(bundle.entry, Path::new("src/main.chz"));
+    let roots: Vec<_> = bundle
+        .packages
+        .packages
+        .iter()
+        .map(|p| p.root.to_str().unwrap())
+        .collect();
+    assert_eq!(roots, ["", "greet@1", "low@2"]);
+    assert_eq!(
+        bundle.packages.packages[1].dep("low"),
+        Some(Path::new("low@2"))
+    );
+    let text = String::from_utf8(bundle.to_bytes()).unwrap_or_default();
+    for want in [
+        "src/shapes/mod.chz",
+        "src/shapes/circle.chz",
+        "greet@1/hello.chz",
+        "low@2/hello.chz",
+        "the checked text",
+    ] {
+        assert!(text.contains(want), "{want} in {text:?}");
+    }
+    assert!(
+        !text.contains(t.0.to_str().unwrap()),
+        "a path of this machine: {text:?}"
+    );
+
+    let bytes = bundle.to_bytes();
+    assert_eq!(Bundle::from_bytes(&bytes).as_ref(), Some(&bundle));
+    // Any cut, and one byte more, is no bundle.
+    for n in 0..bytes.len() {
+        assert_eq!(Bundle::from_bytes(&bytes[..n]), None, "cut at {n}");
+    }
+    assert_eq!(Bundle::from_bytes(&[&bytes[..], b"x"].concat()), None);
+    // A changed byte may give another text, but never a panic.
+    for i in 0..bytes.len() {
+        let mut changed = bytes.clone();
+        changed[i] ^= 0xff;
+        let _ = Bundle::from_bytes(&changed);
+    }
+}
+
+#[test]
+fn a_module_that_a_bundle_cannot_hold_is_an_error() {
+    let t = TmpDir::new();
+    let (app, mut packages) = packed_project(&t);
+    let entry = app.join("src/main.chz");
+    let build = |packages: &PackageSet| {
+        let graph =
+            build_graph_with_root_and_packages(&entry, app.clone(), packages.clone()).unwrap();
+        Bundle::of(&graph, "", None).unwrap_err()
+    };
+    packages.packages[1].libraries = vec![("g".to_string(), PathBuf::from("/x/libg.so"))];
+    assert_eq!(
+        build(&packages),
+        "the dependency 'greet' ships the shared library 'g' (/x/libg.so), and a built program cannot hold one"
+    );
+    packages.packages[1].libraries.clear();
+    #[cfg(unix)]
+    {
+        t.write("other.chz", "");
+        std::fs::remove_file(t.join("app/src/shapes/circle.chz")).unwrap();
+        std::os::unix::fs::symlink(t.join("other.chz"), t.join("app/src/shapes/circle.chz"))
+            .unwrap();
+        let err = build(&packages);
+        assert!(err.contains("other.chz is outside of its package"), "{err}");
+    }
+}

@@ -1,0 +1,93 @@
+# A link shortener. `POST /` with a URL as the body gives a short link; `GET` of it goes to the URL.
+
+import std.flag
+import std.http
+import std.io
+import std.log
+import std.net
+import std.os
+import std.signal
+import std.url
+import Store from src.store
+
+MAX_URL: const int = 2048
+
+fn shorten(store: Store, base: str, body: bytes) -> http.Response {
+    if body.len() > MAX_URL { return http.text(413, "the URL is longer than {MAX_URL} bytes\n") }
+    match url.parse(body.decode_lossy().trim()) {
+        ?u {
+            # Never `javascript:` or `file:`: a short link must not hide them.
+            if not (u.scheme() in ["http", "https"]) { return http.text(400, "only http and https URLs\n") }
+            match store.add(u.str()) {
+                ?id { return http.text(201, "{base}/{id}\n") }
+                !e { return http.text(500, "cannot save the link: {e.error()}\n") }
+            }
+        }
+        !e { return http.text(400, "{e.error()}\n") }
+    }
+}
+
+# The answer to `q`; `base` is the start of each short link.
+fn answer(store: Store, base: str, q: http.Request) -> http.Response {
+    if q.path == "/" {
+        if q.method == "POST" { return shorten(store, base, q.body) }
+        r := http.text(405, "POST a URL here\n")
+        r.headers.set("allow", "POST")
+        return r
+    }
+    if not (q.method in ["GET", "HEAD"]) {
+        r := http.text(405, "a short link has only GET\n")
+        r.headers.set("allow", "GET, HEAD")
+        return r
+    }
+    match store.get(q.path[1..]) {
+        ?to {
+            r := http.text(302, "")
+            r.headers.set("location", to)
+            return r
+        }
+        None { return http.text(404, "no such link\n") }
+    }
+}
+
+fn serve(addr: str, base: str, file: str) -> ! {
+    store := Store.open(file)?
+    # `reuseaddr`: a restart can take the port of the program that just ended.
+    l := net.listen(addr, reuseaddr=true)?
+    at := "http://" + l.addr()?
+    start := if base == "": at else: base
+    lg := log.new(json=true)
+
+    stop := signal.notify([signal.INT, signal.TERM])
+    spawn {
+        _ := stop.recv()
+        l.close()
+    }
+    print("listening on {at}")
+    io.flush()
+    http.serve(l, fn(q) -> http.Response {
+        r := answer(store, start, q)
+        lg.info("request", {"method": q.method, "path": q.path, "status": r.status})
+        return r
+    })?
+    lg.info("stopped")
+    return ?()
+}
+
+fn main() {
+    fs := flag.new()
+    addr := fs.str("addr", "127.0.0.1:8080", "where to listen")
+    base := fs.str("base", "", "the start of each short link, such as https://sho.rt (default: http:// and the address)")
+    file := fs.str("file", "links.json", "where the links are saved")
+    r := fs.parse(os.args())
+    match r {
+        ?_ {
+            match serve(addr.value, base.value, file.value) {
+                ?_ { return }
+                !e: io.eprint("shortener: {e.error()}")
+            }
+        }
+        !e: io.eprint("{e.error()}")
+    }
+    os.exit(1)
+}

@@ -178,3 +178,35 @@ $ chezzi run f.chz a -- b                 # ['a', '--', 'b']
 ```
 
 Only a `--` directly after `run` and its flags, or directly after the file, is removed. A later `--` reaches the program.
+
+## 9c. One file to ship — `chezzi build`
+
+```
+$ chezzi build                    # in a project: the program that `chezzi run` runs
+built hello (30.1 MB)
+$ chezzi build app.chz -o tool    # one file, no project needed
+$ scp hello server: && ssh server ./hello --port=80
+```
+
+The file holds `chezzi` and the source of the program: its modules, its dependencies and its macros. It runs on a Linux
+machine without `chezzi` and without the source.
+
+- The name is `-o`, else `[project] name`, else the name of the directory; for `chezzi build app.chz` it is `app`. The file
+  goes in the current directory. An older build of that name is replaced; any other file or directory is an error.
+- The program is checked first, as `chezzi check` does. An error writes no file.
+- Every argument goes to the program (`os.args()`), also `--threads=4` and `--`. `CHEZZI_THREADS` sets the worker threads.
+  `CHEZZI_STD` is not read.
+- A trace names the files from the project root (`src/main.chz`). A file of a dependency starts with its alias and a
+  number: `greet@1/hello.chz`.
+
+Limits:
+
+- **Others can read the source.** It is stored as text and compiled at each start, so a start takes as long as one of
+  `chezzi run` without its type check. Keep secrets out of it.
+- Linux only, on the same kind of CPU. The glibc of the other machine must be as new as that of the machine that built
+  `chezzi`: build on the oldest system that you ship to.
+- A package that ships a `.so` in `[libraries]` is refused. An `extern` block for a system library works, when the other
+  machine has it.
+- The program reads its own file at each start: the user who runs it needs read permission, and `/proc` must be there. After
+  `strip` it only says that it is damaged.
+- Other files of the project (HTML, images) are not in it.

@@ -42,6 +42,8 @@ macro_rules! out {
     }};
 }
 
+#[cfg(target_os = "linux")]
+pub mod build;
 pub mod docgen;
 pub mod macro_expand;
 pub mod manifest;

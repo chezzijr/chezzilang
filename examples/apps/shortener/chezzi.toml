@@ -1,0 +1,4 @@
+[project]
+name = "shortener"
+version = "0.1.0"
+entrypoint = "src.main:main"

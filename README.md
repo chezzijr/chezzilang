@@ -12,7 +12,12 @@ fn greet(name: str) -> str {
 fn main() {
     print(greet("chezzi"))
 }
+
+main()
 ```
+
+`chezzi run hello.chz` runs it. `chezzi build hello.chz` writes `./hello`, one file that runs on another Linux machine
+without `chezzi` ([more](docs/reference/syntax/11-testing-and-entry.md#9c-one-file-to-ship--chezzi-build)).
 
 ## Docs
 

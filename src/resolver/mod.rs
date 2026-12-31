@@ -23,6 +23,9 @@ use crate::{lexer, parser};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+mod bundle;
+pub use bundle::Bundle;
+
 pub mod packages;
 pub use packages::{Package, PackageSet};
 
@@ -987,8 +990,12 @@ pub fn std_root() -> PathBuf {
 
 /// `$CHEZZI_STD`, if it is set to something usable. An **empty** value counts as unset: an exported-
 /// but-empty var is routine in CI/Docker (`ENV CHEZZI_STD=`), and honouring it would resolve the
-/// stdlib against the CWD and then hard-fail, since the override is exclusive.
-fn std_override_root() -> Option<PathBuf> {
+/// stdlib against the CWD and then hard-fail, since the override is exclusive. A built program has the
+/// stdlib it was checked with, so it does not read the variable.
+pub fn std_override_root() -> Option<PathBuf> {
+    if bundle::installed().is_some() {
+        return None;
+    }
     let raw = std::env::var_os("CHEZZI_STD")?;
     if raw.is_empty() {
         return None;
@@ -1074,6 +1081,9 @@ fn is_std_file(dotted: &[String], path: &Path) -> bool {
 /// relative entry path (`std/foo.chz`) and an absolute `std_root` compare correctly; a path that
 /// fails to canonicalize (e.g. a synthetic/native id) is conservatively NOT under the std root.
 fn path_under_std_root(p: &Path) -> bool {
+    if bundle::installed().is_some() {
+        return false; // a bundle holds no std file
+    }
     match (p.canonicalize(), std_root().canonicalize()) {
         (Ok(pc), Ok(rc)) => pc.starts_with(&rc),
         _ => false,
@@ -1540,23 +1550,21 @@ impl Builder {
                         path: self.importer_path(),
                     });
                 }
-                Err(StdMiss::NotStd) => {
-                    std::fs::read_to_string(&id.0).map_err(|_| ResolveError {
-                        message: prefix(
-                            &importer,
-                            format!(
-                                "cannot find module '{}' (looked for {}){}{}",
-                                dotted_label(dotted),
-                                id.0.display(),
-                                self.transitive_alias_hint(&id.0, dotted, relative),
-                                self.near_miss_hint(&id.0, dotted, relative)
-                            ),
+                Err(StdMiss::NotStd) => bundle::read(&id.0).map_err(|_| ResolveError {
+                    message: prefix(
+                        &importer,
+                        format!(
+                            "cannot find module '{}' (looked for {}){}{}",
+                            dotted_label(dotted),
+                            id.0.display(),
+                            self.transitive_alias_hint(&id.0, dotted, relative),
+                            self.near_miss_hint(&id.0, dotted, relative)
                         ),
-                        span: import_span,
-                        module: Some(dotted_label(dotted)),
-                        path: self.importer_path(),
-                    })?
-                }
+                    ),
+                    span: import_span,
+                    module: Some(dotted_label(dotted)),
+                    path: self.importer_path(),
+                })?,
             },
         };
         // `id.0` (this module's own path), NOT `importer_path()`: a lex/parse failure here is in
@@ -2273,9 +2281,9 @@ fn prefix(dotted: &[String], msg: String) -> String {
     }
 }
 
-/// Make a path absolute (without requiring it to exist).
+/// Make a path absolute (without requiring it to exist). A path in a bundle stays relative.
 fn abs(p: &Path) -> PathBuf {
-    if p.is_absolute() {
+    if p.is_absolute() || bundle::installed().is_some() {
         p.to_path_buf()
     } else {
         std::env::current_dir()
@@ -2293,6 +2301,9 @@ fn abs(p: &Path) -> PathBuf {
 /// this, or it silently misses for every non-canonical spelling of the same file — which is
 /// how `render_diag`'s pre-seeded entry source came to be re-read from disk (TICKET-007).
 pub fn canonical_or_abs(p: &Path) -> PathBuf {
+    if bundle::installed().is_some() {
+        return normalize(p);
+    }
     std::fs::canonicalize(p).unwrap_or_else(|_| normalize(&abs(p)))
 }
 

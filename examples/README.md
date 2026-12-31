@@ -12,6 +12,7 @@ chezzi run examples/hello.chz
 | [`programs/`](programs/) | small complete programs: a word counter, a binary tree, an expression evaluator, an account ledger |
 | [`concurrency/`](concurrency/) | `parallel` and `spawn`, channels and `wait`, `Shared`, `Executor`, cancellation, a TCP echo server |
 | [`stdlib/`](stdlib/) | std modules: JSON, regex, flags, logging, dates, collections, HTTP |
+| [`apps/`](apps/) | a whole project: a [link shortener](apps/shortener/) that `chezzi build` turns into one file |
 | [`ffi/`](ffi/) | C functions, C structs and C callbacks |
 
 A file with a `.expected` file next to it prints exactly that text, and `tests/examples_golden.rs`

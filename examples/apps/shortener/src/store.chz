@@ -1,0 +1,59 @@
+# The links: a map from id to URL, in a JSON file.
+
+import std.crypto
+import std.fs
+import std.io
+import std.json
+import Shared from std.concurrency
+
+fn _load(file: str) -> Map[str, str]! {
+    links: Map[str, str] = {}
+    if not fs.exists(file) { return ?links }
+    match json.parse(io.read_file(file)?)?.as_object() {
+        ?saved {
+            for id, url in saved {
+                match url.as_str() {
+                    ?s { links[id] = s }
+                    None { return !"the link '{id}' is not a string" }
+                }
+            }
+        }
+        None { return !"it is not a JSON object" }
+    }
+    return ?links
+}
+
+struct Store {
+    file: str
+    # Each request has its own task, so they share the map through a guard.
+    _links: Shared[Map[str, str]]
+
+    # The store in `file`, which is made at the first `add`.
+    fn open(file: str) -> Store! {
+        match _load(file) {
+            ?links { return ?Store(file, Shared(links)) }
+            !e { return !"cannot use {file}: {e.error()}" }
+        }
+    }
+
+    # The URL of `id`.
+    fn get(self, id: str) -> str? {
+        return self._links.read(fn(links): links.get(id))
+    }
+
+    # Save `url`, and give its new id. After an error the store is as it was before.
+    fn add(self, url: str) -> str! {
+        return self._links.read(fn(links) -> str! {
+            id := crypto.token_hex(4)
+            while id in links { id = crypto.token_hex(4) }
+            links[id] = url
+            match fs.atomic_write(self.file, json.encode(links)) {
+                ?_ { return ?id }
+                !e {
+                    _ := links.remove(id)
+                    return !e
+                }
+            }
+        })
+    }
+}

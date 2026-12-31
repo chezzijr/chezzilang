@@ -1,6 +1,7 @@
 //! Resolver: which file a dotted path names. The other direction, a file to its dotted path, is
 //! [`std_embed::module_of`].
 
+use super::bundle::is_file;
 use super::{PackageSet, ResolvedImport, canonical_or_abs, std_override_root};
 use crate::ast::{Import, written_path};
 use crate::lexer::is_name;
@@ -35,7 +36,7 @@ fn pick(
 
 fn pick_on_disk(root: &Path, files: [String; 2]) -> Result<String, String> {
     let shown = |rel: &str| root.join(rel).display().to_string();
-    pick(files, shown, |rel| root.join(rel).is_file())
+    pick(files, shown, |rel| is_file(&root.join(rel)))
 }
 
 /// The file of module `segs` under `root`.
@@ -52,7 +53,7 @@ pub(super) fn locate_dependency(root: &Path, alias: &str) -> Result<PathBuf, Str
 
 /// Is there a module `segs` under `root`? Two files for it count too.
 pub(super) fn is_module(root: &Path, segs: &[String]) -> bool {
-    locate(root, segs).map_or(true, |file| file.is_file())
+    locate(root, segs).map_or(true, |file| is_file(&file))
 }
 
 /// The file of `std.<segs>`, relative to the std directory. It is looked up where the text comes
@@ -187,7 +188,7 @@ pub fn path_for(
 pub(super) fn beside(importer: &Path, root: &Path, path: &[String]) -> Option<String> {
     relative_prefix(importer, root)?;
     let file = locate(importer.parent()?, path).ok()?;
-    (file.is_file() && canonical_or_abs(&file) != importer).then(|| written_path(path, Some(0)))
+    (is_file(&file) && canonical_or_abs(&file) != importer).then(|| written_path(path, Some(0)))
 }
 
 /// The path that the file `reader` writes to import the module `name` in the directory of the module
@@ -202,7 +203,7 @@ pub fn module_below(
     let dir = front_dir(home).map_or_else(|| home.with_extension(""), Path::to_path_buf);
     let file = locate(&dir, &[name.to_string()]).ok()?;
     let target = canonical_or_abs(&file);
-    if name.starts_with('_') || name == "mod" || !file.is_file() || target == reader {
+    if name.starts_with('_') || name == "mod" || !is_file(&file) || target == reader {
         return None;
     }
     let mut path = relative_prefix(&file, &packages.of(home).root)?;

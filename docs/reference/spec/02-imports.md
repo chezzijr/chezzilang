@@ -140,12 +140,13 @@ import Point as Pt from core.geo     # new name
 
 | Key | Meaning |
 |---|---|
-| `[project]` `name`, `version` | information only |
-| `[project]` `entrypoint` | what a bare `chezzi run` runs: a dotted module path, and an optional `:function` to call after it. `init` writes `"src.main:main"`, so `src/main.chz` does not call `main` itself |
+| `[project]` `name` | the file name that `chezzi build` gives the program |
+| `[project]` `version` | information only |
+| `[project]` `entrypoint` | what a bare `chezzi run` or `chezzi build` runs: a dotted module path, and an optional `:function` to call after it. `init` writes `"src.main:main"`, so `src/main.chz` does not call `main` itself |
 | `[dependencies]` | alias to `{ path = "..." }` or `{ git = "URL", tag = "..." }` (or `rev`); see [packages](../syntax/14-imports.md#packages-and-dependencies) |
 | `[libraries]` | the name in an `extern` block to a `.so` in the package; see [C FFI](../syntax/15-ffi.md) |
 
 - The reader knows `[section]` headers, `key = "value"` strings, inline `{ ... }` tables in `[dependencies]`, and `#`
   comments.
 - It ignores unknown keys and sections. A malformed entry in `[dependencies]` or `[libraries]` is an error.
-- An empty `chezzi.toml` is a valid root marker. Only a bare `chezzi run` needs `entrypoint`.
+- An empty `chezzi.toml` is a valid root marker. Only a bare `chezzi run` or `chezzi build` needs `entrypoint`.
