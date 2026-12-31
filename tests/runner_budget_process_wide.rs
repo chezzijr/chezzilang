@@ -42,11 +42,10 @@ fn assert_cores_at_most(name: &str, program: &str, threads: &str, bound: f64) {
     let path = dir.join(format!("{name}.chz"));
     let (cpu, wall) = child_rusage::run_burns(&format!("{BURN}{program}"), &path, threads, &mut 1);
     let _ = std::fs::remove_dir_all(&dir);
-    let cores_used = cpu.as_secs_f64() / wall.as_secs_f64();
-    eprintln!("{name}: used {cores_used:.2} cores");
+    eprintln!("{name}: cpu={cpu:?} wall={wall:?}");
     assert!(
-        cores_used <= bound,
-        "--threads={threads} must cap runners at {threads} process-wide: used {cores_used:.2} cores (cpu={cpu:?} wall={wall:?})"
+        cpu <= wall.mul_f64(bound),
+        "--threads={threads} must cap runners at {threads} process-wide: cpu={cpu:?} wall={wall:?}, expected cpu <= wall * {bound}"
     );
 }
 
