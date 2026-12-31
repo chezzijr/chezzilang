@@ -864,9 +864,9 @@ mod tests {
     /// `cargo test --bin difffuzz` errors `environment variable "CARGO_BIN_EXE_chezzi" not
     /// defined at compile time` (Cargo only defines `CARGO_BIN_EXE_<name>` for integration-test
     /// compilation, not for a bin target built in test mode). Mirrors `difffuzz::locate_chezzi`'s
-    /// current_exe-relative search, one directory further up: a TEST binary (this one, or
-    /// `tests/difftest.rs`'s) lives in `target/{debug,release}/deps/`, not directly in
-    /// `target/{debug,release}/` like a plain `cargo build` binary.
+    /// current_exe-relative search, further up: `chezzi` is in the profile directory
+    /// (`target/debug/`), and a TEST binary (this one, or `tests/difftest.rs`'s) is below it, in
+    /// `deps/` or, in newer cargo versions, in `build/<package>/<hash>/out/`.
     /// NO PATH fallback (W7-38). A bare `PathBuf::from("chezzi")` resolves to whatever `chezzi`
     /// is installed in `~/.cargo/bin` — on this machine a binary predating this work by days —
     /// so a green hang test could be proving something about a STALE binary, and nothing in these
@@ -876,7 +876,8 @@ mod tests {
     fn locate_chezzi_for_test() -> PathBuf {
         let exe = std::env::current_exe().expect("current_exe");
         let cand = exe
-            .parent()
+            .ancestors()
+            .find(|d| d.ends_with("deps") || d.ends_with("build"))
             .and_then(|d| d.parent())
             .map(|d| d.join("chezzi"));
         match cand {
