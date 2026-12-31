@@ -100,8 +100,8 @@ CI (`.github/workflows/ci.yml`) runs three jobs. `test` is the default-feature c
 configuration out with `--features jit` (feature clippy, parity gate, release build) and keeps the
 required status check name; `interpreter` runs clippy, `cargo test` and a release build with
 `--no-default-features`, so the small build is still gated. It stays on the dev profile: there a stack
-overflow shows that the smaller frames of an optimized build hide. `.github/test-runner.sh` runs the `timing`
-program one test at a time, because a GitHub machine has 4 cores. All run on every push/PR; branch
+overflow shows that the smaller frames of an optimized build hide. `.github/test-runner.sh` runs the
+`cli`, `jit_parity` and `timing` programs one test at a time, because a GitHub machine has 4 cores. All run on every push/PR; branch
 protection must require them for a red gate to block a merge.
 
 > Flags go **before** the file path; anything after the file is passed to the program.

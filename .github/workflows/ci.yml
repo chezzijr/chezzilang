@@ -14,7 +14,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  # Runs the `timing` test program one test at a time.
+  # Runs the test programs that measure time one test at a time.
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/.github/test-runner.sh
 
 jobs:
@@ -39,7 +39,7 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
 
       - name: Test (both engines + parity + guiding)
-        run: cargo test --profile suite
+        run: cargo test --profile suite --no-fail-fast
 
       - name: Conformance (execute grammar.bnf, diff vs parser)
         run: cargo test --profile suite --lib conformance
@@ -101,7 +101,7 @@ jobs:
 
       # The dev profile, not `suite`: a stack overflow shows here that smaller frames would hide.
       - name: Test without default features
-        run: cargo test --no-default-features
+        run: cargo test --no-default-features --no-fail-fast
 
       - name: Release build without default features
         run: cargo build --release --no-default-features
