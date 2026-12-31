@@ -18,10 +18,10 @@ change. What each part does is in its own document:
 | part | state | read |
 |---|---|---|
 | language | complete through M24: `{ }` blocks, `T?` / `T!E`, nominal protocols with default methods, `==` only for a type that lists `Eq` and `str()` only for one that lists `Stringable` (`print` works for every type; a listing needs no method, on structs and enums, 2026-12-30), a protocol that a built-in lists is a method of it (`xs.index(0)`), an override of a default runs through the protocol too, a protocol's type arguments inferred from the type's list in every position (2026-12-27), loops and list callbacks that read a collection live (2026-12-26), generics with local inference, `match`, closures, generators, macros and derives, a macro that rewrites the `fn` below it and can add bindings and functions next to it (`@timed`, `@cached`, 2026-12-29), packages | [`docs/reference/`](docs/reference/) |
-| std | files, processes, signals, TCP/UDP/Unix sockets, HTTP client and server, JSON and `Schema`, crypto, compression, time zones, logging; every byte stream is an `io.Reader` or an `io.Writer` (2026-12-26) | `chezzi docs std`, `chezzi docs std.<module>` |
+| std | files, processes, signals, TCP/UDP/Unix sockets, HTTP client and server, URLs, JSON and `Schema`, crypto, compression, time zones, logging; every byte stream is an `io.Reader` or an `io.Writer` (2026-12-26) | `chezzi docs std`, `chezzi docs std.<module>` |
 | concurrency | Go's model: one shared heap, an M:N scheduler, every wait parks its task, a deadlock ends the run, a cancel is a wake; `spawn` outside `parallel` is a daemon; `Executor` is plain Chezzi | [`docs/reference/concurrency/`](docs/reference/concurrency/) |
 | engine | one bytecode VM, the engine of record. The JIT (Cranelift) is on by default since 2026-12-08; ABI revision 8 | [`docs/design/jit-abi.md`](docs/design/jit-abi.md) |
-| tools | `chezzi check`, `test` and `docs`; an LSP with completion, rename and auto-import; Neovim files | [`docs/README.md`](docs/README.md) |
+| tools | `chezzi check`, `test`, `docs` and `build` (one file that runs a program without `chezzi`); an LSP with completion, rename and auto-import; Neovim files | [`docs/README.md`](docs/README.md) |
 
 Test totals change with each ticket. Read the live counts from `cargo test` and
 `chezzi test tests/chz`, not from prose.
@@ -57,20 +57,19 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
    stays internal (owner, 2026-12-28). The order of all moves: [`runtime-interface.md`](docs/design/runtime-interface.md) §5.
 2. **Startup cost of std imports** (no plan yet). Every struct and protocol default of an imported native std module
    is checked and compiled, used or not: the skip rule (`resolver::unreached_std_fns`) covers functions of plain
-   std modules only. The stream types made it worse. Instructions of a small program, 2026-12-26:
+   std modules only. Instructions of `print(1)` with one import (`perf stat -e instructions:u`, release build):
 
-   | import | before the streams | now |
+   | import | 2026-12-28 | 2027-01-01 |
    |---|---:|---:|
-   | none | 53 M | 54 M |
-   | `std.io` | 63 M | 84 M |
-   | `std.log` | 71 M | 91 M |
-   | `std.net` | 83 M | 117 M |
-   | `std.process` | 89 M | 126 M |
-   | `std.http` | 110 M | 146 M |
+   | none | 45 M | 23 M |
+   | `std.io` | 118 M | 100 M |
+   | `std.log` | - | 132 M |
+   | `std.process` | 176 M | 162 M |
+   | `std.net` | - | 192 M |
+   | `std.request` | 233 M | 229 M |
+   | `std.http` | 266 M | 328 M |
 
-   Again on 2026-12-28: none 45 M, `std.io` 118 M, `std.http` 266 M, and `std.request` 233 M (49 M before it had
-   streams; 26 ms became 93 ms on a busy box). `std.process` 176 M (187 M before it moved to Chezzi).
-
+   `run` type-checks the program twice (`compile_tables_pass`, `src/checker/entry.rs`).
    First step: let the rule cover structs, protocol defaults and native std modules. After that: cache the
    check and the compile of std (parsing is already done at build time, `crates/chezzi-native/build.rs`).
 3. **Byte streams, the next parts** ([the standard](docs/contributing/code-conventions.md#the-binary-carrier-standard)): gzip and hash streams, CSV
@@ -93,7 +92,6 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
     `parallel` meets the halt. With `panic("boom")` in its place, the report shows them.
   - The run hangs when `--max-heap` trips while a `parallel` inside a `hash` method waits. The ignored test
     `a_halted_defer_join_never_runs_children_on_a_handed_over_stack` (`src/vm/tests/sched_wake.rs`) shows it.
-- A job parked in a stuck `defer` after a nursery child fault, with a cut sleeping body, is not reported as a deadlock.
 - A cancelled task whose `defer` waits on a socket that never fires hangs: a socket wait counts as awake (Go never
   reports a netpoll waiter as deadlocked either).
 - `io.read_line` faults on invalid UTF-8 at EOF; it should give an error, as `b.decode()` does.
