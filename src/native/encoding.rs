@@ -1,27 +1,24 @@
 //! `std.encoding` — reversible text codecs (base64, hex, URL percent-encoding).
 //!
-//! The `str` members take a `str` and operate on its UTF-8 bytes (matching `bytes(s)` / `s.encode()`),
-//! returning `str` (infallible encode) or `Result[str]` (decode — malformed input or non-UTF-8
-//! decoded bytes are a recoverable `Err`, never a panic): a str-typed decode that would produce
-//! arbitrary bytes is UTF-8-validated and surfaced as an `Err`. R1 added the BINARY twins
-//! `base64_encode_bytes` / `base64_decode_bytes`, which carry raw `bytes` across the native seam
-//! ([`super::Host::arg_bytes`] / [`super::NativeRet::Bytes`]) and so round-trip arbitrary data.
+//! A base64 or hex encoder takes raw `bytes` (`std/encoding.chz` makes them of a `BytesLike`) and gives a
+//! `str`; its decoder takes a `str` and gives `bytes!`, so arbitrary data survives a round trip. Malformed
+//! input is a recoverable `Err`, never a panic. Percent-encoding is `str` to `str`, and `url_decode` gives an
+//! `Err` for bytes that are not UTF-8.
 //!
-//! - base64: RFC 4648 — `base64_encode`/`base64_decode` (std `+/` alphabet, `=` padding), the
-//!   URL-safe `base64_encode_url`/`base64_decode_url` (`-_` alphabet), and the binary
-//!   `base64_encode_bytes`/`base64_decode_bytes` (std alphabet). Decode strips/accepts padding;
+//! - base64: RFC 4648 — `_base64_encode`/`base64_decode` (std `+/` alphabet, `=` padding) and the
+//!   URL-safe `_base64_encode_url`/`base64_decode_url` (`-_` alphabet). Decode strips/accepts padding;
 //!   the std decoder rejects `-_` and the url decoder rejects `+/`. Decode ignores `\r`/`\n`
 //!   anywhere (Go); any other non-alphabet byte, space and tab included, is an `Err`.
-//! - hex: lowercase `hex_encode`, `hex_decode` (rejects odd length / non-hex digits).
+//! - hex: lowercase `_hex_encode`, `hex_decode` (rejects odd length / non-hex digits).
 //! - url: RFC 3986 COMPONENT percent-encoding — `url_encode` keeps the unreserved set
 //!   `A-Za-z0-9-._~` literal and `%XX`-escapes everything else (uppercase hex); `url_decode` reverses
 //!   it (strict — `+` is NOT treated as space; that is `application/x-www-form-urlencoded`, not 3986,
 //!   and `Query` in `std/url/_query.chz` does it).
 //!
-//! All members are pure CPU str transforms (no I/O), so all are [`super::Kind::Inline`] on their registry entry — they run
+//! All members are pure CPU transforms (no I/O), so all are [`super::Kind::Inline`] on their registry entry — they run
 //! inline, with no dispatch-order concern, by construction at the NativeFn seam.
 
-use super::{Host, HostError, Kind, NativeFn, NativeRet, expect_args};
+use super::{Host, HostError, Kind, NativeFn, NativeRet, expect_args, result_of};
 
 const STD_ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const URL_ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -110,65 +107,36 @@ fn b64_decode(s: &str, alphabet: &[u8; 64]) -> Result<Vec<u8>, HostError> {
     Ok(out)
 }
 
-/// Lower decoded bytes to a `Result[str]`: valid UTF-8 → `Ok`, else a recoverable `Err`.
-fn bytes_to_result(bytes: Vec<u8>, codec: &str) -> NativeRet {
-    match String::from_utf8(bytes) {
-        Ok(s) => NativeRet::Ok(Box::new(NativeRet::Str(s))),
-        Err(_) => NativeRet::Err(format!("{codec}: decoded bytes are not valid UTF-8")),
-    }
-}
-
 fn base64_encode(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "base64_encode", 1)?;
-    let s = h.arg_str(0)?;
-    Ok(NativeRet::Str(b64_encode(s.as_bytes(), STD_ALPHABET)))
+    let b = h.arg_bytes(0)?;
+    Ok(NativeRet::Str(b64_encode(&b, STD_ALPHABET)))
 }
 
 fn base64_encode_url(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "base64_encode_url", 1)?;
-    let s = h.arg_str(0)?;
-    Ok(NativeRet::Str(b64_encode(s.as_bytes(), URL_ALPHABET)))
+    let b = h.arg_bytes(0)?;
+    Ok(NativeRet::Str(b64_encode(&b, URL_ALPHABET)))
 }
 
 fn base64_decode(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "base64_decode", 1)?;
     let s = h.arg_str(0)?;
-    match b64_decode(&s, STD_ALPHABET) {
-        Ok(bytes) => Ok(bytes_to_result(bytes, "base64")),
-        Err(e) => Ok(NativeRet::Err(e.message)),
-    }
+    let bytes = b64_decode(&s, STD_ALPHABET).map_err(|e| e.message);
+    Ok(result_of(bytes, NativeRet::Bytes))
 }
 
 fn base64_decode_url(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "base64_decode_url", 1)?;
     let s = h.arg_str(0)?;
-    match b64_decode(&s, URL_ALPHABET) {
-        Ok(bytes) => Ok(bytes_to_result(bytes, "base64")),
-        Err(e) => Ok(NativeRet::Err(e.message)),
-    }
-}
-
-/// R1 — the BINARY twins of `base64_encode`/`base64_decode` (std alphabet): they take/return raw
-/// `bytes` instead of round-tripping through UTF-8, so arbitrary binary data survives.
-fn base64_encode_bytes(h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    expect_args(h, "base64_encode_bytes", 1)?;
-    let b = h.arg_bytes(0)?;
-    Ok(NativeRet::Str(b64_encode(&b, STD_ALPHABET)))
-}
-
-fn base64_decode_bytes(h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    expect_args(h, "base64_decode_bytes", 1)?;
-    let s = h.arg_str(0)?;
-    match b64_decode(&s, STD_ALPHABET) {
-        Ok(bytes) => Ok(NativeRet::Ok(Box::new(NativeRet::Bytes(bytes)))),
-        Err(e) => Ok(NativeRet::Err(e.message)),
-    }
+    let bytes = b64_decode(&s, URL_ALPHABET).map_err(|e| e.message);
+    Ok(result_of(bytes, NativeRet::Bytes))
 }
 
 fn hex_encode(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "hex_encode", 1)?;
-    let s = h.arg_str(0)?;
-    Ok(NativeRet::Str(hex_encode_bytes(s.as_bytes())))
+    let b = h.arg_bytes(0)?;
+    Ok(NativeRet::Str(hex_encode_bytes(&b)))
 }
 
 /// Encode bytes to lowercase hex.
@@ -199,7 +167,7 @@ fn hex_decode(h: &mut dyn Host) -> Result<NativeRet, HostError> {
         }
         i += 2;
     }
-    Ok(bytes_to_result(out, "hex"))
+    Ok(NativeRet::Ok(Box::new(NativeRet::Bytes(out))))
 }
 
 /// RFC 3986 unreserved: ALPHA / DIGIT / "-" / "." / "_" / "~".
@@ -257,21 +225,19 @@ fn percent_decode(bytes: &[u8]) -> Result<Vec<u8>, String> {
 fn url_decode(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "url_decode", 1)?;
     let s = h.arg_str(0)?;
-    match percent_decode(s.as_bytes()) {
-        Ok(bytes) => Ok(bytes_to_result(bytes, "url")),
-        Err(m) => Ok(NativeRet::Err(m)),
-    }
+    let text = percent_decode(s.as_bytes()).and_then(|bytes| {
+        String::from_utf8(bytes).map_err(|_| "url: decoded bytes are not valid UTF-8".into())
+    });
+    Ok(result_of(text, NativeRet::Str))
 }
 
 /// Callable members. `(name, fn, kind)`.
 pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
-    ("base64_encode", base64_encode, Kind::Inline),
-    ("base64_encode_url", base64_encode_url, Kind::Inline),
+    ("_base64_encode", base64_encode, Kind::Inline),
+    ("_base64_encode_url", base64_encode_url, Kind::Inline),
     ("base64_decode", base64_decode, Kind::Inline),
     ("base64_decode_url", base64_decode_url, Kind::Inline),
-    ("base64_encode_bytes", base64_encode_bytes, Kind::Inline),
-    ("base64_decode_bytes", base64_decode_bytes, Kind::Inline),
-    ("hex_encode", hex_encode, Kind::Inline),
+    ("_hex_encode", hex_encode, Kind::Inline),
     ("hex_decode", hex_decode, Kind::Inline),
     ("url_encode", url_encode, Kind::Inline),
     ("url_decode", url_decode, Kind::Inline),
@@ -281,8 +247,8 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
 mod tests {
     use super::*;
 
-    /// A minimal str-only `Host` for exercising the encoding natives in isolation. Carries one str
-    /// slot per arg; the encoding fns read `arg_str(0)`.
+    /// A minimal `Host` for exercising the encoding natives in isolation. Carries one str slot per
+    /// arg; an encoder reads its UTF-8 bytes with `arg_bytes(0)`, a decoder `arg_str(0)`.
     #[derive(Default)]
     struct StrHost {
         strs: Vec<String>,
@@ -309,6 +275,9 @@ mod tests {
             self.strs.get(i).cloned().ok_or(HostError {
                 message: "missing arg".into(),
             })
+        }
+        fn arg_bytes(&mut self, i: usize) -> Result<Vec<u8>, HostError> {
+            self.arg_str(i).map(String::into_bytes)
         }
         fn arg_str_map(&mut self, _i: usize) -> Result<Vec<(String, String)>, HostError> {
             Err(HostError {
@@ -354,6 +323,16 @@ mod tests {
         }
     }
 
+    fn dec_bytes(f: NativeFn, s: &str) -> Vec<u8> {
+        match f(&mut host(s)).unwrap() {
+            NativeRet::Ok(b) => match *b {
+                NativeRet::Bytes(out) => out,
+                other => panic!("expected ?Bytes, got {other:?}"),
+            },
+            other => panic!("expected Ok, got {other:?}"),
+        }
+    }
+
     fn dec_err(f: NativeFn, s: &str) {
         match f(&mut host(s)).unwrap() {
             NativeRet::Err(_) => {}
@@ -376,18 +355,18 @@ mod tests {
 
     #[test]
     fn base64_roundtrip_and_decode_errors() {
-        assert_eq!(dec_ok(base64_decode, "TWFu"), "Man");
+        assert_eq!(dec_bytes(base64_decode, "TWFu"), b"Man");
         for s in ["", "f", "fo", "foo", "foob", "fooba", "foobar"] {
             let e = enc(base64_encode, s);
-            assert_eq!(dec_ok(base64_decode, &e), s);
+            assert_eq!(dec_bytes(base64_decode, &e), s.as_bytes());
         }
         // Malformed input → recoverable Err (no panic).
         dec_err(base64_decode, "!!!!");
         dec_err(base64_decode, "abc"); // length not a multiple of 4
         dec_err(base64_decode, "ab=c"); // misplaced padding
-        // base64 of a single 0xFF byte ("/w==") decodes to a non-UTF-8 byte → Err.
+        // A decoder gives bytes: a byte that is no UTF-8 text survives the round trip.
         let enc_ff = b64_encode(&[0xFF], STD_ALPHABET);
-        dec_err(base64_decode, &enc_ff);
+        assert_eq!(dec_bytes(base64_decode, &enc_ff), [0xFF]);
     }
 
     #[test]
@@ -398,8 +377,8 @@ mod tests {
         assert_eq!(b64_encode(&bytes, URL_ALPHABET), "-_8=");
         // url round-trips on text.
         assert_eq!(
-            dec_ok(base64_decode_url, &enc(base64_encode_url, "foobar")),
-            "foobar"
+            dec_bytes(base64_decode_url, &enc(base64_encode_url, "foobar")),
+            b"foobar"
         );
         // url decoder rejects a std-alphabet "+/" input.
         dec_err(base64_decode_url, "+/8=");
@@ -411,14 +390,14 @@ mod tests {
     fn hex_vectors_and_errors() {
         assert_eq!(enc(hex_encode, ""), "");
         assert_eq!(enc(hex_encode, "foo"), "666f6f");
-        assert_eq!(dec_ok(hex_decode, "666f6f"), "foo");
-        assert_eq!(dec_ok(hex_decode, ""), "");
+        assert_eq!(dec_bytes(hex_decode, "666f6f"), b"foo");
+        assert_eq!(dec_bytes(hex_decode, ""), b"");
         for s in ["", "f", "foo", "foobar"] {
-            assert_eq!(dec_ok(hex_decode, &enc(hex_encode, s)), s);
+            assert_eq!(dec_bytes(hex_decode, &enc(hex_encode, s)), s.as_bytes());
         }
         dec_err(hex_decode, "zz"); // non-hex digit
         dec_err(hex_decode, "abc"); // odd length
-        dec_err(hex_decode, &hex_encode_bytes(&[0xFF])); // decodes to non-UTF-8
+        assert_eq!(dec_bytes(hex_decode, "ff"), [0xFF]); // no UTF-8 text
     }
 
     #[test]

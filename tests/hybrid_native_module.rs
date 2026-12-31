@@ -102,12 +102,12 @@ fn native_file_can_import_another_module() {
     let math = stddir.0.join("math.chz");
     let mut src = std::fs::read_to_string(&math).unwrap();
     src.push_str(
-        "\nimport std.binary as b\n\
+        "\nimport std.encoding as b\n\
          fn word(n: int) -> str {\n\
         \x20   if n % 2 == 0 {\n\
-        \x20       return b.hex(b\"even\")\n\
+        \x20       return b.hex_encode(b\"even\")\n\
         \x20   }\n\
-        \x20   return b.hex(b\"odd\")\n\
+        \x20   return b.hex_encode(b\"odd\")\n\
         }\n",
     );
     std::fs::write(&math, src).unwrap();
@@ -213,9 +213,9 @@ fn ill_typed_bodied_native_struct_method_is_rejected() {
 const BOUND_ONCE: &[(&str, &str, &str, &str)] = &[
     (
         "math.chz",
-        "\nimport hex from std.binary\nimport hex from std.binary\n",
+        "\nimport join from std.binary\nimport join from std.binary\n",
         "math",
-        "'hex' is already imported",
+        "'join' is already imported",
     ),
     (
         "math.chz",

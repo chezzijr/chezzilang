@@ -91,7 +91,7 @@ fn native_ret_bytes_lowers_to_bytes() {
 import std.encoding
 
 fn go() -> int! {
-    b := encoding.base64_decode_bytes(\"AAD/\")?
+    b := encoding.base64_decode(\"AAD/\")?
     print(b.len())
     print(b[0])
     print(b[2])
@@ -120,9 +120,9 @@ import std.crypto
 import std.encoding
 
 fn main() {
-    print(crypto.sha256_bytes(b\"abc\"))
-    print(crypto.sha256_bytes(bytes.from_iter(bytearray.from_iter(b\"abc\"))))
-    print(encoding.base64_encode_bytes(b\"\\x00\\xff\"))
+    print(crypto.sha256(b\"abc\"))
+    print(crypto.sha256(bytes.from_iter(bytearray.from_iter(b\"abc\"))))
+    print(encoding.base64_encode(b\"\\x00\\xff\"))
 }
 main()
 ";
@@ -140,7 +140,7 @@ fn host_arg_bytes_rejects_non_bytes() {
     use crate::native::Host;
     let entry = write_temp_chz(
         "r1_arg_bytes_bad",
-        "import std.crypto\n\nfn main() {\n    print(crypto.sha256_bytes(7))\n}\nmain()\n",
+        "import std.crypto\n\nfn main() {\n    print(crypto.hmac_sha256(7, b\"\"))\n}\nmain()\n",
     );
     let graph = crate::resolver::build_graph(&entry).expect("resolve");
     let errs =

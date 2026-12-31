@@ -404,7 +404,7 @@ fn main() {
 #[test]
 fn std_str_pure_chezzi_with_mixed_native_import() {
     // std.binary is a real Chezzi file (std/binary.chz); std.io is native — both in one program.
-    let src = "import std.io\nimport std.binary as bin\nfn main() {\n    io.print(bin.hex(b\"ab\"))\n    if bin.starts_with(b\"abc\", b\"ab\") {\n        io.print(\"prefix\")\n    }\n    for part in bin.split(b\"a,b,c\", b\",\") {\n        io.print(part.decode_lossy())\n    }\n}\nmain()";
+    let src = "import std.io\nimport std.binary as bin\nfn main() {\n    io.print(bin.join([b\"61\", b\"62\"], b\"\").decode_lossy())\n    if bin.starts_with(b\"abc\", b\"ab\") {\n        io.print(\"prefix\")\n    }\n    for part in bin.split(b\"a,b,c\", b\",\") {\n        io.print(part.decode_lossy())\n    }\n}\nmain()";
     assert_eq!(golden_entry(src), "6162\nprefix\na\nb\nc\n");
 }
 

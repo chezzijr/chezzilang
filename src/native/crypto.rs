@@ -1,8 +1,8 @@
 //! `std.crypto` — digests, HMAC, password hashing / KDF, AEAD, constant-time compare.
 //!
-//! `sha256`/`sha1`/`sha512`/`md5` hash the UTF-8 bytes of a `str`; their `_bytes` twins hash raw
-//! `bytes`. All return the lowercase-hex digest as a `str` (always valid UTF-8, so infallible — no
-//! `Result`). SHA-256/SHA-1/SHA-512 follow FIPS 180-4; MD5 follows RFC 1321. `hmac_sha256(key, msg)`
+//! `_sha256`/`_sha1`/`_sha512`/`_md5` hash raw `bytes`; the public functions of `std/crypto.chz` take a
+//! `BytesLike`. All return the lowercase-hex digest as a `str` (always valid UTF-8, so infallible — no
+//! `Result`). SHA-256/SHA-1/SHA-512 follow FIPS 180-4; MD5 follows RFC 1321. `_hmac_sha256(key, msg)`
 //! is HMAC-SHA-256 (RFC 2104) over two `bytes` args.
 //!
 //! Every algorithm comes from an owner-approved RustCrypto crate; none is written here: the digests
@@ -64,46 +64,26 @@ fn to_hex(bytes: &[u8]) -> String {
 
 fn sha256(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "sha256", 1)?;
-    let s = h.arg_str(0)?;
-    Ok(NativeRet::Str(to_hex(&sha256_digest(s.as_bytes()))))
-}
-
-/// R1 — SHA-256 of raw `bytes`: hashing binary data (a file read through
-/// `io.read_bytes`, a socket payload) without a lossy UTF-8 detour.
-fn sha256_bytes(h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    expect_args(h, "sha256_bytes", 1)?;
     let b = h.arg_bytes(0)?;
     Ok(NativeRet::Str(to_hex(&sha256_digest(&b))))
 }
 
 fn sha1(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "sha1", 1)?;
-    let s = h.arg_str(0)?;
-    Ok(NativeRet::Str(to_hex(&sha1_digest(s.as_bytes()))))
-}
-
-fn sha1_bytes(h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    expect_args(h, "sha1_bytes", 1)?;
     let b = h.arg_bytes(0)?;
     Ok(NativeRet::Str(to_hex(&sha1_digest(&b))))
 }
 
 fn sha512(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "sha512", 1)?;
-    let s = h.arg_str(0)?;
-    Ok(NativeRet::Str(to_hex(&sha512_digest(s.as_bytes()))))
-}
-
-fn sha512_bytes(h: &mut dyn Host) -> Result<NativeRet, HostError> {
-    expect_args(h, "sha512_bytes", 1)?;
     let b = h.arg_bytes(0)?;
     Ok(NativeRet::Str(to_hex(&sha512_digest(&b))))
 }
 
 fn md5(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "md5", 1)?;
-    let s = h.arg_str(0)?;
-    Ok(NativeRet::Str(to_hex(&md5_digest(s.as_bytes()))))
+    let b = h.arg_bytes(0)?;
+    Ok(NativeRet::Str(to_hex(&md5_digest(&b))))
 }
 
 /// HMAC-SHA-256 (RFC 2104) of `msg` under `key`, both raw `bytes` → lowercase-hex `str`.
@@ -499,14 +479,11 @@ fn aead_open(h: &mut dyn Host) -> Result<NativeRet, HostError> {
 
 /// Callable members. `(name, fn, kind)`.
 pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
-    ("sha256", sha256, Kind::Inline),
-    ("sha256_bytes", sha256_bytes, Kind::Inline),
-    ("sha1", sha1, Kind::Inline),
-    ("sha1_bytes", sha1_bytes, Kind::Inline),
-    ("sha512", sha512, Kind::Inline),
-    ("sha512_bytes", sha512_bytes, Kind::Inline),
-    ("md5", md5, Kind::Inline),
-    ("hmac_sha256", hmac_sha256_fn, Kind::Inline),
+    ("_sha256", sha256, Kind::Inline),
+    ("_sha1", sha1, Kind::Inline),
+    ("_sha512", sha512, Kind::Inline),
+    ("_md5", md5, Kind::Inline),
+    ("_hmac_sha256", hmac_sha256_fn, Kind::Inline),
     ("secure_bytes", secure_bytes, Kind::Inline),
     ("token_hex", token_hex, Kind::Inline),
     ("ct_eq", ct_eq, Kind::Inline),
@@ -546,6 +523,9 @@ mod tests {
             self.strs.get(i).cloned().ok_or(HostError {
                 message: "missing arg".into(),
             })
+        }
+        fn arg_bytes(&mut self, i: usize) -> Result<Vec<u8>, HostError> {
+            self.arg_str(i).map(String::into_bytes)
         }
         fn arg_str_map(&mut self, _i: usize) -> Result<Vec<(String, String)>, HostError> {
             Err(HostError {

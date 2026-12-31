@@ -1,7 +1,7 @@
 # std.crypto — cryptographic digests, HMAC, password hashing/KDF and AEAD.
 #
-# Import with `import std.crypto`. Digest functions take a `str` and hash its UTF-8 bytes to
-# lowercase hex; the `_bytes` variants take raw `bytes` and do the same. Passwords and keys use
+# Import with `import std.crypto`. A digest function takes a `str` (as UTF-8), `bytes`, a `bytearray`
+# or a type that lists `BytesLike`, and gives lowercase hex. Passwords and keys use
 # raw `bytes` (convert a `str` with `.encode()`). Invalid keys, nonces or parameters return a
 # recoverable error rather than panicking.
 
@@ -10,31 +10,56 @@
 # (keeping the `native` marker), and the checker harvests the `native fn` declarations below as the
 # module's SIGNATURE source — retiring the hand-built `native_module_sig` crypto arm.
 #
-# Every declaration is BODY-LESS: the implementations stay native (name-keyed in `src/native/crypto.rs`,
-# dispatched via `native_members("std.crypto")`). Each digest hashes the str's UTF-8 bytes → lowercase-hex
-# `str` (infallible). The P2 password-hashing / AEAD members use the owner-approved RustCrypto crates;
-# they take and return raw `bytes` (the binary-carrier standard), and an invalid key/nonce/parameter is
-# a `!e`, never a panic or a silent truncation.
+# HYBRID module: each `native fn` is BODY-LESS (name-keyed in `src/native/crypto.rs`, dispatched via
+# `native_members("std.crypto")`) and takes raw `bytes`; a public digest is a Chezzi function that takes a
+# `BytesLike` and calls its `_` native. A digest is a lowercase-hex `str` (infallible). The P2
+# password-hashing / AEAD members use the owner-approved RustCrypto crates; they take and return raw
+# `bytes` (the binary-carrier standard), and an invalid key/nonce/parameter is a `!e`, never a panic or
+# a silent truncation.
 
-# SHA-256 of the string's UTF-8 bytes, as lowercase hex
-native fn sha256(s: str) -> str
-# SHA-256 of raw binary data — e.g. sha256_bytes(io.read_bytes(p)). Takes a `bytes`; convert a
-# `bytearray` buffer with `bytes.from_iter(ba)`.
-native fn sha256_bytes(b: bytes) -> str
-# SHA-1 (FIPS 180-4). NOT collision-resistant (SHAttered, 2017) — for git object ids / legacy
-# protocol interop / non-security checksums only, never signatures or integrity vs an adversary.
-native fn sha1(s: str) -> str
-# SHA-1 of raw bytes, as lowercase hex (legacy interop only, not collision-resistant)
-native fn sha1_bytes(b: bytes) -> str
-# SHA-512 (FIPS 180-4).
-native fn sha512(s: str) -> str
-# SHA-512 of raw bytes, as lowercase hex
-native fn sha512_bytes(b: bytes) -> str
-# MD5 of the string's UTF-8 bytes, as lowercase hex (checksums only, not a security hash)
-native fn md5(s: str) -> str
-# HMAC-SHA-256 (RFC 2104) — keyed message authentication. Both args are raw `bytes`; convert a
-# `str` with `bytes.from_iter(s.encode())` or use a `b"..."` byte literal.
-native fn hmac_sha256(key: bytes, msg: bytes) -> str
+import BytesLike from std.binary
+
+# The natives over raw bytes; the public functions below take a `BytesLike`.
+
+# SHA-256 of the bytes
+native fn _sha256(data: bytes) -> str
+# SHA-1 of the bytes
+native fn _sha1(data: bytes) -> str
+# SHA-512 of the bytes
+native fn _sha512(data: bytes) -> str
+# MD5 of the bytes
+native fn _md5(data: bytes) -> str
+# HMAC-SHA-256 of the bytes
+native fn _hmac_sha256(key: bytes, msg: bytes) -> str
+
+# SHA-256 (FIPS 180-4) of `data`, as lowercase hex
+fn sha256(data: BytesLike) -> str {
+    return _sha256(data.as_bytes())
+}
+
+# SHA-1 (FIPS 180-4) of `data`, as lowercase hex. NOT collision-resistant (SHAttered, 2017) — for git
+# object ids / legacy protocol interop / non-security checksums only, never signatures or integrity
+# vs an adversary.
+fn sha1(data: BytesLike) -> str {
+    return _sha1(data.as_bytes())
+}
+
+# SHA-512 (FIPS 180-4) of `data`, as lowercase hex
+fn sha512(data: BytesLike) -> str {
+    return _sha512(data.as_bytes())
+}
+
+# MD5 of `data`, as lowercase hex (checksums only, not a security hash)
+fn md5(data: BytesLike) -> str {
+    return _md5(data.as_bytes())
+}
+
+# HMAC-SHA-256 (RFC 2104) of `msg`, as lowercase hex — keyed message authentication. `key` is raw
+# `bytes`; convert a `str` with `.encode()` or use a `b"..."` byte literal.
+fn hmac_sha256(key: bytes, msg: BytesLike) -> str {
+    return _hmac_sha256(key, msg.as_bytes())
+}
+
 # CSPRNG (Python `secrets`). Draws from the OS entropy source — Linux `getrandom(2)`, falling back to
 # `/dev/urandom` on the other unixes (macOS, the BSDs, Android, iOS) — and FAILS CLOSED: if the OS has
 # no entropy (or the target is non-unix) it faults recoverably (catchable by `recover`), NEVER

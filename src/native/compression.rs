@@ -122,14 +122,15 @@ fn inflate(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     ))
 }
 
-/// Callable members. `(name, fn, kind)`.
+/// Callable members. `(name, fn, kind)`. Each is the raw-byte native under the public function of
+/// `std/compression.chz`, whose name (no `_`) the error messages carry.
 pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
-    ("gzip", gzip, Kind::Inline),
-    ("gunzip", gunzip, Kind::Inline),
-    ("zlib", zlib, Kind::Inline),
-    ("unzlib", unzlib, Kind::Inline),
-    ("deflate", deflate, Kind::Inline),
-    ("inflate", inflate, Kind::Inline),
+    ("_gzip", gzip, Kind::Inline),
+    ("_gunzip", gunzip, Kind::Inline),
+    ("_zlib", zlib, Kind::Inline),
+    ("_unzlib", unzlib, Kind::Inline),
+    ("_deflate", deflate, Kind::Inline),
+    ("_inflate", inflate, Kind::Inline),
 ];
 
 #[cfg(test)]

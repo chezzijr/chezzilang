@@ -1,7 +1,7 @@
 # tests/chz/stdlib/binary_test.chz — std.binary byte helpers.
 #
 # Deterministic goldens: `find`/`rfind` use the `int?` carrier (no -1 sentinel), split/replace follow
-# Python's `bytes` rules, and `hex`/`from_hex` round-trip a non-UTF-8 payload.
+# Python's `bytes` rules.
 
 import std.binary as bin
 import BytesLike from std.binary
@@ -120,31 +120,6 @@ test "strip and prefix suffix" {
     assert bin.strip_prefix(b"abc", b"zz") == b"abc"
     assert bin.strip_suffix(b"abc", b"bc") == b"a"
     assert bin.strip_suffix(b"abc", b"zz") == b"abc"
-}
-
-test "hex round trips binary" {
-    assert bin.hex(b"") == ""
-    assert bin.hex(b"\x00\xff") == "00ff"
-    assert bin.hex(b"abc") == "616263"
-    match bin.from_hex("00ff") {
-        ?b { assert b == b"\x00\xff" }
-        !e { assert false, e.error() }
-    }
-    match bin.from_hex(bin.hex(b"\xff\x00PNG")) {
-        ?b { assert b == b"\xff\x00PNG" }
-        !e { assert false, e.error() }
-    }
-}
-
-test "from hex rejects bad input" {
-    match bin.from_hex("0") {
-        ?_ { assert false, "an odd length must error" }
-        !e { assert e.error().contains("odd length"), e.error() }
-    }
-    match bin.from_hex("0g") {
-        ?_ { assert false, "a non-hex digit must error" }
-        !e { assert e.error().contains("invalid hex digit"), e.error() }
-    }
 }
 
 fn _raw(b: BytesLike) -> bytes {

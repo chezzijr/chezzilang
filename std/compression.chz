@@ -1,18 +1,20 @@
 # std.compression — one-shot gzip, zlib and raw DEFLATE compression.
 #
-# Import with `import std.compression`. Each compressor returns `bytes`; each decompressor
-# returns `bytes!`, reporting corrupt or truncated input as a recoverable error. gzip and zlib
-# verify their checksums; raw DEFLATE has no checksum. Decompressed output is capped at 256 MiB
-# per call. There is no streaming handle; for files use `std.io` `read_bytes` / `write_bytes`.
+# Import with `import std.compression`. Every function takes a `str` (as UTF-8), `bytes`, a `bytearray`
+# or a type that lists `BytesLike`. Each compressor returns `bytes`; each decompressor returns `bytes!`,
+# reporting corrupt or truncated input as a recoverable error. gzip and zlib verify their checksums; raw
+# DEFLATE has no checksum. Decompressed output is capped at 256 MiB per call. There is no streaming
+# handle; for files use `std.io` `read_bytes` / `write_bytes`.
 
 # FILE-BACKED, IMPORT-GATED native module (same pattern as std/crypto.chz). Its functions are in
 # scope ONLY after `import std.compression` (or an `import … from std.compression`). The resolver
 # loads this real file (keeping the `native` marker), and the checker harvests the `native fn`
 # declarations below as the module's SIGNATURE source.
 #
-# Every declaration is BODY-LESS: the implementations stay native (name-keyed in
-# `src/native/compression.rs`, dispatched via `native_members("std.compression")`). They are backed
-# by the owner-approved `flate2` crate (pure-Rust miniz_oxide backend, pinned in
+# HYBRID module: each `native fn` is BODY-LESS (name-keyed in `src/native/compression.rs`, dispatched
+# via `native_members("std.compression")`) and takes raw `bytes`; the public functions are Chezzi
+# wrappers that take a `BytesLike`. The natives are backed by the owner-approved `flate2` crate
+# (pure-Rust miniz_oxide backend, pinned in
 # `crates/chezzi-native/Cargo.toml`).
 #
 # A COMPRESSOR is infallible (`-> bytes`): its sink is a `Vec`, which cannot fail to write. A
@@ -24,16 +26,50 @@
 # not allocate without bound, but N concurrent calls can hold N x 256 MiB (there is no process-wide
 # budget). There is no streaming handle; for a file use `io.read_bytes` / `io.write_bytes`.
 
+import BytesLike from std.binary
+
+# The natives over raw bytes; the public functions below take a `BytesLike`.
+
+# gzip the bytes
+native fn _gzip(data: bytes) -> bytes
+# decompress gzip bytes
+native fn _gunzip(data: bytes) -> bytes!
+# zlib-compress the bytes
+native fn _zlib(data: bytes) -> bytes
+# decompress zlib bytes
+native fn _unzlib(data: bytes) -> bytes!
+# raw-DEFLATE the bytes
+native fn _deflate(data: bytes) -> bytes
+# decompress raw DEFLATE bytes
+native fn _inflate(data: bytes) -> bytes!
+
 # gzip (RFC 1952) compression at the default level (6)
-native fn gzip(data: bytes) -> bytes
+fn gzip(data: BytesLike) -> bytes {
+    return _gzip(data.as_bytes())
+}
+
 # decompress a gzip stream, all concatenated members included; verifies each member's CRC-32
 # and length, and rejects trailing non-member bytes (`!e` on corrupt/truncated input)
-native fn gunzip(data: bytes) -> bytes!
+fn gunzip(data: BytesLike) -> bytes! {
+    return _gunzip(data.as_bytes())
+}
+
 # zlib (RFC 1950) compression at the default level (6)
-native fn zlib(data: bytes) -> bytes
+fn zlib(data: BytesLike) -> bytes {
+    return _zlib(data.as_bytes())
+}
+
 # decompress one zlib stream, verifying its Adler-32 (`!e` on corrupt/truncated input)
-native fn unzlib(data: bytes) -> bytes!
+fn unzlib(data: BytesLike) -> bytes! {
+    return _unzlib(data.as_bytes())
+}
+
 # raw DEFLATE (RFC 1951) compression at the default level (6)
-native fn deflate(data: bytes) -> bytes
+fn deflate(data: BytesLike) -> bytes {
+    return _deflate(data.as_bytes())
+}
+
 # decompress raw DEFLATE (`!e` on a truncated stream; it carries no checksum)
-native fn inflate(data: bytes) -> bytes!
+fn inflate(data: BytesLike) -> bytes! {
+    return _inflate(data.as_bytes())
+}

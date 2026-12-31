@@ -72,10 +72,10 @@ it. The 2x rule decides a move too: a row that says "moves" is measured before t
 | `std._request` | `send` `finish` `start` | stays | the HTTP and TLS crate: a request that holds both bodies, and one that streams them over two pipes. A thread runs it, and the program waits on an `Fd` |
 | `std.crypto` | `secure_bytes` | stays | OS random source |
 | `std.crypto` | `ct_eq` `pbkdf2_sha256` `argon2id` `argon2id_verify` `aead_seal` `aead_open` | stays | constant time, checked crates |
-| `std.crypto` | `sha256` `sha256_bytes` `sha1` `sha1_bytes` `sha512` `sha512_bytes` `md5` `hmac_sha256` | measure | a loop over bytes; expected to stay |
+| `std.crypto` | `_sha256` `_sha1` `_sha512` `_md5` `_hmac_sha256` | measure | a loop over bytes; expected to stay |
 | `std.crypto` | `token_hex` | moves | `secure_bytes` and a hex text |
-| `std.compression` | `gzip` `gunzip` `zlib` `unzlib` `deflate` `inflate` | measure | a loop over bits; expected to stay |
-| `std.encoding` | `base64_encode` `base64_encode_url` `base64_decode` `base64_decode_url` `base64_encode_bytes` `base64_decode_bytes` `hex_encode` `hex_decode` `url_encode` `url_decode` | measure | a loop over bytes; expected to stay |
+| `std.compression` | `_gzip` `_gunzip` `_zlib` `_unzlib` `_deflate` `_inflate` | measure | a loop over bits; expected to stay |
+| `std.encoding` | `_base64_encode` `_base64_encode_url` `base64_decode` `base64_decode_url` `_hex_encode` `hex_decode` `url_encode` `url_decode` | measure | a loop over bytes; expected to stay |
 | `std._url` | `parse` `join` `with_query` | stays | the `url` crate, which `std._request` uses too; `std.url` is Chezzi over it |
 | `std.regex` | `is_match` `find` `find_all` `find_all_text` `replace_all` `split` | stays | the `regex` crate; the match loop runs per character |
 | `std.math` | `floor` `ceil` `round` `trunc` `sqrt` `cbrt` `hypot` `pow` `exp` `ln` `log2` `log10` `log` `sin` `cos` `tan` `asin` `acos` `atan` `atan2` | stays | the CPU or the C math library gives the exact bits |

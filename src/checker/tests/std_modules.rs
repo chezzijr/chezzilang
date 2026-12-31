@@ -239,7 +239,8 @@ fn removed_string_and_iter_functions_are_rejected() {
     }
 }
 
-/// A name that `std` no longer gives: a helper made private (2026-12-31). No alias is left.
+/// A name that `std` no longer gives: a helper made private, or a second name of a function (2026-12-31).
+/// No alias is left.
 #[test]
 fn removed_std_names_are_rejected() {
     let removed = [
@@ -258,6 +259,9 @@ fn removed_std_names_are_rejected() {
         ("std.csv", "needs_quote quote_field"),
         ("std.http", "MAX_HEAD HARD_HEAD MAX_BODY TOKEN_PUNCT"),
         ("std.path", "SEP DOT"),
+        ("std.crypto", "sha1_bytes sha256_bytes sha512_bytes"),
+        ("std.encoding", "base64_encode_bytes base64_decode_bytes"),
+        ("std.binary", "hex from_hex"),
     ];
     let mut accepted = Vec::new();
     for (module, names) in removed {
@@ -1336,19 +1340,22 @@ fn enc_crypto_uuid_time_sig_from_file_not_native_module_sig() {
     }
 }
 
+/// The parameter type of a std function that takes any data.
+fn bytes_like() -> Ty {
+    Ty::Protocol("BytesLike".into(), vec![])
+}
+
 /// EXACT SIGS — the harvested fn sigs must byte-match what `native_module_sig` used to hand-build.
 #[test]
 fn enc_fn_sigs_exact() {
     let sig = native_module_sig_via_graph("encoding");
     let expected: Vec<(&str, Vec<Ty>, Ty)> = vec![
-        ("base64_encode", vec![Ty::Str], Ty::Str),
-        ("base64_encode_url", vec![Ty::Str], Ty::Str),
-        ("base64_decode", vec![Ty::Str], Ty::result(Ty::Str)),
-        ("base64_decode_url", vec![Ty::Str], Ty::result(Ty::Str)),
-        ("base64_encode_bytes", vec![Ty::Bytes], Ty::Str),
-        ("base64_decode_bytes", vec![Ty::Str], Ty::result(Ty::Bytes)),
-        ("hex_encode", vec![Ty::Str], Ty::Str),
-        ("hex_decode", vec![Ty::Str], Ty::result(Ty::Str)),
+        ("base64_encode", vec![bytes_like()], Ty::Str),
+        ("base64_encode_url", vec![bytes_like()], Ty::Str),
+        ("base64_decode", vec![Ty::Str], Ty::result(Ty::Bytes)),
+        ("base64_decode_url", vec![Ty::Str], Ty::result(Ty::Bytes)),
+        ("hex_encode", vec![bytes_like()], Ty::Str),
+        ("hex_decode", vec![Ty::Str], Ty::result(Ty::Bytes)),
         ("url_encode", vec![Ty::Str], Ty::Str),
         ("url_decode", vec![Ty::Str], Ty::result(Ty::Str)),
     ];
@@ -1634,14 +1641,11 @@ fn ffi_fn_sigs_exact() {
 fn crypto_fn_sigs_exact() {
     let sig = native_module_sig_via_graph("crypto");
     let expected: Vec<(&str, Vec<Ty>, Ty)> = vec![
-        ("sha256", vec![Ty::Str], Ty::Str),
-        ("sha256_bytes", vec![Ty::Bytes], Ty::Str),
-        ("sha1", vec![Ty::Str], Ty::Str),
-        ("sha1_bytes", vec![Ty::Bytes], Ty::Str),
-        ("sha512", vec![Ty::Str], Ty::Str),
-        ("sha512_bytes", vec![Ty::Bytes], Ty::Str),
-        ("md5", vec![Ty::Str], Ty::Str),
-        ("hmac_sha256", vec![Ty::Bytes, Ty::Bytes], Ty::Str),
+        ("sha256", vec![bytes_like()], Ty::Str),
+        ("sha1", vec![bytes_like()], Ty::Str),
+        ("sha512", vec![bytes_like()], Ty::Str),
+        ("md5", vec![bytes_like()], Ty::Str),
+        ("hmac_sha256", vec![Ty::Bytes, bytes_like()], Ty::Str),
         ("secure_bytes", vec![Ty::Int], Ty::Bytes),
         ("token_hex", vec![Ty::Int], Ty::Str),
         ("ct_eq", vec![Ty::Bytes, Ty::Bytes], Ty::Bool),
@@ -1685,12 +1689,12 @@ fn crypto_fn_sigs_exact() {
 fn compression_fn_sigs_exact() {
     let sig = native_module_sig_via_graph("compression");
     let expected: Vec<(&str, Vec<Ty>, Ty)> = vec![
-        ("gzip", vec![Ty::Bytes], Ty::Bytes),
-        ("gunzip", vec![Ty::Bytes], Ty::result(Ty::Bytes)),
-        ("zlib", vec![Ty::Bytes], Ty::Bytes),
-        ("unzlib", vec![Ty::Bytes], Ty::result(Ty::Bytes)),
-        ("deflate", vec![Ty::Bytes], Ty::Bytes),
-        ("inflate", vec![Ty::Bytes], Ty::result(Ty::Bytes)),
+        ("gzip", vec![bytes_like()], Ty::Bytes),
+        ("gunzip", vec![bytes_like()], Ty::result(Ty::Bytes)),
+        ("zlib", vec![bytes_like()], Ty::Bytes),
+        ("unzlib", vec![bytes_like()], Ty::result(Ty::Bytes)),
+        ("deflate", vec![bytes_like()], Ty::Bytes),
+        ("inflate", vec![bytes_like()], Ty::result(Ty::Bytes)),
     ];
     assert_eq!(
         sig.fns().count(),

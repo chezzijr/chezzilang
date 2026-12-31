@@ -103,7 +103,6 @@ fact appears. A free function comes first; a method needs a `native struct` decl
 | `std.http` | TLS; a request body given to the handler as a stream; `Expect: 100-continue` | P1 |
 | `std.compression` | zip, tar, streaming gzip | P1 |
 | `std.crypto` | bcrypt, scrypt, HKDF, AES-GCM | P1 |
-| `std.crypto`, `std.encoding` | an `md5` over bytes, URL-safe base64 over bytes; `BytesLike` in place of a function per type, also in `std.compression` | P3 |
 | `std.datetime` | local wall clock to a zone, embedded tzdata for systems other than Linux | P1 |
 | formats | TOML (first), YAML, MessagePack, CBOR: `std.codec`'s `Schema` types work with any `Source` and `Sink` | P2 |
 | `std.json` | a streaming parser, JSON pointer and patch | P2 |

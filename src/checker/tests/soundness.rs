@@ -1275,12 +1275,12 @@ fn range_sanctioned_positions_still_check() {
 /// `bytes` sink (the deliberate rule from 7b29552 — `bytearray_not_assignable_to_bytes`; a mutable
 /// buffer aliased under an immutable `bytes` type is the hole it closes), so a caller converts with
 /// `bytes(ba)` — an explicit copy, exactly like CPython's `bytes(ba)`. This pins the rule ACROSS the
-/// new seam (io / crypto / encoding / Socket), which is what the shipped doc comments now say.
+/// new seam (io / crypto / Socket), which is what the shipped doc comments now say.
 #[test]
 fn bytes_native_seam_takes_bytes_only_bytearray_needs_an_explicit_convert() {
     for (call, what) in [
-        ("crypto.sha256_bytes(ba)", "sha256_bytes"),
-        ("encoding.base64_encode_bytes(ba)", "base64_encode_bytes"),
+        ("crypto.hmac_sha256(ba, b\"\")", "hmac_sha256"),
+        ("crypto.ct_eq(b\"\", ba)", "ct_eq"),
         ("io.write_bytes(\"/dev/null\", ba)", "write_bytes"),
     ] {
         let errs = check_entry(&format!(
@@ -1303,7 +1303,7 @@ fn bytes_native_seam_takes_bytes_only_bytearray_needs_an_explicit_convert() {
     );
     // …and `bytes(ba)` is the documented convert — it type-checks everywhere the seam takes bytes.
     entry_ok(
-        "import std.crypto\nimport std.encoding\nimport std.io\n\nfn main() {\n    ba := bytearray.from_iter(b\"hi\")\n    print(crypto.sha256_bytes(bytes.from_iter(ba)))\n    print(encoding.base64_encode_bytes(bytes.from_iter(ba)))\n    match io.write_bytes(\"/dev/null\", bytes.from_iter(ba)) {\n        ?_ {}\n        !e: print(e.error())\n    }\n}\nmain()\n",
+        "import std.crypto\nimport std.encoding\nimport std.io\n\nfn main() {\n    ba := bytearray.from_iter(b\"hi\")\n    print(crypto.hmac_sha256(bytes.from_iter(ba), b\"\"))\n    print(encoding.base64_encode(bytes.from_iter(ba)))\n    match io.write_bytes(\"/dev/null\", bytes.from_iter(ba)) {\n        ?_ {}\n        !e: print(e.error())\n    }\n}\nmain()\n",
     );
     entry_ok(
         "import std.net\n\nfn go(sock: net.Socket) -> int! {\n    ba := bytearray.from_iter(b\"hi\")\n    n := sock.write_bytes(bytes.from_iter(ba))?\n    return ?n\n}\n\nfn main() {}\nmain()\n",

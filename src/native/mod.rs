@@ -1093,13 +1093,11 @@ mod tests {
         assert_eq!(
             enc,
             [
-                "base64_encode",
-                "base64_encode_url",
+                "_base64_encode",
+                "_base64_encode_url",
                 "base64_decode",
                 "base64_decode_url",
-                "base64_encode_bytes",
-                "base64_decode_bytes",
-                "hex_encode",
+                "_hex_encode",
                 "hex_decode",
                 "url_encode",
                 "url_decode",
@@ -1112,14 +1110,11 @@ mod tests {
         assert_eq!(
             cry,
             [
-                "sha256",
-                "sha256_bytes",
-                "sha1",
-                "sha1_bytes",
-                "sha512",
-                "sha512_bytes",
-                "md5",
-                "hmac_sha256",
+                "_sha256",
+                "_sha1",
+                "_sha512",
+                "_md5",
+                "_hmac_sha256",
                 "secure_bytes",
                 "token_hex",
                 "ct_eq",
@@ -1150,7 +1145,9 @@ mod tests {
             .collect();
         assert_eq!(
             comp,
-            ["gzip", "gunzip", "zlib", "unzlib", "deflate", "inflate"]
+            [
+                "_gzip", "_gunzip", "_zlib", "_unzlib", "_deflate", "_inflate"
+            ]
         );
     }
 

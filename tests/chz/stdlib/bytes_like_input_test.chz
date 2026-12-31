@@ -1,0 +1,115 @@
+# tests/chz/stdlib/bytes_like_input_test.chz — one function for text and bytes: `std.crypto`, `std.encoding` and
+# `std.compression` take a `BytesLike`, and a decoder gives `bytes`.
+
+import std.compression
+import std.crypto
+import std.encoding
+import BytesLike from std.binary
+
+# A type of the user that lists `BytesLike`.
+struct Packet(BytesLike) {
+    head: bytes
+    body: str
+
+    fn as_bytes(self) -> bytes {
+        return self.head + self.body.encode()
+    }
+}
+
+# "hé" in each form that a caller can have.
+fn forms() -> List[BytesLike] {
+    return ["hé", b"h\xc3\xa9", bytearray.from_iter(b"h\xc3\xa9"), Packet(b"h", "é")]
+}
+
+fn err_text[T](r: T!) -> str {
+    match r {
+        ?_ { return "returned Ok" }
+        !e { return e.error() }
+    }
+}
+
+test "a digest takes text, bytes, a buffer and a type of the user" {
+    for data in forms() {
+        assert crypto.md5(data) == "33fcd01258e6ba07ef405dc9e721f3a7"
+        assert crypto.sha1(data) == "96565112c667eb63e672b56c4401d0541eeada0e"
+        assert crypto.sha256(data) == "7dfbe0eab96510b11c9a2671d83019cd52953211294db5f917ffa0b7cc84f534"
+        assert crypto.sha512(data) == "e0585e83d2af07223c0201a7315686b23929af3c855f3d74c44bb1380270d834aa52001eec355d1d87631ea531837191037d516761e05f8f0577e22900f36c2a"
+        assert crypto.hmac_sha256(b"key", data) == "b6833e57f65bb35b9e800b7c41b7b1fb576eeb55fa5d49933740b92789a004d2"
+    }
+}
+
+test "a digest takes a literal in each form" {
+    want := crypto.sha256(b"abc")
+    assert crypto.sha256("abc") == want
+    assert crypto.sha256(bytearray.from_iter(b"abc")) == want
+    assert crypto.sha256(Packet(b"a", "bc")) == want
+}
+
+test "an encoder takes text, bytes, a buffer and a type of the user" {
+    for data in forms() {
+        assert encoding.base64_encode(data) == "aMOp"
+        assert encoding.base64_encode_url(data) == "aMOp"
+        assert encoding.hex_encode(data) == "68c3a9"
+    }
+    assert encoding.base64_encode(b"\xfb\xff") == "+/8="
+    assert encoding.base64_encode_url(b"\xfb\xff") == "-_8="
+}
+
+test "a decoder gives bytes that are not text" {
+    assert encoding.base64_decode("/w==").unwrap() == b"\xff"
+    assert encoding.base64_decode_url("_w==").unwrap() == b"\xff"
+    assert encoding.hex_decode("ff").unwrap() == b"\xff"
+    assert encoding.hex_decode("FF00").unwrap() == b"\xff\x00"
+    assert encoding.base64_decode("aMOp").unwrap().decode().unwrap() == "hé"
+}
+
+test "a wrong input of a decoder is an error value" {
+    assert err_text(encoding.base64_decode("abc")) == "base64: invalid length (not a multiple of 4)"
+    assert err_text(encoding.base64_decode("-_8=")) == "base64: invalid character '-'"
+    assert err_text(encoding.base64_decode_url("+/8=")) == "base64: invalid character '+'"
+}
+
+test "hex round trips binary" {
+    assert encoding.hex_encode(b"") == ""
+    assert encoding.hex_encode(b"\x00\xff") == "00ff"
+    assert encoding.hex_encode(b"abc") == "616263"
+    match encoding.hex_decode("00ff") {
+        ?b { assert b == b"\x00\xff" }
+        !e { assert false, e.error() }
+    }
+    match encoding.hex_decode(encoding.hex_encode(b"\xff\x00PNG")) {
+        ?b { assert b == b"\xff\x00PNG" }
+        !e { assert false, e.error() }
+    }
+}
+
+test "hex decode rejects bad input" {
+    match encoding.hex_decode("0") {
+        ?_ { assert false, "an odd length must error" }
+        !e { assert e.error() == "hex: odd-length input", e.error() }
+    }
+    match encoding.hex_decode("0g") {
+        ?_ { assert false, "a non-hex digit must error" }
+        !e { assert e.error() == "hex: invalid hex digit", e.error() }
+    }
+}
+
+test "compression takes text, bytes, a buffer and a type of the user" {
+    for data in forms() {
+        assert compression.gunzip(compression.gzip(data)).unwrap() == b"h\xc3\xa9"
+        assert compression.unzlib(compression.zlib(data)).unwrap() == b"h\xc3\xa9"
+        assert compression.inflate(compression.deflate(data)).unwrap() == b"h\xc3\xa9"
+    }
+}
+
+test "a decompressor takes a buffer and a type of the user" {
+    gz := bytearray.from_iter(compression.gzip("hi"))
+    assert compression.gunzip(gz).unwrap() == b"hi"
+    assert compression.gunzip(Packet(compression.gzip("hi"), "")).unwrap() == b"hi"
+    zl := bytearray.from_iter(compression.zlib("hi"))
+    assert compression.unzlib(zl).unwrap() == b"hi"
+    raw := bytearray.from_iter(compression.deflate("hi"))
+    assert compression.inflate(raw).unwrap() == b"hi"
+    assert err_text(compression.gunzip("not gzip")).starts_with("gunzip: ")
+    assert err_text(compression.unzlib("not zlib")).starts_with("unzlib: ")
+}

@@ -50,9 +50,9 @@ struct Row {
 const ROWS: &[Row] = &[
     // from-import
     Row {
-        src: "import hex from std.binary\nprint(hex(b\"\"))\n",
+        src: "import join from std.binary\nprint(join([], b\"\"))\n",
         module: &["std", "binary"],
-        kept: &["hex"],
+        kept: &["join"],
         skipped: &["split_at", "strip_prefix", "starts_with"],
     },
     // alias import, qualified call
@@ -60,13 +60,13 @@ const ROWS: &[Row] = &[
         src: "import std.binary as b\nprint(b.join([], b\"\"))\n",
         module: &["std", "binary"],
         kept: &["join"],
-        skipped: &["hex", "strip_prefix"],
+        skipped: &["lstrip", "strip_prefix"],
     },
     // whole-module import, qualified call
     Row {
-        src: "import std.binary\nprint(binary.hex(b\"\"))\n",
+        src: "import std.binary\nprint(binary.join([], b\"\"))\n",
         module: &["std", "binary"],
-        kept: &["hex"],
+        kept: &["join"],
         skipped: &["split_at"],
     },
     // a name inside an f-string hole
@@ -74,21 +74,21 @@ const ROWS: &[Row] = &[
         src: "import std.binary as b\nprint(\"{b.join([], b\"\")}\")\n",
         module: &["std", "binary"],
         kept: &["join"],
-        skipped: &["hex"],
+        skipped: &["lstrip"],
     },
     // a name only in a comment reaches nothing
     Row {
-        src: "import std.binary as b\n# b.hex\nprint(1)\n",
+        src: "import std.binary as b\n# b.lstrip\nprint(1)\n",
         module: &["std", "binary"],
         kept: &[],
-        skipped: &["hex"],
+        skipped: &["lstrip"],
     },
     // transitive, same module: `strip_prefix` calls `starts_with`
     Row {
         src: "import std.binary as b\nprint(b.strip_prefix(b\"ab\", b\"a\"))\n",
         module: &["std", "binary"],
         kept: &["strip_prefix", "starts_with"],
-        skipped: &["hex"],
+        skipped: &["lstrip"],
     },
     // transitive, across modules: `http.json` calls std.json's `stringify`
     Row {
@@ -304,10 +304,10 @@ fn every_std_file_checks_clean_as_the_entry() {
 }
 
 /// A range literal counts only in a body the program reaches: `split_at` slices with `b[0..i]`,
-/// `hex` builds no range.
+/// `join` builds no range.
 #[test]
 fn a_range_in_a_skipped_std_body_records_no_range_use() {
-    let skipped = graph_of("import std.binary as b\nprint(b.hex(b\"\"))\n");
+    let skipped = graph_of("import std.binary as b\nprint(b.join([], b\"\"))\n");
     assert!(
         !skipped.prelude_used.uses(crate::resolver::RANGE_STRUCT),
         "a skipped body recorded a Range use"
@@ -333,7 +333,7 @@ fn prelude_native_bodies_are_kept_only_when_named() {
         ("x: int? = ?1\nprint(x.unwrap())\n", &["unwrap"]),
         ("x: int? = ?1\nprint(x ?? 0)\n", &[]),
         // `from` the import keyword and `bytes.from_iter` name no bodied method.
-        ("import hex from std.binary\nprint(hex(b\"\"))\n", &[]),
+        ("import join from std.binary\nprint(join([], b\"\"))\n", &[]),
         ("print(bytes.from_iter([1]))\n", &[]),
         ("print(int.from(true))\n", &["from"]),
         ("print(float.try_from(\"1.5\") ?? 0.0)\n", &["try_from"]),

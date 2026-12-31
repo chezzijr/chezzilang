@@ -452,9 +452,9 @@ fn std_regex_is_file_backed_with_native_marker() {
 #[test]
 fn enc_crypto_uuid_time_are_file_backed_with_native_marker() {
     for (imp, label, a_fn) in [
-        ("std.encoding", "std.encoding", "base64_encode"),
-        ("std.crypto", "std.crypto", "sha256"),
-        ("std.compression", "std.compression", "gzip"),
+        ("std.encoding", "std.encoding", "_base64_encode"),
+        ("std.crypto", "std.crypto", "_sha256"),
+        ("std.compression", "std.compression", "_gzip"),
         ("std.uuid", "std.uuid", "v4"),
         ("std.time", "std.time", "now"),
     ] {

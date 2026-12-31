@@ -352,7 +352,7 @@ fn worker_calls_imported_fn() {
     let entry = dir.join("main.chz");
     std::fs::write(
         &entry,
-        "import std.binary as bin\nfn task() -> str {\n    return bin.hex(b\"ab\")\n}\n",
+        "import std.binary as bin\nfn task() -> str {\n    return bin.strip(b\" ab \").decode_lossy()\n}\n",
     )
     .unwrap();
     let mut vm = ran_graph(&entry);
@@ -366,8 +366,8 @@ fn worker_calls_imported_fn() {
         .run_task_isolated(task)
         .expect("task calls an imported fn in its worker");
     let got = res.value;
-    let want = Value::obj(vm.heap.alloc(Obj::Str("6162".into())));
-    assert!(vm.values_equal(got, want), "imported hex returns 6162");
+    let want = Value::obj(vm.heap.alloc(Obj::Str("ab".into())));
+    assert!(vm.values_equal(got, want), "imported strip returns ab");
 }
 
 // ----- B3.3d: method tasks (`spawn recv.m()`) -----

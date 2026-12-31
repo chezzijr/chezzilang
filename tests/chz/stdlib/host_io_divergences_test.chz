@@ -27,7 +27,7 @@ test "flag int leading zero is octal" {
 
 test "base64 decode ignores newlines" {
     match encoding.base64_decode("Zm9v\r\nYmFy\n") {
-        ?s { assert s == "foobar", s }
+        ?s { assert s == b"foobar", "{s}" }
         !e { assert false, "unexpected Err(" + e.error() + ")" }
     }
 }
@@ -120,14 +120,14 @@ test "flag dash forms still parse" {
 
 fn b64(s: str) -> str {
     match encoding.base64_decode(s) {
-        ?v { return "Ok(" + v + ")" }
+        ?v { return "Ok(" + v.decode_lossy() + ")" }
         !e { return "Err" }
     }
 }
 
 fn b64u(s: str) -> str {
     match encoding.base64_decode_url(s) {
-        ?v { return "Ok(" + v + ")" }
+        ?v { return "Ok(" + v.decode_lossy() + ")" }
         !e { return "Err" }
     }
 }

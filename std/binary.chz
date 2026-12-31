@@ -1,4 +1,4 @@
-# std.binary — byte-string helpers: search, split/join, transform and hex conversion.
+# std.binary — byte-string helpers: search, split/join and transform.
 #
 # Every function works on raw `bytes` and returns `bytes`; convert text explicitly with
 # `decode()` or `decode_lossy()`. `find`/`rfind` return `int?` (`None` when absent).
@@ -19,9 +19,6 @@
 #
 # All functions are pure CPU (no I/O). The implementation is the obvious byte scan; `bytearray`
 # builds the results, then `bytes.from_iter` freezes them.
-
-# ASCII hex digits, indexed by a nibble.
-_HEX: const str = "0123456789abcdef"
 
 # The ASCII blank class `strip` uses by default (Python `bytes.strip()`).
 _BLANK: const bytes = b" \t\n\r\x0b\x0c"
@@ -219,40 +216,6 @@ fn strip_suffix(b: bytes, suffix: bytes) -> bytes {
     return b
 }
 
-# --- hex ----------------------------------------------------------------------------------------
-
-# Lowercase hex of every byte (`b"\x00\xff"` -> `"00ff"`).
-fn hex(b: bytes) -> str {
-    parts: List[str] = []
-    for x in b {
-        parts.push(_HEX[x >> 4] + _HEX[x & 15])
-    }
-    return "".join(parts)
-}
-
-# Parse a hex `str` into bytes. Odd length or a non-hex digit is a clean `!e`.
-fn from_hex(s: str) -> bytes! {
-    n := s.len()
-    if n % 2 != 0 {
-        return !"from_hex: odd length {n}"
-    }
-    out := bytearray()
-    i := 0
-    while i < n {
-        match _hex_nibble(s[i..i + 1]) {
-            ?h {
-                match _hex_nibble(s[i + 1..i + 2]) {
-                    ?l: out.push(h * 16 + l)
-                    None { return !"from_hex: invalid hex digit at index {i + 1}" }
-                }
-            }
-            None { return !"from_hex: invalid hex digit at index {i}" }
-        }
-        i += 2
-    }
-    return ?bytes.from_iter(out)
-}
-
 # --- private helpers ----------------------------------------------------------------------------
 
 fn _find_from(b: bytes, needle: bytes, start: int) -> int {
@@ -317,17 +280,4 @@ fn _has_byte(chars: bytes, x: int) -> bool {
         }
     }
     return false
-}
-
-fn _hex_nibble(c: str) -> int? {
-    if c >= "0" and c <= "9" {
-        return ?(ord(c) - 48)
-    }
-    if c >= "a" and c <= "f" {
-        return ?(ord(c) - 87)
-    }
-    if c >= "A" and c <= "F" {
-        return ?(ord(c) - 55)
-    }
-    return None
 }
