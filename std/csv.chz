@@ -112,13 +112,13 @@ fn parse(text: str) -> List[List[str]] {
 }
 
 # Does `f` need quoting? (contains a comma, a double-quote, a CR, or an LF)
-fn needs_quote(f: str) -> bool {
+fn _needs_quote(f: str) -> bool {
     return f.index_of(",") >= 0 or f.index_of("\"") >= 0 or f.index_of("\r") >= 0 or f.index_of("\n") >= 0
 }
 
 # Quote a single field iff needed, doubling embedded quotes.
-fn quote_field(f: str) -> str {
-    if needs_quote(f) {
+fn _quote_field(f: str) -> str {
+    if _needs_quote(f) {
         return "\"" + f.replace("\"", "\"\"") + "\""
     }
     return f
@@ -132,7 +132,7 @@ fn format(rows: List[List[str]]) -> str {
     for row in rows {
         fields: List[str] = []
         for field in row {
-            fields.push(quote_field(field))
+            fields.push(_quote_field(field))
         }
         if row.len() == 1 and row[0] == "" {
             parts.push("\"\"")

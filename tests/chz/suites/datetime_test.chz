@@ -18,23 +18,23 @@ test "t leap" {
 }
 
 test "t days from civil" {
-    assert datetime.days_from_civil(1970, 1, 1) == 0
-    assert datetime.days_from_civil(2023, 11, 14) == 19675
-    assert datetime.days_from_civil(1969, 12, 31) == -1
-    assert datetime.days_from_civil(2024, 2, 29) == 19782
+    assert datetime.DateTime(1970, 1, 1, 0, 0, 0, 4).to_epoch() == 0
+    assert datetime.DateTime(2023, 11, 14, 0, 0, 0, 2).to_epoch() == 19675 * 86400
+    assert datetime.DateTime(1969, 12, 31, 0, 0, 0, 3).to_epoch() == -86400
+    assert datetime.DateTime(2024, 2, 29, 0, 0, 0, 4).to_epoch() == 19782 * 86400
 }
 
 test "t civil from days" {
-    y, m, d := datetime.civil_from_days(0)
-    assert y == 1970 and m == 1 and d == 1
-    y2, m2, d2 := datetime.civil_from_days(19675)
-    assert y2 == 2023 and m2 == 11 and d2 == 14
-    y3, m3, d3 := datetime.civil_from_days(-1)
-    assert y3 == 1969 and m3 == 12 and d3 == 31
+    a := datetime.from_epoch(0)
+    assert a.year == 1970 and a.month == 1 and a.day == 1
+    b := datetime.from_epoch(19675 * 86400)
+    assert b.year == 2023 and b.month == 11 and b.day == 14
+    c := datetime.from_epoch(-86400)
+    assert c.year == 1969 and c.month == 12 and c.day == 31
     # 2000-02-29 (leap)
-    z := datetime.days_from_civil(2000, 2, 29)
-    y4, m4, d4 := datetime.civil_from_days(z)
-    assert y4 == 2000 and m4 == 2 and d4 == 29
+    z := datetime.DateTime(2000, 2, 29, 0, 0, 0, 2).to_epoch()
+    d := datetime.from_epoch(z)
+    assert d.year == 2000 and d.month == 2 and d.day == 29
 }
 
 test "t from epoch" {
@@ -210,7 +210,7 @@ test "t parse year width" {
             !_ { assert true }
         }
     }
-    # The bound MIRRORS the emitter (`pad_year` writes >=4 digits, more for an extended year), so a
+    # The bound MIRRORS the emitter (`_pad_year` writes >=4 digits, more for an extended year), so a
     # padded, a negative-padded and an oversized-but-<=9-digit year all still parse.
     for good in ["0999-01-01", "-0044-03-15", "0000-01-01", "20244-01-01"] {
         match datetime.parse_iso8601(good) {

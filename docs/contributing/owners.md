@@ -87,7 +87,7 @@ write a second copy next to it (AGENTS.md "Derive, don't mirror").
 | The variants of `std.json`'s `Json` | `enum Json` in `std/json.chz`, generated as `JsonVariant` by the `chezzi-native` build script | `json_kind` (`base/json_desc.rs`), the `json.decode` walk (`vm/json_decode.rs`) and the JSON parser and writer (`vm/json_text.rs`) match it |
 | Whether `json.decode` and `json.encode` use a type's own `read` and `to_json` | `lists_schema` (`base/json_desc.rs`) over the checker's `ListedProtocolTable` | the checker builds `TypeDescriptor::Schema` with it (`checker/resolve.rs` `record_decode`); the compiler fills `Program::schema_types` with it, which the text writer reads (`vm/json_text.rs`) |
 | Which opcode a bodyless `native fn` of a compiled std module lowers to | `native_decl_op` (`base/op.rs`) | `std/json.chz`'s `_parse` → `Op::Json(JsonOp::Parse)`; the compiler records each such decl in `hoist_types` and its bare calls emit the op |
-| Which function reads and which writes a value of a field or payload type under `std.codec`'s derive | `codec_fn` (`std/codec.chz`) | `reader` and `writer` are its two directions; `struct_read`/`struct_write` and `enum_read`/`enum_write` build every value through them |
+| Which function reads and which writes a value of a field or payload type under `std.codec`'s derive | `_codec_fn` (`std/codec.chz`) | `_reader` and `_writer` are its two directions; `_struct_read`/`_struct_write` and `_enum_read`/`_enum_write` build every value through them |
 
 ## Types and protocols
 

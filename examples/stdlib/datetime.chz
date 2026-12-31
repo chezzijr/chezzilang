@@ -28,10 +28,10 @@ fn main() {
     print("to_epoch(from_epoch(1700000000)) = {dt.from_epoch(1700000000).to_epoch()}")
     print("to_epoch(from_epoch(-1))         = {dt.from_epoch(-1).to_epoch()}")
 
-    print("== days_from_civil / civil_from_days ==")
-    print("days_from_civil(2024,2,29) = {dt.days_from_civil(2024, 2, 29)}")
-    y, mo, day := dt.civil_from_days(19675)
-    print("civil_from_days(19675) = {y}-{mo}-{day}")
+    print("== date <-> days since 1970 ==")
+    print("2024-02-29 is day {dt.DateTime(2024, 2, 29, 0, 0, 0, 4).to_epoch() / 86400}")
+    c := dt.from_epoch(19675 * 86400)
+    print("day 19675 is {c.year}-{c.month}-{c.day}")
 
     print("== leap / month length ==")
     print("is_leap_year(2000)={dt.is_leap_year(2000)} is_leap_year(1900)={dt.is_leap_year(1900)} is_leap_year(2024)={dt.is_leap_year(2024)}")

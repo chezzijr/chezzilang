@@ -2664,7 +2664,11 @@ fn a_field_default_is_captured_and_an_uncapturable_one_is_other() {
                  match item {{\n        \
                      Item.Struct(s) {{\n            \
                          match s.fields[0].default {{\n                \
-                             ?e {{ return std.meta.compile_error(std.meta.tag(e.kind), e.span) }}\n                \
+                             ?e {{\n                    \
+                                 match e.kind {{\n                        \
+                                     std.meta.ExprKind.Ident(_) {{ return std.meta.compile_error(\"ident\", e.span) }}\n                        \
+                                     std.meta.ExprKind.Other(_) {{ return std.meta.compile_error(\"other\", e.span) }}\n                        \
+                                     _ {{ return std.meta.compile_error(\"another kind\", e.span) }}\n                    }}\n                }}\n                \
                              None {{ return @quote: \"none\" }}\n            }}\n        }}\n        \
                      Item.Enum(e) {{ return std.meta.compile_error(\"no\", e.span) }}\n    }}\n}}\n"
         );

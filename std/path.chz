@@ -155,12 +155,12 @@ struct Path(PathLike, Stringable, Hashable, Comparable, Eq) {
 # --- private byte helpers -----------------------------------------------------------------
 # `bytes` has no `split`/`join`/`starts_with`/`ends_with` and no `+`, so these four are the whole
 # toolbox the helpers below are written against. Concatenation goes through a `bytearray` (the one
-# route that exists). They are `_`-prefixed by convention only — there is no privacy mechanism.
+# route that exists). A `_` name is private to this module.
 
 # Byte value of the Unix path separator '/'.
-SEP := 47    # '/'
+_SEP := 47    # '/'
 # Byte value of the dot '.'.
-DOT := 46    # '.'
+_DOT := 46    # '.'
 
 fn _cat(a: bytes, b: bytes) -> bytes {
     ba := bytearray.from_iter(a)
@@ -204,7 +204,7 @@ fn _all_slashes(b: bytes) -> bool {
     }
     i := 0
     while i < b.len() {
-        if b[i] != SEP {
+        if b[i] != _SEP {
             return false
         }
         i += 1
@@ -231,7 +231,7 @@ fn _join(parts: List[bytes], sep: int) -> bytes {
 # Is `p` absolute (starts with '/')? The empty path is NOT absolute.
 fn is_abs(p: PathLike) -> bool {
     raw := p.as_path()
-    return raw.len() > 0 and raw[0] == SEP
+    return raw.len() > 0 and raw[0] == _SEP
 }
 
 # Is `p` relative (not absolute)? Trivial complement of is_abs.
@@ -245,7 +245,7 @@ fn is_rel(p: PathLike) -> bool {
 #   basename("") -> "" · basename("a") -> "a"
 fn basename(p: PathLike) -> Path {
     raw := p.as_path()
-    return Path(raw[_last_idx(raw, SEP) + 1..raw.len()])
+    return Path(raw[_last_idx(raw, _SEP) + 1..raw.len()])
 }
 
 # Everything before the final component (Python os.path.dirname): the head up to the last '/',
@@ -254,7 +254,7 @@ fn basename(p: PathLike) -> Path {
 #   dirname("a") -> "" · dirname("/") -> "/" · dirname("") -> ""
 fn dirname(p: PathLike) -> Path {
     raw := p.as_path()
-    cut := _last_idx(raw, SEP)
+    cut := _last_idx(raw, _SEP)
     if cut < 0 {
         return Path(b"")         # no slash -> no directory
     }
@@ -263,7 +263,7 @@ fn dirname(p: PathLike) -> Path {
     allslash := head.len() > 0
     j := 0
     while j < head.len() {
-        if head[j] != SEP {
+        if head[j] != _SEP {
             allslash = false
         }
         j += 1
@@ -273,7 +273,7 @@ fn dirname(p: PathLike) -> Path {
     }
     # strip ALL redundant trailing slashes on the head ("a//b" -> head "a/" -> "a")
     end := head.len()
-    while end > 0 and head[end - 1] == SEP {
+    while end > 0 and head[end - 1] == _SEP {
         end -= 1
     }
     return Path(head[0..end])
@@ -293,7 +293,7 @@ fn split(p: PathLike) -> (Path, Path) {
 #   ext(".bashrc") -> "" · ext("a.") -> "." · ext("dir.d/file") -> "" · ext("..gitignore") -> ""
 fn ext(p: PathLike) -> Path {
     b := basename(p).bytes()
-    dot := _last_idx(b, DOT)
+    dot := _last_idx(b, _DOT)
     if dot <= 0 {             # no dot, or dot is the first char (hidden file) -> no ext
         return Path(b"")
     }
@@ -301,7 +301,7 @@ fn ext(p: PathLike) -> Path {
     # it is not a dot — a name that is all leading dots (`..gitignore`, `..`) has none.
     j := 0
     while j < dot {
-        if b[j] != DOT {
+        if b[j] != _DOT {
             return Path(b[dot..b.len()])
         }
         j += 1
@@ -336,11 +336,11 @@ fn with_ext(p: PathLike, e: PathLike) -> Path {
     ne := raw
     if ne.len() > 0 {
         k := 0
-        while k < ne.len() and ne[k] == DOT {
+        while k < ne.len() and ne[k] == _DOT {
             k += 1
         }
         ne = ne[k..ne.len()]
-        if ne.len() == 0 or _last_idx(ne, SEP) >= 0 {
+        if ne.len() == 0 or _last_idx(ne, _SEP) >= 0 {
             panic("with_ext: invalid extension: '" + Path(raw).str() + "'")
         }
         ne = _cat(b".", ne)
@@ -352,16 +352,16 @@ fn with_ext(p: PathLike, e: PathLike) -> Path {
     while more {
         n := raw_p.len()
         more = false
-        if n >= 2 and raw_p[n - 1] == DOT and raw_p[n - 2] == SEP {
+        if n >= 2 and raw_p[n - 1] == _DOT and raw_p[n - 2] == _SEP {
             raw_p = raw_p[0..n - 1]
             more = true
-        } elif n >= 1 and raw_p[n - 1] == SEP and not _all_slashes(raw_p) {
+        } elif n >= 1 and raw_p[n - 1] == _SEP and not _all_slashes(raw_p) {
             raw_p = raw_p[0..n - 1]
             more = true
         }
     }
     name := basename(Path(raw_p)).bytes()
-    if name.len() == 0 or (name.len() == 1 and name[0] == DOT) {
+    if name.len() == 0 or (name.len() == 1 and name[0] == _DOT) {
         panic("with_ext: path has an empty name: '" + Path(p.as_path()).str() + "'")
     }
     d := dirname(Path(raw_p)).bytes()
@@ -370,7 +370,7 @@ fn with_ext(p: PathLike, e: PathLike) -> Path {
         return Path(newbase)
     }
     # A head that already ends in '/' (including the root "/") takes no extra separator.
-    if d[d.len() - 1] == SEP {
+    if d[d.len() - 1] == _SEP {
         return Path(_cat(d, newbase))
     }
     return Path(_cat(_cat(d, b"/"), newbase))
@@ -389,7 +389,7 @@ fn normalize(p: PathLike) -> Path {
     raw := p.as_path()
     abs := is_abs(raw)
     stack: List[bytes] = []
-    for seg in _split(raw, SEP) {
+    for seg in _split(raw, _SEP) {
         if seg.len() == 0 or seg == b"." {
             continue                       # collapse '//' and drop '.'
         }
@@ -405,7 +405,7 @@ fn normalize(p: PathLike) -> Path {
         }
         stack.push(seg)
     }
-    body := _join(stack, SEP)
+    body := _join(stack, _SEP)
     if abs {
         return Path(_cat(b"/", body))      # "/" + "" == "/" for the root case
     }
@@ -445,5 +445,5 @@ fn join[T](parts: List[T]) -> Path where T: PathLike {
     if kept.len() == 0 {
         return Path(b"")
     }
-    return normalize(_join(kept, SEP))
+    return normalize(_join(kept, _SEP))
 }

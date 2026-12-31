@@ -59,14 +59,14 @@ import Conns from std.http._conns
 import Query from std.url._query
 
 # The largest request head (request line + headers) this server ACCEPTS; past it the answer is 400.
-# A head is still DRAINED to its `\r\n\r\n` up to HARD_HEAD so the 400 reaches a client that is
+# A head is still DRAINED to its `\r\n\r\n` up to _HARD_HEAD so the 400 reaches a client that is
 # still writing for longer than `_LINGER_MS` (closing mid-write resets the connection and the reply is lost).
-MAX_HEAD: const int = 65536
+_MAX_HEAD: const int = 65536
 # The largest head still drained so an oversized request receives its 400, bytes.
-HARD_HEAD: const int = 1048576
+_HARD_HEAD: const int = 1048576
 # The largest request BODY buffered, bytes. A `Content-Length` past it is a 400 before any body is
 # read (the whole body is buffered, so an unbounded length would let one peer drain the process).
-MAX_BODY: const int = 67108864
+_MAX_BODY: const int = 67108864
 
 # One HTTP request parsed by the server.
 struct Request(Eq, Stringable) {
@@ -145,7 +145,7 @@ fn _all_digits(s: str) -> bool {
 }
 
 # RFC 9110 `token`: the only characters a header name or a transfer coding may hold.
-TOKEN_PUNCT: const str = "!#$%&'*+-.^_`|~"
+_TOKEN_PUNCT: const str = "!#$%&'*+-.^_`|~"
 
 fn _token(s: str) -> bool {
     if s == "" {
@@ -154,7 +154,7 @@ fn _token(s: str) -> bool {
     for c in s.chars() {
         alpha := (c >= "a" and c <= "z") or (c >= "A" and c <= "Z")
         digit := c >= "0" and c <= "9"
-        if not alpha and not digit and not (c in TOKEN_PUNCT) {
+        if not alpha and not digit and not (c in _TOKEN_PUNCT) {
             return false
         }
     }
@@ -336,7 +336,7 @@ struct _Conn {
         while true {
             line := self.until(b"\r\n", 4096, deadline, "chunk size")?.decode()?
             size := _chunk_size(line)?
-            if size > MAX_BODY - body.len() { return !"request body too large" }
+            if size > _MAX_BODY - body.len() { return !"request body too large" }
             if size == 0 { break }
             self.take(size, body, deadline)?
             after := bytearray()
@@ -345,17 +345,17 @@ struct _Conn {
         }
         spent := 0
         while true {
-            line := self.until(b"\r\n", MAX_HEAD, deadline, "trailer")?
+            line := self.until(b"\r\n", _MAX_HEAD, deadline, "trailer")?
             if line.len() == 0 { return ?bytes.from_iter(body) }
             spent += line.len()
-            if spent > MAX_HEAD { return !"trailer too large" }
+            if spent > _MAX_HEAD { return !"trailer too large" }
         }
         return !"unreachable"
     }
 
     fn request(self, deadline: int) -> Request! {
-        head := self.until(b"\r\n\r\n", HARD_HEAD, deadline, "request head")?
-        if head.len() > MAX_HEAD {
+        head := self.until(b"\r\n\r\n", _HARD_HEAD, deadline, "request head")?
+        if head.len() > _MAX_HEAD {
             return !"request head too large"
         }
         req := _parse_head(head.decode()?)?
@@ -371,7 +371,7 @@ struct _Conn {
                     return !("invalid content-length '" + cl + "'")
                 }
                 n := cl.to_int()?
-                if n > MAX_BODY {
+                if n > _MAX_BODY {
                     return !"request body too large"
                 }
                 body := bytearray()

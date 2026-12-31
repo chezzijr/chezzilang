@@ -219,27 +219,6 @@ test "datetime weekday name faults" {
     }
 }
 
-test "datetime fdiv fmod zero faults" {
-    r1 := recover: dt.fdiv(10, 0)
-    match r1 {
-        ?_ { assert false, "fdiv by zero must fault" }
-        !e { assert e.error() == "division by zero" }
-    }
-    r2 := recover: dt.fmod(10, 0)
-    match r2 {
-        ?_ { assert false, "fmod by zero must fault" }
-        !e { assert e.error() == "division by zero" }
-    }
-}
-
-test "datetime to uint overflow faults" {
-    r := recover: dt.to_uint("999999999999999999999999999999")
-    match r {
-        ?_ { assert false, "long digit string must overflow i64" }
-        !e { assert e.error() == "integer overflow in Mul" }
-    }
-}
-
 test "atomic add sub overflow faults" {
     a := Atomic(9223372036854775807)
     r1 := recover: a.add(1)

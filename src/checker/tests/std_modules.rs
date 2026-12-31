@@ -239,6 +239,43 @@ fn removed_string_and_iter_functions_are_rejected() {
     }
 }
 
+/// A name that `std` no longer gives: a helper made private (2026-12-31). No alias is left.
+#[test]
+fn removed_std_names_are_rejected() {
+    let removed = [
+        (
+            "std.codec",
+            "str_expr int_expr is_wire_style is_upper is_lower words_of styled literal_text wire_style wire_name shape_field struct_shape variant_shape enum_shape split_args is_type_name dotted codec_fn reader writer block with_body default_member read_field struct_read struct_write variant_value enum_read enum_write checked_style",
+        ),
+        (
+            "std.meta",
+            "render pat_source hole_source group join_exprs join_entries join_params body_source join_stmts stmt_source written_name homed quote_str tag payload enc_pat enc_list enc_params enc_strs enc_body enc_stmts enc_stmt enc_tail wire",
+        ),
+        (
+            "std.datetime",
+            "fdiv fmod days_from_civil civil_from_days weekday_from_days pad_year all_digits to_uint field2 TzRule PosixTz TzCounts TzBlock TzCursor",
+        ),
+        ("std.csv", "needs_quote quote_field"),
+        ("std.http", "MAX_HEAD HARD_HEAD MAX_BODY TOKEN_PUNCT"),
+        ("std.path", "SEP DOT"),
+    ];
+    let mut accepted = Vec::new();
+    for (module, names) in removed {
+        for name in names.split(' ') {
+            let errs = check_entry(&format!("import {name} from {module}\n"));
+            let want = format!("has no member '{name}'");
+            if !errs.iter().any(|e| e.message.contains(&want)) {
+                accepted.push(format!("{module}.{name}: {errs:?}"));
+            }
+        }
+    }
+    assert!(
+        accepted.is_empty(),
+        "not rejected:\n{}",
+        accepted.join("\n")
+    );
+}
+
 /// `List.sorted` needs an ordered element type.
 #[test]
 fn list_sorted_needs_a_comparable_element() {

@@ -652,35 +652,35 @@ protocol Shaped {
 
 # Build a string-literal syntax node. A macro that wants a name or literal in its
 # output builds one here, since runtime `str` holes are not auto-wrapped.
-fn str_expr(s: str) -> std.meta.Expr {
+fn _str_expr(s: str) -> std.meta.Expr {
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Str(s))
 }
 
 # Build an integer literal expression node.
-fn int_expr(n: int) -> std.meta.Expr {
+fn _int_expr(n: int) -> std.meta.Expr {
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Int(n))
 }
 
 # ----- the wire name ---------------------------------------------------------------------------
 
 # True when `s` is one of the supported `@rename_all` styles.
-fn is_wire_style(s: str) -> bool {
+fn _is_wire_style(s: str) -> bool {
     return s == "snake_case" or s == "camelCase" or s == "PascalCase" or s == "kebab-case"
 }
 
 # True when `c` is an uppercase letter.
-fn is_upper(c: str) -> bool {
+fn _is_upper(c: str) -> bool {
     return c.upper() == c and c.lower() != c
 }
 
 # True when `c` is a lowercase letter.
-fn is_lower(c: str) -> bool {
+fn _is_lower(c: str) -> bool {
     return c.lower() == c and c.upper() != c
 }
 
 # A name's words, split on `_` and on a lower→upper boundary. An acronym run splits before its last
 # capital, so `HTTPCode` → `HTTP`, `Code`; `http_url` → `http`, `url`; `userName` → `user`, `Name`.
-fn words_of(name: str) -> List[str] {
+fn _words_of(name: str) -> List[str] {
     cs := name.chars()
     words: List[str] = []
     word := ""
@@ -693,12 +693,12 @@ fn words_of(name: str) -> List[str] {
             }
             continue
         }
-        if is_upper(c) and word != "" {
+        if _is_upper(c) and word != "" {
             # `word` is non-empty here, so `i > 0` holds.
-            if is_lower(cs[i - 1]) {
+            if _is_lower(cs[i - 1]) {
                 words.push(word)
                 word = ""
-            } elif is_upper(cs[i - 1]) and i + 1 < cs.len() and is_lower(cs[i + 1]) {
+            } elif _is_upper(cs[i - 1]) and i + 1 < cs.len() and _is_lower(cs[i + 1]) {
                 words.push(word)
                 word = ""
             }
@@ -712,7 +712,7 @@ fn words_of(name: str) -> List[str] {
 }
 
 # `words` re-joined in `style`. Every word is lowered first, so an acronym is cased as one word.
-fn styled(words: List[str], style: str) -> str {
+fn _styled(words: List[str], style: str) -> str {
     lowered: List[str] = []
     for w in words {
         lowered.push(w.lower())
@@ -737,7 +737,7 @@ fn styled(words: List[str], style: str) -> str {
 # The value of an attribute argument that is a string literal, or None for any other source text:
 # `Attr.args` holds rendered source, where `std.meta` escapes a quote, a backslash, a line break and a
 # tab, and doubles a brace.
-fn literal_text(arg: str) -> str? {
+fn _literal_text(arg: str) -> str? {
     if not arg.starts_with("\"") or not arg.ends_with("\"") {
         return None
     }
@@ -767,7 +767,7 @@ fn literal_text(arg: str) -> str? {
 # name span, so the same reader serves a struct and an enum; every policy error points at the type's
 # name span. The policy is read once, from the declaration's own attributes, and only a known style
 # is accepted.
-fn wire_style(attrs: List[std.meta.Attr], span: std.meta.Span) -> str {
+fn _wire_style(attrs: List[std.meta.Attr], span: std.meta.Span) -> str {
     style := ""
     found := false
     for a in attrs {
@@ -786,11 +786,11 @@ fn wire_style(attrs: List[std.meta.Attr], span: std.meta.Span) -> str {
         if a.args.len() != 1 {
             return std.meta.compile_error("`@rename_all` takes one style string", span)
         }
-        value := literal_text(a.args[0]) else {
+        value := _literal_text(a.args[0]) else {
             return std.meta.compile_error("`@rename_all` takes a string literal", span)
         }
         style = value
-        if not is_wire_style(style) {
+        if not _is_wire_style(style) {
             return std.meta.compile_error(
                 "unknown wire-name style '" + style + "': write snake_case, camelCase, PascalCase or kebab-case",
                 span
@@ -805,7 +805,7 @@ fn wire_style(attrs: List[std.meta.Attr], span: std.meta.Span) -> str {
 # policy applied to the field's Chezzi name, else that name. Every member generator reads this one
 # helper, so `shape`, `read` and `write` cannot disagree. `Attr.args` holds each argument's rendered
 # source, so a string literal still carries its quotes.
-fn wire_name(name: str, attrs: List[std.meta.Attr], style: str, span: std.meta.Span) -> str {
+fn _wire_name(name: str, attrs: List[std.meta.Attr], style: str, span: std.meta.Span) -> str {
     wire := ""
     renamed := false
     for a in attrs {
@@ -825,7 +825,7 @@ fn wire_name(name: str, attrs: List[std.meta.Attr], style: str, span: std.meta.S
                 "`@rename` takes one string: `@rename(\"wire\")`", span
             )
         }
-        value := literal_text(a.args[0]) else {
+        value := _literal_text(a.args[0]) else {
             return std.meta.compile_error("`@rename` takes a string literal", span)
         }
         wire = value
@@ -837,49 +837,49 @@ fn wire_name(name: str, attrs: List[std.meta.Attr], style: str, span: std.meta.S
     if style == "" {
         return name
     }
-    return styled(words_of(name), style)
+    return _styled(_words_of(name), style)
 }
 
 # ----- shape bodies ----------------------------------------------------------------------------
 
 # Build the ShapeField expression for one struct field.
-fn shape_field(f: std.meta.Field, style: str) -> std.meta.Expr {
-    key := wire_name(f.name, f.attrs, style, f.span)
-    return @quote: ShapeField($(str_expr(key)), $(str_expr(f.ty.text)))
+fn _shape_field(f: std.meta.Field, style: str) -> std.meta.Expr {
+    key := _wire_name(f.name, f.attrs, style, f.span)
+    return @quote: ShapeField($(_str_expr(key)), $(_str_expr(f.ty.text)))
 }
 
 # Build the Shape expression for a struct.
-fn struct_shape(s: std.meta.Struct, style: str) -> std.meta.Expr {
+fn _struct_shape(s: std.meta.Struct, style: str) -> std.meta.Expr {
     parts: List[std.meta.Expr] = []
     for f in s.fields {
-        parts.push(shape_field(f, style))
+        parts.push(_shape_field(f, style))
     }
-    return @quote: Shape($(str_expr(s.name)), [$(parts...)], [])
+    return @quote: Shape($(_str_expr(s.name)), [$(parts...)], [])
 }
 
 # One variant of the derived `Shape`, with its wire name and its positional payload types as text.
-fn variant_shape(v: std.meta.Variant, style: str) -> std.meta.Expr {
+fn _variant_shape(v: std.meta.Variant, style: str) -> std.meta.Expr {
     parts: List[std.meta.Expr] = []
     for p in v.payload {
-        parts.push(str_expr(p.text))
+        parts.push(_str_expr(p.text))
     }
-    key := wire_name(v.name, v.attrs, style, v.span)
-    return @quote: ShapeVariant($(str_expr(key)), [$(parts...)])
+    key := _wire_name(v.name, v.attrs, style, v.span)
+    return @quote: ShapeVariant($(_str_expr(key)), [$(parts...)])
 }
 
 # Build the Shape expression for an enum.
-fn enum_shape(e: std.meta.Enum, style: str) -> std.meta.Expr {
+fn _enum_shape(e: std.meta.Enum, style: str) -> std.meta.Expr {
     parts: List[std.meta.Expr] = []
     for v in e.variants {
-        parts.push(variant_shape(v, style))
+        parts.push(_variant_shape(v, style))
     }
-    return @quote: Shape($(str_expr(e.name)), [], [$(parts...)])
+    return @quote: Shape($(_str_expr(e.name)), [], [$(parts...)])
 }
 
 # ----- a type's reader and writer --------------------------------------------------------------
 
 # The generic arguments in `text`, split at its top-level commas: `str, Map[str, int]` is two.
-fn split_args(text: str) -> List[str] {
+fn _split_args(text: str) -> List[str] {
     out: List[str] = []
     arg := ""
     depth := 0
@@ -901,7 +901,7 @@ fn split_args(text: str) -> List[str] {
 }
 
 # True when `text` is a plain or dotted name whose last part starts with a capital letter.
-fn is_type_name(text: str) -> bool {
+fn _is_type_name(text: str) -> bool {
     for c in text {
         if not c.is_alnum() and c != "_" and c != "." {
             return false
@@ -909,11 +909,11 @@ fn is_type_name(text: str) -> bool {
     }
     parts := text.split(".")
     last := parts[parts.len() - 1]
-    return last != "" and is_upper(last.chars()[0])
+    return last != "" and _is_upper(last.chars()[0])
 }
 
 # `a.b.C` as a name expression at `span`, so a type error about it points at the user's field.
-fn dotted(path: str, span: std.meta.Span) -> std.meta.Expr {
+fn _dotted(path: str, span: std.meta.Span) -> std.meta.Expr {
     parts := path.split(".")
     e := std.meta.with_span(std.meta.ident(parts[0]), span)
     for p in parts[1..] {
@@ -926,7 +926,7 @@ fn dotted(path: str, span: std.meta.Span) -> std.meta.Expr {
 # value of type `ty`: `Decoder.int`, `User.read`, `Decoder.list_of(User.read)`. The ONE type table:
 # struct fields and enum payloads, in both directions, go through it. `tps` are the declaring type's
 # parameters: they are erased, so there is no `T.read` to call.
-fn codec_fn(
+fn _codec_fn(
     ty: str, side: str, member: str, tps: List[str], span: std.meta.Span
 ) -> std.meta.Expr {
     combinator := ""
@@ -938,7 +938,7 @@ fn codec_fn(
         combinator = "list_of"
         inner = ty.strip_prefix("List[").strip_suffix("]")
     } elif ty.starts_with("Map[") and ty.ends_with("]") {
-        args := split_args(ty.strip_prefix("Map[").strip_suffix("]"))
+        args := _split_args(ty.strip_prefix("Map[").strip_suffix("]"))
         if args[0] != "str" {
             return std.meta.compile_error(
                 "Schema: a map key must be `str`, found '" + args[0] + "' in '" + ty + "'", span
@@ -948,11 +948,11 @@ fn codec_fn(
         inner = args[1]
     }
     if combinator != "" {
-        make := dotted(side + "." + combinator, span)
-        return @quote: $(make)($(codec_fn(inner, side, member, tps, span)))
+        make := _dotted(side + "." + combinator, span)
+        return @quote: $(make)($(_codec_fn(inner, side, member, tps, span)))
     }
     if ty == "int" or ty == "float" or ty == "str" or ty == "bool" {
-        return dotted(side + "." + ty, span)
+        return _dotted(side + "." + ty, span)
     }
     if tps.contains(ty) {
         return std.meta.compile_error(
@@ -960,8 +960,8 @@ fn codec_fn(
             span
         )
     }
-    if is_type_name(ty) {
-        return dotted(ty + "." + member, span)
+    if _is_type_name(ty) {
+        return _dotted(ty + "." + member, span)
     }
     return std.meta.compile_error(
         "Schema: unsupported type '" + ty + "': write `read` and `write` by hand", span
@@ -969,26 +969,26 @@ fn codec_fn(
 }
 
 # The function that reads a `ty`.
-fn reader(ty: str, tps: List[str], span: std.meta.Span) -> std.meta.Expr {
-    return codec_fn(ty, "Decoder", "read", tps, span)
+fn _reader(ty: str, tps: List[str], span: std.meta.Span) -> std.meta.Expr {
+    return _codec_fn(ty, "Decoder", "read", tps, span)
 }
 
 # The function that writes a `ty`.
-fn writer(ty: str, tps: List[str], span: std.meta.Span) -> std.meta.Expr {
-    return codec_fn(ty, "Encoder", "write", tps, span)
+fn _writer(ty: str, tps: List[str], span: std.meta.Span) -> std.meta.Expr {
+    return _codec_fn(ty, "Encoder", "write", tps, span)
 }
 
 # A generated body of several statements.
-fn block(stmts: List[std.meta.Stmt]) -> std.meta.Expr {
+fn _block(stmts: List[std.meta.Stmt]) -> std.meta.Expr {
     return std.meta.Expr(std.meta.Span(0, 0), std.meta.ExprKind.Block(stmts))
 }
 
 # The protocol member `sig` with `body`: a statement block, or one expression.
-fn with_body(sig: std.meta.Member, body: std.meta.Expr) -> std.meta.Member {
+fn _with_body(sig: std.meta.Member, body: std.meta.Expr) -> std.meta.Member {
     stmts := body
     match body.kind {
         std.meta.ExprKind.Block(_) {}
-        _ { stmts = block([std.meta.Stmt.Plain(body)]) }
+        _ { stmts = _block([std.meta.Stmt.Plain(body)]) }
     }
     return std.meta.Member(
         sig.name, sig.params, sig.ret, sig.type_params, sig.where_bounds, ?stmts, sig.span, sig.doc
@@ -1000,23 +1000,23 @@ fn with_body(sig: std.meta.Member, body: std.meta.Expr) -> std.meta.Member {
 # The static method that holds a field's default. No source can spell its name, and the `_` keeps it
 # out of editor completion. In a function of its own the default sees the type's module and none of the names in `read`, and a fault in it is
 # reported in the user's file.
-fn default_member(f: std.meta.Field, value: std.meta.Expr) -> std.meta.Member {
-    body := block([std.meta.Stmt.Ret(?value)])
+fn _default_member(f: std.meta.Field, value: std.meta.Expr) -> std.meta.Member {
+    body := _block([std.meta.Stmt.Ret(?value)])
     return std.meta.Member("_default$" + f.name, [], f.ty, [], [], ?body, f.span)
 }
 
 # The expression that reads one struct field from the object at `d`. A default (`None` for a `T?`
 # without one) is an arm of a `match`, so it runs only when the key is missing.
-fn read_field(
+fn _read_field(
     d: std.meta.Expr, owner: str, f: std.meta.Field, tps: List[str], style: str
 ) -> std.meta.Expr {
-    key := str_expr(wire_name(f.name, f.attrs, style, f.span))
-    read := reader(f.ty.text, tps, f.span)
+    key := _str_expr(_wire_name(f.name, f.attrs, style, f.span))
+    read := _reader(f.ty.text, tps, f.span)
     call := @quote: $(read)($(d).field($(key))?)
     value := @quote: $(std.meta.with_span(call, f.span))?
     missing := @quote: None
     if f.default != None {
-        missing = @quote: $(dotted(owner + "._default$" + f.name, f.span))()
+        missing = @quote: $(_dotted(owner + "._default$" + f.name, f.span))()
     } elif not f.ty.text.ends_with("?") {
         return value
     }
@@ -1026,37 +1026,37 @@ fn read_field(
 }
 
 # The body of a struct's `read`.
-fn struct_read(s: std.meta.Struct, d: std.meta.Expr, style: str) -> std.meta.Expr {
+fn _struct_read(s: std.meta.Struct, d: std.meta.Expr, style: str) -> std.meta.Expr {
     reads: List[std.meta.Expr] = []
     for f in s.fields {
-        reads.push(read_field(d, s.name, f, s.type_params, style))
+        reads.push(_read_field(d, s.name, f, s.type_params, style))
     }
     # Without this a struct whose fields all have a default would read from any value.
     check := @quote: $(d).expect("object")?
     value := @quote: ?$(std.meta.ident(s.name))($(reads...))
-    return block([std.meta.Stmt.Plain(check), std.meta.Stmt.Ret(?value)])
+    return _block([std.meta.Stmt.Plain(check), std.meta.Stmt.Ret(?value)])
 }
 
 # The body of a struct's `write`.
-fn struct_write(s: std.meta.Struct, e: std.meta.Expr, style: str) -> std.meta.Expr {
+fn _struct_write(s: std.meta.Struct, e: std.meta.Expr, style: str) -> std.meta.Expr {
     begin := @quote: $(e).out.begin_object()
     stmts := [std.meta.Stmt.Plain(begin)]
     for f in s.fields {
-        key := @quote: $(e).out.key($(str_expr(wire_name(f.name, f.attrs, style, f.span))))
-        write := writer(f.ty.text, s.type_params, f.span)
-        value := @quote: $(write)($(dotted("self." + f.name, f.span)), $(e))
+        key := @quote: $(e).out.key($(_str_expr(_wire_name(f.name, f.attrs, style, f.span))))
+        write := _writer(f.ty.text, s.type_params, f.span)
+        value := @quote: $(write)($(_dotted("self." + f.name, f.span)), $(e))
         stmts.push(std.meta.Stmt.Plain(key))
         stmts.push(std.meta.Stmt.Plain(std.meta.with_span(value, f.span)))
     }
     end := @quote: $(e).out.end_object()
     stmts.push(std.meta.Stmt.Plain(end))
-    return block(stmts)
+    return _block(stmts)
 }
 
 # ----- enums: a wire tag selects the variant ---------------------------------------------------
 
 # `?Type.Variant` (unit) or `?Type.Variant(arg…)` (payload): the generated value is `Self!`.
-fn variant_value(ty: str, variant: str, args: List[std.meta.Expr]) -> std.meta.Expr {
+fn _variant_value(ty: str, variant: str, args: List[std.meta.Expr]) -> std.meta.Expr {
     head := std.meta.Expr(
         std.meta.Span(0, 0), std.meta.ExprKind.Field(std.meta.ident(ty), variant)
     )
@@ -1068,23 +1068,23 @@ fn variant_value(ty: str, variant: str, args: List[std.meta.Expr]) -> std.meta.E
 }
 
 # The body of an enum's `read`: a `match` on the document's tag.
-fn enum_read(en: std.meta.Enum, d: std.meta.Expr, style: str) -> std.meta.Expr {
+fn _enum_read(en: std.meta.Enum, d: std.meta.Expr, style: str) -> std.meta.Expr {
     arms: List[std.meta.Arm] = []
     for v in en.variants {
-        wire := wire_name(v.name, v.attrs, style, v.span)
+        wire := _wire_name(v.name, v.attrs, style, v.span)
         n := v.payload.len()
         args: List[std.meta.Expr] = []
         for i in 0..n {
-            read := reader(v.payload[i].text, en.type_params, v.span)
-            at := @quote: $(d).field($(str_expr(wire)))?
+            read := _reader(v.payload[i].text, en.type_params, v.span)
+            at := @quote: $(d).field($(_str_expr(wire)))?
             if n > 1 {
-                at = @quote: ($(at)).elem($(int_expr(i)), $(int_expr(n)))?
+                at = @quote: ($(at)).elem($(_int_expr(i)), $(_int_expr(n)))?
             }
             call := @quote: $(read)($(at))
             arg := @quote: $(std.meta.with_span(call, v.span))?
             args.push(arg)
         }
-        arms.push(std.meta.Arm(std.meta.Pat.Str(wire), variant_value(en.name, v.name, args)))
+        arms.push(std.meta.Arm(std.meta.Pat.Str(wire), _variant_value(en.name, v.name, args)))
     }
     unknown := @quote: !$(d).unknown_variant()
     arms.push(std.meta.Arm(std.meta.Pat.Wild, unknown))
@@ -1094,11 +1094,11 @@ fn enum_read(en: std.meta.Enum, d: std.meta.Expr, style: str) -> std.meta.Expr {
 
 # The body of an enum's `write`. Payload binders are `gensym`-minted, so two payloads cannot collide
 # and a user name cannot capture one.
-fn enum_write(en: std.meta.Enum, e: std.meta.Expr, style: str) -> std.meta.Expr {
+fn _enum_write(en: std.meta.Enum, e: std.meta.Expr, style: str) -> std.meta.Expr {
     arms: List[std.meta.Arm] = []
     for v in en.variants {
-        wire := str_expr(wire_name(v.name, v.attrs, style, v.span))
-        n := int_expr(v.payload.len())
+        wire := _str_expr(_wire_name(v.name, v.attrs, style, v.span))
+        n := _int_expr(v.payload.len())
         body := @quote: $(e).out.str($(wire))
         binders: List[str] = []
         if v.payload.len() > 0 {
@@ -1106,7 +1106,7 @@ fn enum_write(en: std.meta.Enum, e: std.meta.Expr, style: str) -> std.meta.Expr 
             for p in v.payload {
                 bind := std.meta.gensym("payload")
                 binders.push(bind.to_source())
-                body = @quote: $(body).put($(bind), $(writer(p.text, en.type_params, v.span)))
+                body = @quote: $(body).put($(bind), $(_writer(p.text, en.type_params, v.span)))
             }
             body = @quote: $(body).end_variant($(n))
         }
@@ -1122,22 +1122,22 @@ fn enum_write(en: std.meta.Enum, e: std.meta.Expr, style: str) -> std.meta.Expr 
 # The wire-name style of a declaration, after the check that every derive makes: two members may not
 # share a wire name, or a document could not tell them apart. The check runs on the POST-policy
 # names, and the SECOND member owns the error.
-fn checked_style(item: std.meta.Item) -> str {
+fn _checked_style(item: std.meta.Item) -> str {
     style := ""
     what := "fields"
     wires: List[(str, std.meta.Span)] = []
     match item {
         meta.Item.Struct(s) {
-            style = wire_style(s.attrs, s.span)
+            style = _wire_style(s.attrs, s.span)
             for f in s.fields {
-                wires.push((wire_name(f.name, f.attrs, style, f.span), f.span))
+                wires.push((_wire_name(f.name, f.attrs, style, f.span), f.span))
             }
         }
         meta.Item.Enum(e) {
-            style = wire_style(e.attrs, e.span)
+            style = _wire_style(e.attrs, e.span)
             what = "variants"
             for v in e.variants {
-                wires.push((wire_name(v.name, v.attrs, style, v.span), v.span))
+                wires.push((_wire_name(v.name, v.attrs, style, v.span), v.span))
             }
         }
     }
@@ -1163,16 +1163,16 @@ fn derive_schema(sig: std.meta.Member, item: std.meta.Item) -> List[std.meta.Mem
         return std.meta.compile_error("`" + sig.name + "` must take a parameter", sig.span)
     }
     place := std.meta.ident(sig.params[sig.params.len() - 1].name)
-    style := checked_style(item)
+    style := _checked_style(item)
     match item {
         meta.Item.Struct(s) {
             if sig.name == "write" {
-                return [with_body(sig, struct_write(s, place, style))]
+                return [_with_body(sig, _struct_write(s, place, style))]
             }
-            members := [with_body(sig, struct_read(s, place, style))]
+            members := [_with_body(sig, _struct_read(s, place, style))]
             for f in s.fields {
                 match f.default {
-                    ?value: members.push(default_member(f, value))
+                    ?value: members.push(_default_member(f, value))
                     None {}
                 }
             }
@@ -1180,9 +1180,9 @@ fn derive_schema(sig: std.meta.Member, item: std.meta.Item) -> List[std.meta.Mem
         }
         meta.Item.Enum(e) {
             if sig.name == "read" {
-                return [with_body(sig, enum_read(e, place, style))]
+                return [_with_body(sig, _enum_read(e, place, style))]
             }
-            return [with_body(sig, enum_write(e, place, style))]
+            return [_with_body(sig, _enum_write(e, place, style))]
         }
     }
 }
@@ -1193,13 +1193,13 @@ fn derive_shape(sig: std.meta.Member, item: std.meta.Item) -> std.meta.Expr {
     if sig.name != "shape" {
         return std.meta.compile_error("no generated member '" + sig.name + "'", sig.span)
     }
-    style := checked_style(item)
+    style := _checked_style(item)
     match item {
         meta.Item.Struct(s) {
-            return struct_shape(s, style)
+            return _struct_shape(s, style)
         }
         meta.Item.Enum(e) {
-            return enum_shape(e, style)
+            return _enum_shape(e, style)
         }
     }
 }

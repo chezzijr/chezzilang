@@ -240,7 +240,7 @@ pub(super) fn parse_type_text(text: &str, span: Span) -> Result<Type, String> {
 }
 
 /// [`parse_type_text`] for a type that a macro returned: the text of one that an `@quote` wrote has the
-/// quote's module (`homed` in `std/meta.chz`). `own` are the type parameters in scope.
+/// quote's module (`_homed` in `std/meta.chz`). `own` are the type parameters in scope.
 pub(super) fn returned_type(text: &str, span: Span, own: &[String]) -> Result<Type, String> {
     let (home, text) = split_module_name(text).unwrap_or((0, text));
     let mut ty = parse_type_text(text, span)?;

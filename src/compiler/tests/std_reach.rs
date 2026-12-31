@@ -101,7 +101,7 @@ const ROWS: &[Row] = &[
     // module's non-fn statements are roots (rule 2), so its `json.escape` keeps std.json's `escape`
     // for any codec import
     Row {
-        src: "import std.codec as c\nprint(c.is_upper(\"A\"))\n",
+        src: "import std.codec as c\nimport Json from std.json\n_ := c.json_decoder(Json.Null)\n",
         module: &["std", "json"],
         kept: &["escape"],
         skipped: &["is_null"],
@@ -186,16 +186,16 @@ fn std_fn_reach_grid() {
 
 #[test]
 fn a_std_import_checks_only_the_reached_bodies() {
-    let graph = graph_of("import needs_quote from std.csv\nprint(needs_quote(\"\"))\n");
+    let graph = graph_of("import format from std.csv\nprint(format([]))\n");
     let bodies = crate::checker::check_graph_counting_fn_bodies(&graph);
-    // Only `needs_quote`: `Error.origin` is a default no source names (`print(needs_quote(""))`), so its
-    // body is skipped.
-    assert_eq!(bodies, 1, "checked {bodies} fn bodies");
+    // Only `format` and the two helpers it calls: `parse` is not reached, and `Error.origin` is a default
+    // no source names, so its body is skipped.
+    assert_eq!(bodies, 3, "checked {bodies} fn bodies");
 }
 
 #[test]
 fn a_std_import_compiles_only_the_reached_fns() {
-    let graph = graph_of("import needs_quote from std.csv\nprint(needs_quote(\"\"))\n");
+    let graph = graph_of("import format from std.csv\nprint(format([]))\n");
     let program = compile_graph(&graph).expect("compile");
     let names: Vec<&str> = program
         .protos
@@ -203,8 +203,12 @@ fn a_std_import_compiles_only_the_reached_fns() {
         .map(|p| p.name.as_str())
         .filter(|n| !n.starts_with('<'))
         .collect();
-    // Only the reached std fn; an unreached protocol default gets no proto.
-    assert_eq!(names, ["needs_quote"], "compiled protos {names:?}");
+    // Only the reached std fns; an unreached protocol default gets no proto.
+    assert_eq!(
+        names,
+        ["_needs_quote", "_quote_field", "format"],
+        "compiled protos {names:?}"
+    );
 }
 
 /// A std protocol default is reached only by a spelling `.<name>`: a type that lists the protocol

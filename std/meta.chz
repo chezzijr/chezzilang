@@ -113,16 +113,16 @@ struct Expr(Eq, Stringable) {
 
     # Render the expression back to Chezzi source text.
     fn to_source(self) -> str {
-        return render(self.kind)
+        return _render(self.kind)
     }
 
     # Encode the expression in wire form.
     fn encode(self) -> str {
         match self.code {
-            ?c { return "(code " + self.span.encode() + " {c.id} " + enc_list(c.holes) + ")" }
+            ?c { return "(code " + self.span.encode() + " {c.id} " + _enc_list(c.holes) + ")" }
             None {}
         }
-        return "(" + tag(self.kind) + " " + self.span.encode() + payload(self.kind, self.home) + ")"
+        return "(" + _tag(self.kind) + " " + self.span.encode() + _payload(self.kind, self.home) + ")"
     }
 }
 
@@ -143,7 +143,7 @@ struct Code(Eq, Stringable) {
     ) -> Expr {
         text := parts[0]
         for i in 1..parts.len() {
-            text += hole_source(holes[i - 1], forms[i - 1]) + parts[i]
+            text += _hole_source(holes[i - 1], forms[i - 1]) + parts[i]
         }
         return Expr(span, ExprKind.Other(text), ?Code(id, holes, open))
     }
@@ -190,7 +190,7 @@ struct TypeExpr(Eq, Stringable) {
 
     # Encode the type in the macro wire format.
     fn encode(self) -> str {
-        return wire(homed(self.home, self.text)) + " " + self.span.encode()
+        return _wire(_homed(self.home, self.text)) + " " + self.span.encode()
     }
 }
 
@@ -213,7 +213,7 @@ struct Attr(Eq, Stringable) {
 
     # Encode the attribute in the macro wire format.
     fn encode(self) -> str {
-        return "(attr " + wire(self.name) + " " + enc_strs(self.args) + ")"
+        return "(attr " + _wire(self.name) + " " + _enc_strs(self.args) + ")"
     }
 }
 
@@ -273,7 +273,7 @@ struct Param(Eq, Stringable) {
     # Encode the parameter in the macro wire format: `default <expr>` and `variadic` only when it
     # has them.
     fn encode(self) -> str {
-        out := "(param " + wire(self.name) + " " + self.span.encode() + " " + self.ty.encode()
+        out := "(param " + _wire(self.name) + " " + self.span.encode() + " " + self.ty.encode()
         if self.variadic {
             out += " variadic"
         }
@@ -352,27 +352,27 @@ struct Member(Eq, Stringable) {
         body := ""
         match self.body {
             ?b {
-                body = body_source(b.kind)
+                body = _body_source(b.kind)
             }
             None {
                 body = ""
             }
         }
-        return "fn " + self.name + tparams + "(" + join_params(self.params) + ") -> " + self.ret.text + where_text + body
+        return "fn " + self.name + tparams + "(" + _join_params(self.params) + ") -> " + self.ret.text + where_text + body
     }
 
     # Encode the member in the macro wire format.
     fn encode(self) -> str {
-        out := "(member " + self.span.encode() + " " + wire(self.name) + " " + wire(self.doc)
-        out = out + " {self.params.len()}" + enc_params(self.params)
+        out := "(member " + self.span.encode() + " " + _wire(self.name) + " " + _wire(self.doc)
+        out = out + " {self.params.len()}" + _enc_params(self.params)
         out = out + " " + self.ret.encode()
-        out = out + " " + enc_strs(self.type_params)
+        out = out + " " + _enc_strs(self.type_params)
         bounds: List[str] = []
         for b in self.where_bounds {
-            bounds.push(homed(self.home, b))
+            bounds.push(_homed(self.home, b))
         }
-        out = out + " " + enc_strs(bounds)
-        out = out + " " + enc_body(self.body)
+        out = out + " " + _enc_strs(bounds)
+        out = out + " " + _enc_body(self.body)
         return out + ")"
     }
 }
@@ -506,7 +506,7 @@ enum Item(Eq, Stringable) {
 
 # `@quote: …` node → rendered source. A nested `Binary`/`Unary` is parenthesized so the text parses
 # back with the same shape; every other group is already atomic (literals, calls, fields, lists).
-fn render(k: ExprKind) -> str {
+fn _render(k: ExprKind) -> str {
     match k {
         ExprKind.Int(n) {
             return "{n}"
@@ -515,7 +515,7 @@ fn render(k: ExprKind) -> str {
             return "{f}"
         }
         ExprKind.Str(s) {
-            return quote_str(s)
+            return _quote_str(s)
         }
         ExprKind.Bool(b) {
             if b {
@@ -527,49 +527,49 @@ fn render(k: ExprKind) -> str {
             return "None"
         }
         ExprKind.Ident(n) {
-            return written_name(n)
+            return _written_name(n)
         }
         ExprKind.List(xs) {
-            return "[" + join_exprs(xs) + "]"
+            return "[" + _join_exprs(xs) + "]"
         }
         ExprKind.Tuple(xs) {
             # A one-element tuple is `(x,)`; `(x)` re-parses as a parenthesized expression.
             if xs.len() == 1 {
-                return "(" + render(xs[0].kind) + ",)"
+                return "(" + _render(xs[0].kind) + ",)"
             }
-            return "(" + join_exprs(xs) + ")"
+            return "(" + _join_exprs(xs) + ")"
         }
         ExprKind.Map(xs) {
-            return "{{" + join_entries(xs) + "}}"
+            return "{{" + _join_entries(xs) + "}}"
         }
         ExprKind.Call(c, args) {
-            return group(c) + "(" + join_exprs(args) + ")"
+            return _group(c) + "(" + _join_exprs(args) + ")"
         }
         ExprKind.Field(o, n) {
-            return group(o) + "." + n
+            return _group(o) + "." + n
         }
         ExprKind.Index(o, i) {
-            return group(o) + "[" + render(i.kind) + "]"
+            return _group(o) + "[" + _render(i.kind) + "]"
         }
         ExprKind.Binary(op, l, r) {
-            return group(l) + " " + op + " " + group(r)
+            return _group(l) + " " + op + " " + _group(r)
         }
         ExprKind.Unary(op, e) {
-            return op + group(e)
+            return op + _group(e)
         }
         ExprKind.Try(e) {
-            return group(e) + "?"
+            return _group(e) + "?"
         }
         ExprKind.Match(scrut, arms) {
             shown: List[str] = []
             for a in arms {
-                shown.push(pat_source(a.pat) + body_source(a.body.kind))
+                shown.push(_pat_source(a.pat) + _body_source(a.body.kind))
             }
-            return "match " + render(scrut.kind) + " {{" + "; ".join(shown) + "}}"
+            return "match " + _render(scrut.kind) + " {{" + "; ".join(shown) + "}}"
         }
         ExprKind.Block(stmts) {
             # Doubled braces: a single `{`/`}` would open an interpolation hole in this literal.
-            return "{{" + join_stmts(stmts) + "}}"
+            return "{{" + _join_stmts(stmts) + "}}"
         }
         ExprKind.Other(s) {
             return s
@@ -578,7 +578,7 @@ fn render(k: ExprKind) -> str {
 }
 
 # Render a pattern back to source text.
-fn pat_source(p: Pat) -> str {
+fn _pat_source(p: Pat) -> str {
     match p {
         Pat.Variant(enm, name, bindings) {
             head := enm + "." + name
@@ -588,7 +588,7 @@ fn pat_source(p: Pat) -> str {
             return head + "(" + ", ".join(bindings) + ")"
         }
         Pat.Str(s) {
-            return quote_str(s)
+            return _quote_str(s)
         }
         Pat.Wild {
             return "_"
@@ -597,36 +597,36 @@ fn pat_source(p: Pat) -> str {
 }
 
 # The text of a hole's value where the hole stood; see `Code.node`.
-fn hole_source(e: Expr, form: str) -> str {
+fn _hole_source(e: Expr, form: str) -> str {
     if form == "operand" {
-        return group(e)
+        return _group(e)
     }
     match e.kind {
-        ExprKind.List(xs) if form == "list" { return join_exprs(xs) }
-        _ { return render(e.kind) }
+        ExprKind.List(xs) if form == "list" { return _join_exprs(xs) }
+        _ { return _render(e.kind) }
     }
 }
 
 # Render an operand: one that is itself an operation gets parentheses.
-fn group(e: Expr) -> str {
+fn _group(e: Expr) -> str {
     match e.kind {
         ExprKind.Binary(_, _, _) {
-            return "(" + render(e.kind) + ")"
+            return "(" + _render(e.kind) + ")"
         }
         ExprKind.Unary(_, _) {
-            return "(" + render(e.kind) + ")"
+            return "(" + _render(e.kind) + ")"
         }
         ExprKind.Other(s) if e.code != None and e.code.unwrap().open {
             return "(" + s + ")"
         }
         _ {
-            return render(e.kind)
+            return _render(e.kind)
         }
     }
 }
 
 # Render a comma-separated expression list.
-fn join_exprs(xs: List[Expr]) -> str {
+fn _join_exprs(xs: List[Expr]) -> str {
     out := ""
     first := true
     for x in xs {
@@ -634,27 +634,27 @@ fn join_exprs(xs: List[Expr]) -> str {
             out = out + ", "
         }
         first = false
-        out = out + render(x.kind)
+        out = out + _render(x.kind)
     }
     return out
 }
 
 # Flattened `{k: v}` pairs, two elements at a time.
-fn join_entries(xs: List[Expr]) -> str {
+fn _join_entries(xs: List[Expr]) -> str {
     out := ""
     i := 0
     while i + 1 < xs.len() {
         if i > 0 {
             out = out + ", "
         }
-        out = out + render(xs[i].kind) + ": " + render(xs[i + 1].kind)
+        out = out + _render(xs[i].kind) + ": " + _render(xs[i + 1].kind)
         i = i + 2
     }
     return out
 }
 
 # Render a comma-separated parameter list.
-fn join_params(params: List[Param]) -> str {
+fn _join_params(params: List[Param]) -> str {
     out := ""
     first := true
     for p in params {
@@ -668,19 +668,19 @@ fn join_params(params: List[Param]) -> str {
 }
 
 # A body after its head: ` {a; b}` for statements, `: v` for one value.
-fn body_source(k: ExprKind) -> str {
+fn _body_source(k: ExprKind) -> str {
     match k {
         ExprKind.Block(_) {
-            return " " + render(k)
+            return " " + _render(k)
         }
         _ {
-            return ": " + render(k)
+            return ": " + _render(k)
         }
     }
 }
 
 # A statement list as `{a; b}`: `to_source()` is a report, not a re-parse, so `; ` is enough.
-fn join_stmts(stmts: List[Stmt]) -> str {
+fn _join_stmts(stmts: List[Stmt]) -> str {
     out := ""
     first := true
     for s in stmts {
@@ -688,21 +688,21 @@ fn join_stmts(stmts: List[Stmt]) -> str {
             out = out + "; "
         }
         first = false
-        out = out + stmt_source(s)
+        out = out + _stmt_source(s)
     }
     return out
 }
 
 # Render one statement back to source text.
-fn stmt_source(s: Stmt) -> str {
+fn _stmt_source(s: Stmt) -> str {
     match s {
         Stmt.Let(name, e) {
-            return written_name(name) + " := " + render(e.kind)
+            return _written_name(name) + " := " + _render(e.kind)
         }
         Stmt.Ret(e) {
             match e {
                 ?v {
-                    return "return " + render(v.kind)
+                    return "return " + _render(v.kind)
                 }
                 None {
                     return "return"
@@ -710,18 +710,18 @@ fn stmt_source(s: Stmt) -> str {
             }
         }
         Stmt.Plain(e) {
-            return render(e.kind)
+            return _render(e.kind)
         }
     }
 }
 
 # A name as its author wrote it: a local of a `@quote` is `t$q41`, which nothing outside it can mean.
-fn written_name(name: str) -> str {
+fn _written_name(name: str) -> str {
     return name.split("$q")[0]
 }
 
 # A name, or a type's text, as module `home` means it (0 is the module that receives the code).
-fn homed(home: int, name: str) -> str {
+fn _homed(home: int, name: str) -> str {
     if home == 0 {
         return name
     }
@@ -729,7 +729,7 @@ fn homed(home: int, name: str) -> str {
 }
 
 # Quote a string as a Chezzi string literal.
-fn quote_str(s: str) -> str {
+fn _quote_str(s: str) -> str {
     escaped := s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
     # `{`/`}` open an interpolation hole in a normal string literal, so they must be doubled for the
     # rendered text to read back as the same literal.
@@ -740,7 +740,7 @@ fn quote_str(s: str) -> str {
 # ----- wire form for the macro runner (M3) ------------------------------------------------
 
 # The wire tag of an expression kind.
-fn tag(k: ExprKind) -> str {
+fn _tag(k: ExprKind) -> str {
     match k {
         ExprKind.Int(_) {
             return "int"
@@ -800,7 +800,7 @@ fn tag(k: ExprKind) -> str {
 }
 
 # The wire payload text of an expression kind; `home` is `Expr.home`.
-fn payload(k: ExprKind, home: int) -> str {
+fn _payload(k: ExprKind, home: int) -> str {
     match k {
         ExprKind.Int(n) {
             return " {n}"
@@ -809,7 +809,7 @@ fn payload(k: ExprKind, home: int) -> str {
             return " {f}"
         }
         ExprKind.Str(s) {
-            return " " + wire(s)
+            return " " + _wire(s)
         }
         ExprKind.Bool(b) {
             if b {
@@ -821,31 +821,31 @@ fn payload(k: ExprKind, home: int) -> str {
             return ""
         }
         ExprKind.Ident(n) {
-            return " " + wire(homed(home, n))
+            return " " + _wire(_homed(home, n))
         }
         ExprKind.List(xs) {
-            return " " + enc_list(xs)
+            return " " + _enc_list(xs)
         }
         ExprKind.Tuple(xs) {
-            return " " + enc_list(xs)
+            return " " + _enc_list(xs)
         }
         ExprKind.Map(xs) {
-            return " " + enc_list(xs)
+            return " " + _enc_list(xs)
         }
         ExprKind.Call(c, args) {
-            return " " + c.encode() + " {args.len()}" + enc_tail(args)
+            return " " + c.encode() + " {args.len()}" + _enc_tail(args)
         }
         ExprKind.Field(o, n) {
-            return " " + o.encode() + " " + wire(n)
+            return " " + o.encode() + " " + _wire(n)
         }
         ExprKind.Index(o, i) {
             return " " + o.encode() + " " + i.encode()
         }
         ExprKind.Binary(op, l, r) {
-            return " " + wire(op) + " " + l.encode() + " " + r.encode()
+            return " " + _wire(op) + " " + l.encode() + " " + r.encode()
         }
         ExprKind.Unary(op, e) {
-            return " " + wire(op) + " " + e.encode()
+            return " " + _wire(op) + " " + e.encode()
         }
         ExprKind.Try(e) {
             return " " + e.encode()
@@ -853,31 +853,31 @@ fn payload(k: ExprKind, home: int) -> str {
         ExprKind.Match(scrut, arms) {
             out := " " + scrut.encode() + " {arms.len()}"
             for a in arms {
-                out = out + " (arm " + enc_pat(a.pat) + " " + a.body.encode() + ")"
+                out = out + " (arm " + _enc_pat(a.pat) + " " + a.body.encode() + ")"
             }
             return out
         }
         ExprKind.Block(stmts) {
-            return " {stmts.len()}" + enc_stmts(stmts)
+            return " {stmts.len()}" + _enc_stmts(stmts)
         }
         ExprKind.Other(s) {
-            return " " + wire(s)
+            return " " + _wire(s)
         }
     }
 }
 
 # Encode a pattern in wire form.
-fn enc_pat(p: Pat) -> str {
+fn _enc_pat(p: Pat) -> str {
     match p {
         Pat.Variant(enm, name, bindings) {
-            out := "(variant " + wire(enm) + " " + wire(name) + " {bindings.len()}"
+            out := "(variant " + _wire(enm) + " " + _wire(name) + " {bindings.len()}"
             for b in bindings {
-                out = out + " " + wire(b)
+                out = out + " " + _wire(b)
             }
             return out + ")"
         }
         Pat.Str(s) {
-            return "(strpat " + wire(s) + ")"
+            return "(strpat " + _wire(s) + ")"
         }
         Pat.Wild {
             return "(wild)"
@@ -886,12 +886,12 @@ fn enc_pat(p: Pat) -> str {
 }
 
 # Encode a list of expressions in wire form.
-fn enc_list(xs: List[Expr]) -> str {
-    return "{xs.len()}" + enc_tail(xs)
+fn _enc_list(xs: List[Expr]) -> str {
+    return "{xs.len()}" + _enc_tail(xs)
 }
 
 # Encode a parameter list in wire form.
-fn enc_params(params: List[Param]) -> str {
+fn _enc_params(params: List[Param]) -> str {
     out := ""
     for p in params {
         out = out + " " + p.encode()
@@ -900,16 +900,16 @@ fn enc_params(params: List[Param]) -> str {
 }
 
 # A `List[str]` as `count |s|…`.
-fn enc_strs(xs: List[str]) -> str {
+fn _enc_strs(xs: List[str]) -> str {
     out := "{xs.len()}"
     for x in xs {
-        out = out + " " + wire(x)
+        out = out + " " + _wire(x)
     }
     return out
 }
 
 # A member body: `0` for `None`, else `1 <block expr>`.
-fn enc_body(b: Expr?) -> str {
+fn _enc_body(b: Expr?) -> str {
     match b {
         ?e {
             return "1 " + e.encode()
@@ -921,19 +921,19 @@ fn enc_body(b: Expr?) -> str {
 }
 
 # Encode a statement list in wire form.
-fn enc_stmts(stmts: List[Stmt]) -> str {
+fn _enc_stmts(stmts: List[Stmt]) -> str {
     out := ""
     for s in stmts {
-        out = out + " " + enc_stmt(s)
+        out = out + " " + _enc_stmt(s)
     }
     return out
 }
 
 # `(stmt-let |name| <expr>)`, `(stmt-ret 0)` / `(stmt-ret 1 <expr>)`, `(stmt-plain <expr>)`.
-fn enc_stmt(s: Stmt) -> str {
+fn _enc_stmt(s: Stmt) -> str {
     match s {
         Stmt.Let(name, e) {
-            return "(stmt-let " + wire(name) + " " + e.encode() + ")"
+            return "(stmt-let " + _wire(name) + " " + e.encode() + ")"
         }
         Stmt.Ret(e) {
             match e {
@@ -952,7 +952,7 @@ fn enc_stmt(s: Stmt) -> str {
 }
 
 # Encode a list of expressions as trailing wire cells.
-fn enc_tail(xs: List[Expr]) -> str {
+fn _enc_tail(xs: List[Expr]) -> str {
     out := ""
     for x in xs {
         out = out + " " + x.encode()
@@ -961,7 +961,7 @@ fn enc_tail(xs: List[Expr]) -> str {
 }
 
 # Encode a string as a wire-escaped cell.
-fn wire(s: str) -> str {
+fn _wire(s: str) -> str {
     out := "|"
     for ch in s {
         if ch == "\\" {

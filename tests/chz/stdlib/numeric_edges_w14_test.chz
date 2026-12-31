@@ -2,6 +2,7 @@
 import std.math
 import std.path
 import std.datetime
+import std.duration
 import Atomic, StructuralEq from std.concurrency
 
 test "float sum is compensated like cpython" {
@@ -151,23 +152,23 @@ test "datetime epoch roundtrips at the i64 edge" {
     assert datetime.from_epoch(hi).to_epoch() == hi
 }
 
-test "days from civil rejects invalid dates" {
-    r := recover: datetime.days_from_civil(2023, 13, 1)
+test "datetime to epoch rejects invalid dates" {
+    r := recover: datetime.DateTime(2023, 13, 1, 0, 0, 0, 0).to_epoch()
     match r {
         ?v { assert false, "month 13 returned {v}" }
         !e { assert e.error() == "days_from_civil: month out of range: 13", e.error() }
     }
-    r0 := recover: datetime.days_from_civil(2023, 0, 1)
+    r0 := recover: datetime.DateTime(2023, 0, 1, 0, 0, 0, 0).to_epoch()
     match r0 {
         ?v { assert false, "month 0 returned {v}" }
         !_ { assert true }
     }
-    rd := recover: datetime.days_from_civil(2023, 2, 29)
+    rd := recover: datetime.DateTime(2023, 2, 29, 0, 0, 0, 0).to_epoch()
     match rd {
         ?v { assert false, "Feb 29 2023 returned {v}" }
         !e { assert e.error() == "days_from_civil: day out of range: 29", e.error() }
     }
-    assert datetime.days_from_civil(2024, 2, 29) == 19782
+    assert datetime.DateTime(2024, 2, 29, 0, 0, 0, 0).to_epoch() == 19782 * 86400
 }
 
 # A fn payload compares as `==` does, by identity (wave 24 F4): the stored fn swaps.
@@ -179,14 +180,14 @@ test "atomic cas on a fn payload follows eq" {
     assert b.load() == 4
 }
 
-test "datetime fmod is floored like python" {
-    assert datetime.fmod(-1, 7) == 6
-    assert datetime.fmod(-7, 2) == 1
-    assert datetime.fmod(7, -2) == -1
-    assert datetime.fmod(-7, -2) == -1
-    assert datetime.fmod(6, 3) == 0
-    assert datetime.fmod(-6, 3) == 0
-    assert datetime.fmod(-9223372036854775807 - 1, 86400) == 30592
+# Python: `(-1) % 7 == 6`, `7 % 7 == 0`, `(-7) % 7 == 0`, `(-7) % 1000 == 993`, `(-2**63) % 86400 == 30592`.
+test "datetime uses a floored remainder like python" {
+    assert datetime.weekday(-5 * 86400) == 6
+    assert datetime.weekday(3 * 86400) == 0
+    assert datetime.weekday(-11 * 86400) == 0
+    assert datetime.from_epoch(0).add(duration.millis(-7)).milli == 993
+    lo := datetime.from_epoch(-9223372036854775807 - 1)
+    assert lo.hour * 3600 + lo.minute * 60 + lo.second == 30592
 }
 
 test "atomic cas on a std native fn payload follows eq" {
