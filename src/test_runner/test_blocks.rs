@@ -414,7 +414,7 @@ fn a_cleanup_or_a_skip_outside_a_test_faults() {
 #[test]
 fn a_temp_dir_lives_as_long_as_its_test() {
     let report = report_of(
-        "import std.fs\nimport make_temp_dir from std.testing\n\ntest \"a\" {\n    dirs: List[str] = []\n    test \"b\" {\n        d := make_temp_dir()\n        fs.append(d.join(\"x\"), \"hi\").unwrap()\n        dirs.push(d.str())\n        test \"c\" { assert fs.is_dir(d) }\n    }\n    assert not fs.exists(dirs[0])\n}\n",
+        "import std.fs\nimport make_temp_dir from std.testing\n\ntest \"a\" {\n    dirs: List[str] = []\n    test \"b\" {\n        d := make_temp_dir()\n        fs.append_file(d.join(\"x\"), \"hi\").unwrap()\n        dirs.push(d.str())\n        test \"c\" { assert fs.is_dir(d) }\n    }\n    assert not fs.exists(dirs[0])\n}\n",
     );
     assert!(report.passed, "{}", report.text);
 }

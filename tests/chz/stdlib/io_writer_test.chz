@@ -17,7 +17,7 @@ fn write_then_read(p: str, cap: int, text: str, use_close: bool) -> str! {
     w.write(text)?
     w.flush()?
     if use_close { w0.close()? }
-    return io.read_file(p)
+    return fs.read_file(p)
 }
 
 # A per-process scratch path: two concurrent suite runs must not truncate/delete each other's file.
@@ -84,7 +84,7 @@ fn write_then_read2(p: str, inner_cap: int, outer_cap: int, text: str) -> str! {
     w2.write(text)?
     w2.flush()?
     w1.flush()?
-    return io.read_file(p)
+    return fs.read_file(p)
 }
 
 test "flush into a closed file gives the error of the file" {
@@ -147,7 +147,7 @@ test "file write bytes round trips non utf8" {
         }
         !e { assert false, "create: " + e.error() }
     }
-    match io.read_bytes(p) {
+    match fs.read_bytes(p) {
         ?got { assert got == raw, "non-UTF-8 bytes did not round-trip" }
         !e { assert false, "read_bytes: " + e.error() }
     }
@@ -173,7 +173,7 @@ test "large write bytes returns the full count" {
         }
         !e { assert false, "create: " + e.error() }
     }
-    match io.read_bytes(p) {
+    match fs.read_bytes(p) {
         ?got { assert got.len() == 200000, "short file: {got.len()}" }
         !e { assert false, "read_bytes: " + e.error() }
     }
@@ -201,10 +201,10 @@ test "a write that reaches a closed file gives its error too" {
 fn unbuffered_round_trip(p: str) -> str! {
     w := io.create(p)?
     w.write("abc")?
-    first := io.read_file(p)?
+    first := fs.read_file(p)?
     a := io.append(p)?
     a.write("de")?
-    second := io.read_file(p)?
+    second := fs.read_file(p)?
     w.close()?
     a.close()?
     return ?(first + "|" + second)

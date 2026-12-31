@@ -193,26 +193,26 @@ fn offload_host_serves_bytes_arg() {
 }
 
 /// R1 step 4 — a real BINARY file (NULs, 0xFF, invalid UTF-8) round-trips byte-exactly through
-/// `io.write_bytes` → `io.read_bytes` (both BLOCKING natives — the end-to-end proof of the
-/// `NativeArg::Bytes` offload path), and `io.read_file` on it errs with a hint at `read_bytes`.
+/// `fs.write_bytes` → `fs.read_bytes` (both BLOCKING natives — the end-to-end proof of the
+/// `NativeArg::Bytes` offload path), and `fs.read_file` on it errs with a hint at `read_bytes`.
 #[test]
-fn io_bytes_round_trips_a_binary_file() {
+fn fs_bytes_round_trips_a_binary_file() {
     let path = std::env::temp_dir().join(format!("chezzi_r1_bin_{}.dat", std::process::id()));
     let p = path.to_str().unwrap().to_string();
     let src = format!(
         "\
-import std.io
+import std.fs
 
 fn go() -> int! {{
     b := bytes.from_iter([0, 255, 254, 128])
-    io.write_bytes(\"{p}\", b)?
-    back := io.read_bytes(\"{p}\")?
+    fs.write_bytes(\"{p}\", b)?
+    back := fs.read_bytes(\"{p}\")?
     print(back.len())
     for x in back {{
         print(x)
     }}
     print(back == b)
-    match io.read_file(\"{p}\") {{
+    match fs.read_file(\"{p}\") {{
         ?s: print(\"decoded?! \" + s)
         !e: print(e.error().contains(\"read_bytes\"))
     }}
@@ -228,7 +228,7 @@ fn main() {{
 main()
 "
     );
-    assert_mc_parity_file("r1_io_bin", &src, "4\n0\n255\n254\n128\ntrue\ntrue\nok\n");
+    assert_mc_parity_file("r1_fs_bin", &src, "4\n0\n255\n254\n128\ntrue\ntrue\nok\n");
     let _ = std::fs::remove_file(&path);
 }
 

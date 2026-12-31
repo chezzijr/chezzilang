@@ -1,9 +1,8 @@
-# std.io — console, whole-file and streaming I/O.
+# std.io — console and streaming I/O.
 #
 # Import with `import std.io` (or qualify as `io.print`). Console helpers write to stdout/stderr
-# and read stdin. `read_file`, `write_file`, `read_bytes` and `write_bytes` handle a whole
-# `PathLike`; `open` (read), `create` and `append` (write) and `open_rw` (both) return a streaming
-# `File`.
+# and read stdin. `open` (read), `create` and `append` (write) and `open_rw` (both) take a `PathLike`
+# and return a streaming `File`. To read or write a whole file at once, use `std.fs`.
 #
 # Streams: every std type that moves bytes is a `Reader` (read_bytes), a `Writer` (write_bytes) or
 # both, so `src.copy_to(dst)` joins files, sockets, child pipes, stdin and memory. A struct of your
@@ -50,38 +49,6 @@ native fn isatty_stdin() -> bool
 native fn isatty_stderr() -> bool
 # print `prompt` (no newline), flush, then read one line (`None` at EOF)
 native fn input(prompt: str) -> str?
-# W7-8 — the INTERNAL byte seam (raw OS `bytes` path in); see std/fs.chz for the convention. The
-# PUBLIC wrappers below take a `PathLike`, so a bare `str` literal still works with no annotation.
-
-# read the whole file as text (`!e` on an I/O error or non-UTF-8 bytes)
-native fn _read_file(path: bytes) -> str!
-# write `text` to the path bytes, truncating (`!e` on an I/O error)
-native fn _write_file(path: bytes, text: str) -> !
-# read the whole file as bytes (`!e` on an I/O error)
-native fn _read_bytes(path: bytes) -> bytes!
-# write `data` to the path bytes (`!e` on an I/O error)
-native fn _write_bytes(path: bytes, data: bytes) -> !
-
-# read a whole file as text (`!e` on an I/O error or non-UTF-8 bytes)
-fn read_file(p: PathLike) -> str! {
-    return _read_file(p.as_path())
-}
-
-# write/overwrite a file with `text` (`!e` on failure)
-fn write_file(p: PathLike, text: str) -> ! {
-    return _write_file(p.as_path(), text)
-}
-
-# Read a whole file as raw bytes (up to 64 MB). Unlike read_file, this does not decode
-# UTF-8, so it handles binary files.
-fn read_bytes(p: PathLike) -> bytes! {
-    return _read_bytes(p.as_path())
-}
-
-# Write a whole file as raw bytes; creates or overwrites it.
-fn write_bytes(p: PathLike, data: bytes) -> ! {
-    return _write_bytes(p.as_path(), data)
-}
 
 _NL: const int = 10
 _CR: const int = 13

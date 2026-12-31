@@ -62,11 +62,11 @@ fn chezzi_cmd(entry: &PathBuf) -> Command {
 
 /// Reads one `/proc/self/status` field (in kB) from inside the program under test — the only way to
 /// see a child's own memory growth without a `wait4` rusage hook.
-const PROC_FIELD: &str = r#"import std.io
+const PROC_FIELD: &str = r#"import std.fs
 import std.string
 
 fn field(key: str) -> int {
-    match io.read_file("/proc/self/status") {
+    match fs.read_file("/proc/self/status") {
         ?s {
             for line in s.split("\n") {
                 if line.starts_with(key) {
@@ -501,7 +501,7 @@ fn cmp(a: ffi.ptr, b: ffi.ptr) -> int {{
 }}
 
 fn maps_lines() -> int {{
-    match io.read_file("/proc/self/maps") {{
+    match fs.read_file("/proc/self/maps") {{
         ?s {{
             n := 0
             for line in s.split("\n") {{

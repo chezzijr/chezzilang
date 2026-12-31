@@ -207,7 +207,7 @@ fn path_from_import_still_reserves_the_name_against_a_user_struct() {
 #[test]
 fn native_fs_mutations_typecheck_as_result_nil() {
     entry_ok(
-        "import std.fs\nfn main() {\n    match fs.mkdir(\"d\") {\n        ?_: print(\"made\")\n        !e: print(e)\n    }\n    match fs.append(\"f\", \"x\") {\n        ?_: print(\"app\")\n        !e: print(e)\n    }\n    match fs.rename(\"a\", \"b\") {\n        ?_: print(\"ren\")\n        !e: print(e)\n    }\n    match fs.copy(\"a\", \"b\") {\n        ?_: print(\"cp\")\n        !e: print(e)\n    }\n    match fs.remove_file(\"f\") {\n        ?_: print(\"rmf\")\n        !e: print(e)\n    }\n    match fs.remove_dir(\"d\") {\n        ?_: print(\"rmd\")\n        !e: print(e)\n    }\n}\n",
+        "import std.fs\nfn main() {\n    match fs.mkdir(\"d\") {\n        ?_: print(\"made\")\n        !e: print(e)\n    }\n    match fs.append_file(\"f\", \"x\") {\n        ?_: print(\"app\")\n        !e: print(e)\n    }\n    match fs.rename(\"a\", \"b\") {\n        ?_: print(\"ren\")\n        !e: print(e)\n    }\n    match fs.copy(\"a\", \"b\") {\n        ?_: print(\"cp\")\n        !e: print(e)\n    }\n    match fs.remove_file(\"f\") {\n        ?_: print(\"rmf\")\n        !e: print(e)\n    }\n    match fs.remove_dir(\"d\") {\n        ?_: print(\"rmd\")\n        !e: print(e)\n    }\n}\n",
     );
 }
 
@@ -262,6 +262,8 @@ fn removed_std_names_are_rejected() {
         ("std.crypto", "sha1_bytes sha256_bytes sha512_bytes"),
         ("std.encoding", "base64_encode_bytes base64_decode_bytes"),
         ("std.binary", "hex from_hex"),
+        ("std.io", "read_file write_file read_bytes write_bytes"),
+        ("std.fs", "append"),
     ];
     let mut accepted = Vec::new();
     for (module, names) in removed {
@@ -791,21 +793,10 @@ fn math_io_os_rand_fs_representative_sigs_exact() {
     let print = io.certain_fn("print").expect("io.print");
     assert_eq!(print.params, vec![Ty::Str]);
     assert_eq!(print.ret, Ty::Nil, "io.print must return None, not Unknown");
-    // W7-8 — every path param is `PathLike` now (a bare `str` literal still binds to it).
-    let write_file = io.certain_fn("write_file").expect("io.write_file");
-    assert_eq!(write_file.params, vec![pathlike(), Ty::Str]);
-    assert_eq!(write_file.ret, Ty::result(Ty::Nil));
     assert_eq!(io.certain_fn("read_line").unwrap().ret, Ty::option(Ty::Str));
     assert_eq!(io.certain_fn("input").unwrap().params, vec![Ty::Str]);
     assert_eq!(io.certain_fn("input").unwrap().ret, Ty::option(Ty::Str));
     assert_eq!(io.certain_fn("flush").unwrap().ret, Ty::Nil);
-    // R1 — the binary whole-file twins.
-    let read_bytes = io.certain_fn("read_bytes").expect("io.read_bytes");
-    assert_eq!(read_bytes.params, vec![pathlike()]);
-    assert_eq!(read_bytes.ret, Ty::result(Ty::Bytes));
-    let write_bytes = io.certain_fn("write_bytes").expect("io.write_bytes");
-    assert_eq!(write_bytes.params, vec![pathlike(), Ty::Bytes]);
-    assert_eq!(write_bytes.ret, Ty::result(Ty::Nil));
     // R2 — the File openers. `create`/`append` -> Result[File]; `stdout`/`stderr` -> File;
     // `buffered(w: Writer, size = 8192)` -> BufWriter (optional-tail size ⇒ min_params 1).
     let file = Ty::Struct("File".to_string(), Vec::new());
@@ -857,14 +848,14 @@ fn math_io_os_rand_fs_representative_sigs_exact() {
     );
     assert_eq!(io.certain_fn("isatty").unwrap().params, Vec::<Ty>::new());
     assert_eq!(io.certain_fn("isatty").unwrap().ret, Ty::Bool);
-    // 22 public fns; the `_`-prefixed natives are internal to std and not exported (TICKET-243).
+    // 18 public fns; the `_`-prefixed natives are internal to std and not exported (TICKET-243).
     // A `$` name is a field default's function, which no source can spell.
     let names: Vec<&String> = io
         .fns()
         .map(|(n, _)| n)
         .filter(|n| !n.starts_with('$'))
         .collect();
-    assert_eq!(names.len(), 22, "{names:?}");
+    assert_eq!(names.len(), 18, "{names:?}");
 
     let os = native_module_sig_via_graph("os");
     // W7-8 — `getcwd` hands back a `path.Path` (raw OS bytes), NOT a lossily-decoded `str`.
@@ -917,6 +908,16 @@ fn math_io_os_rand_fs_representative_sigs_exact() {
         list_dir.ret,
         Ty::result(Ty::list(Ty::Struct("Path".into(), vec![])))
     );
+    let write_file = fs.certain_fn("write_file").expect("fs.write_file");
+    assert_eq!(write_file.params, vec![pathlike(), Ty::Str]);
+    assert_eq!(write_file.ret, Ty::result(Ty::Nil));
+    // R1 — the binary whole-file twins.
+    let read_bytes = fs.certain_fn("read_bytes").expect("fs.read_bytes");
+    assert_eq!(read_bytes.params, vec![pathlike()]);
+    assert_eq!(read_bytes.ret, Ty::result(Ty::Bytes));
+    let write_bytes = fs.certain_fn("write_bytes").expect("fs.write_bytes");
+    assert_eq!(write_bytes.params, vec![pathlike(), Ty::Bytes]);
+    assert_eq!(write_bytes.ret, Ty::result(Ty::Nil));
     assert_eq!(fs.certain_fn("exists").unwrap().ret, Ty::Bool);
     assert_eq!(fs.certain_fn("size").unwrap().ret, Ty::result(Ty::Int));
     assert_eq!(fs.certain_fn("mkdir").unwrap().ret, Ty::result(Ty::Nil));
@@ -935,9 +936,10 @@ fn math_io_os_rand_fs_representative_sigs_exact() {
     );
     // --- fs.stat/fs.walk (gaps §6 metadata READ + recursive walk): 15 + stat + walk = 17, plus
     // S1's 8 system wrappers (remove_dir_all/symlink/readlink/link/make_temp_file/make_temp_dir/truncate/utime)
-    // = 25, plus copy_dir = 26. (FileInfo is a native struct, not a function — not counted here.)
+    // = 25, plus copy_dir = 26, plus read_file/write_file/read_bytes/write_bytes = 30.
+    // (FileInfo is a native struct, not a function — not counted here.)
     // The `_` byte-seam natives and `_wrap_many` are internal to std and not exported (TICKET-243).
-    assert_eq!(fs.fns().count(), 26);
+    assert_eq!(fs.fns().count(), 30);
 }
 
 /// Hybrid native+Chezzi module: a BODIED `fn` (`math.divmod`) declared alongside the bodyless
@@ -980,11 +982,12 @@ fn std_fn_hover_doc_comes_from_its_decl() {
 #[test]
 fn math_io_os_rand_fs_runtime_tables_unchanged() {
     assert_eq!(crate::native::native_members("std.math").len(), 31);
-    // std.io: 9 original + read_all + read_char (R2 grab-bag stdin twins) + 3 isatty TTY-detection
-    // variants (gaps §6) + the 3 stream seams (`_read_stdin`, `_buffered_line`, `_index_byte`) = 17.
+    // std.io: 5 original (print/eprint/read_line/flush/input) + read_all + read_char (R2
+    // grab-bag stdin twins) + 3 isatty TTY-detection variants (gaps §6) + the 4 stream seams (`_read_stdin`, `_buffered_line`, `_index_byte`,
+    // `_last_index_byte`) = 14.
     // The File openers are Chezzi code over the functions of std._fd (9 for files, 17 for
     // sockets, 5 for a child process, 2 for an fd that C owns, `utf8_prefix`).
-    assert_eq!(crate::native::native_members("std.io").len(), 18);
+    assert_eq!(crate::native::native_members("std.io").len(), 14);
     assert_eq!(crate::native::native_members("std._fd").len(), 34);
     // std.os: 4 original (args/env/getcwd/exit) + gaps §6's 8 system fns
     // (getpid/platform/hostname/home_dir/temp_dir/environ/setenv/chdir) + S3's 7
@@ -993,8 +996,8 @@ fn math_io_os_rand_fs_runtime_tables_unchanged() {
     assert_eq!(crate::native::native_members("std.rand").len(), 4);
     // --- fs.stat/fs.walk (gaps §6): 15 original + stat + walk = 17 runtime members; S1 adds 8
     // system natives (remove_dir_all/symlink/readlink/link/make_temp_file/make_temp_dir/truncate/utime) = 25;
-    // copy_dir = 26.
-    assert_eq!(crate::native::native_members("std.fs").len(), 26);
+    // copy_dir = 26; the 4 whole-file natives of read_file/write_file/read_bytes/write_bytes = 30.
+    assert_eq!(crate::native::native_members("std.fs").len(), 30);
     let math_sig = native_module_sig_via_graph("math");
     let mut consts: Vec<&str> = math_sig
         .members

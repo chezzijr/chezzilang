@@ -59,12 +59,12 @@ it. The 2x rule decides a move too: a row that says "moves" is measured before t
 | `std.io` | `isatty` `isatty_stdin` `isatty_stderr` | stays | OS; one function that takes an `Fd` can replace the three |
 | `std.io` | `print` `eprint` `flush` | moves | a write to `_fd.console` |
 | `std.io` | `read_line` `read_all` `read_char` `_read_stdin` `_buffered_line` `input` | moves | needs stdin as an `Fd` and one shared `BufReader` |
-| `std.io` | `_read_file` `_write_file` `_read_bytes` `_write_bytes` | measure | open, read or write, close. They run on the pool now, a `File` on the worker |
+| `std.fs` | `_read_file` `_write_file` `_read_bytes` `_write_bytes` | measure | open, read or write, close. They run on the pool now, a `File` on the worker |
 | `std.fs` | `_list_dir` `_stat` `_canonicalize` `_chmod` `_mkdir` `_remove_file` `_remove_dir` `_symlink` `_readlink` `_link` `_truncate` `_utime` `_rename` `_copy` | stays | OS, one operation each |
 | `std.fs` | `_remove_dir_all` | stays | a walk by path can be sent out of the tree by a symlink swap; the Rust one uses directory fds |
 | `std.fs` | `_make_temp_file` `_make_temp_dir` | moves | a name and an open; needs an "only if absent" mode in `_fd.open` |
 | `std.fs` | `_exists` `_is_file` `_is_dir` `_size` | moves | fields of `_stat` |
-| `std.fs` | `_append` `_atomic_write` | moves | open, write, close; the second also `_chmod` and `_rename` |
+| `std.fs` | `_append_file` `_atomic_write` | moves | open, write, close; the second also `_chmod` and `_rename` |
 | `std.fs` | `_walk` `_glob` `_copy_dir` | moves | `_list_dir` and `_stat` in a loop. `_list_dir` must say what each entry is, else it is one `_stat` more per entry |
 | `std.os` | `args` `env` `environ` `setenv` `unsetenv` `_getcwd` `_chdir` `exit` `getpid` `getppid` `uid` `gid` `username` `platform` `hostname` `cpu_count` | stays | OS, or the run's own arguments and environment |
 | `std.os` | `home_dir` `_temp_dir` | moves | `env("HOME")`, `env("TMPDIR")`. The second reads bytes, `env` gives text |

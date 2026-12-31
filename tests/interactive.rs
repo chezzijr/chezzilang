@@ -761,9 +761,9 @@ fn stalled_reader_does_not_starve_other_tasks() {
     let t = TmpDir::new();
     let witness = t.0.join("witness.txt");
     let src = format!(
-        "import std.io\nimport std.time\n\n\
+        "import std.io\nimport std.time\nimport std.fs\n\n\
          fn spam() {{\n    for i in 0..20000 {{\n        io.print(\"{pad}\")\n    }}\n}}\n\n\
-         fn witness() {{\n    time.sleep_ms(300)\n    io.write_file(\"{w}\", \"done\")\n}}\n\n\
+         fn witness() {{\n    time.sleep_ms(300)\n    fs.write_file(\"{w}\", \"done\")\n}}\n\n\
          parallel {{\n    for i in 0..8 {{\n        spawn: spam()\n    }}\n    spawn: witness()\n}}\n",
         pad = "x".repeat(64),
         w = witness.display()
@@ -935,9 +935,9 @@ fn stalled_reader_flush_does_not_starve_other_tasks() {
     let t = TmpDir::new();
     let witness = t.0.join("witness_flush.txt");
     let src = format!(
-        "import std.io\nimport std.time\n\n\
+        "import std.io\nimport std.time\nimport std.fs\n\n\
          fn spam() {{\n    for i in 0..20000 {{\n        io.print(\"{pad}\")\n        io.flush()\n    }}\n}}\n\n\
-         fn witness() {{\n    time.sleep_ms(300)\n    io.write_file(\"{w}\", \"done\")\n}}\n\n\
+         fn witness() {{\n    time.sleep_ms(300)\n    fs.write_file(\"{w}\", \"done\")\n}}\n\n\
          parallel {{\n    for i in 0..8 {{\n        spawn: spam()\n    }}\n    spawn: witness()\n}}\n",
         pad = "x".repeat(64),
         w = witness.display()

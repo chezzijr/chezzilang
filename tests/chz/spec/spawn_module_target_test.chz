@@ -5,7 +5,6 @@
 # One concept, one verdict. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 import Shared from std.concurrency
 import std.fs
-import std.io
 import std.os
 import spawn_module_target_lib
 import spawn_module_target_lib as blib
@@ -41,15 +40,15 @@ test "spawn module fn without nursery" {
     assert box.get() == 9, "bare-spawned module fn did not run: {box.get()}"
 }
 
-# A NATIVE module's function. `io.write_file` is observable after the nursery joins; the `defer`
+# A NATIVE module's function. `fs.write_file` is observable after the nursery joins; the `defer`
 # cleanup is itself a module-qualified defer — the spelling that always worked.
 test "spawn native module fn" {
     p := os.temp_dir().str() + "/chz_m24_5_spawn_mod_{os.getpid()}.txt"
     defer fs.remove_file(p)
     parallel {
-        spawn io.write_file(p, "spawned")
+        spawn fs.write_file(p, "spawned")
     }
-    match io.read_file(p) {
+    match fs.read_file(p) {
         ?s { assert s == "spawned", "spawned native-module fn wrote: " + s }
         !e { assert false, "spawned native-module fn did not write: " + e.error() }
     }

@@ -379,8 +379,8 @@ fn verdict_from_fault(mut e: crate::vm::RuntimeError, site: FaultSite) -> Verdic
 }
 
 /// Post-hoc `--timeout` honesty check, applied to the measured wall clock AFTER the invoke returns.
-/// The deadline abort fires at a VM checkpoint, and a `Kind::Blocking` native (every `std.fs` and
-/// whole-file `std.io` syscall) is offloaded to the dirty pool with no checkpoint
+/// The deadline abort fires at a VM checkpoint, and a `Kind::Blocking` native (every `std.fs`
+/// syscall) is offloaded to the dirty pool with no checkpoint
 /// until it returns — so a test that spends its life inside one runs to completion and lands `Pass`
 /// having blown the cap by any margin. We cannot interrupt it, but reporting PASS on it teaches
 /// distrust of every green run, so it buckets `TimedOut` here instead. The message deliberately
@@ -397,7 +397,7 @@ fn apply_timeout_overrun(verdict: Verdict, duration: Duration, opts: &RunOpts) -
         return Verdict::TimedOut {
             msg: format!(
                 "test exceeded --timeout ({}ms): ran {}ms and could not be aborted (a blocking \
-                 std.fs or whole-file std.io call has no checkpoint until it returns)",
+                 std.fs call has no checkpoint until it returns)",
                 opts.timeout_ms,
                 duration.as_millis()
             ),

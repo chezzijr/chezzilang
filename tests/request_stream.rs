@@ -214,7 +214,7 @@ fn the_time_limit_of_a_test_ends_a_read_that_waits() {
 
 /// `threads()`: how many threads of requests there are.
 #[cfg(target_os = "linux")]
-const THREADS: &str = "import std.fs\nimport std.io\nimport std.request\nfn threads() -> int {\n    n := 0\n    for t in fs.list_dir(\"/proc/self/task\").unwrap() {\n        name := io.read_file(\"/proc/self/task/{t}/comm\") ?? \"\"\n        if name.starts_with(\"http-\") { n += 1 }\n    }\n    return n\n}\n";
+const THREADS: &str = "import std.fs\nimport std.request\nfn threads() -> int {\n    n := 0\n    for t in fs.list_dir(\"/proc/self/task\").unwrap() {\n        name := fs.read_file(\"/proc/self/task/{t}/comm\") ?? \"\"\n        if name.starts_with(\"http-\") { n += 1 }\n    }\n    return n\n}\n";
 
 /// The thread waits on the network for a server that says nothing more. `close` ends it, and so does
 /// the garbage collector once nobody holds the response.

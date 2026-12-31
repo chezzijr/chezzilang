@@ -66,7 +66,7 @@ LINES := ["one", "tw\u{f6}", "", "last"]
 
 fn file_of(name: str, data: bytes) -> io.File! {
     p := scratch(name)
-    io.write_bytes(p, data)?
+    fs.write_bytes(p, data)?
     f := io.open(p)?
     # The open handle keeps the bytes; the name can go.
     fs.remove_file(p)?
@@ -91,7 +91,7 @@ test "a user reader copies into a file" {
         n := if direct: r.copy_to(f).unwrap() else: copy(r, f).unwrap()
         assert n == TEXT.len()
         f.close().unwrap()
-        assert io.read_bytes(p).unwrap() == TEXT
+        assert fs.read_bytes(p).unwrap() == TEXT
     }
 }
 

@@ -1,0 +1,37 @@
+# tests/chz/stdlib/fs_whole_file_test.chz — a whole file is written, appended to and read with
+# `std.fs` alone, as text and as bytes.
+#
+# Run: `cargo run -- test tests/chz/stdlib/fs_whole_file_test.chz`.
+
+import std.fs
+import make_temp_dir from std.testing
+
+fn _error(r: str!) -> str {
+    match r {
+        ?_ { return "no error" }
+        !e { return e.error() }
+    }
+}
+
+test "a text file is written, appended to and read" {
+    p := make_temp_dir().join("t.txt")
+    fs.append_file(p, "a").unwrap()
+    fs.append_file(p, "é").unwrap()
+    assert fs.read_file(p).unwrap() == "aé"
+    fs.write_file(p, "new\n").unwrap()
+    fs.append_file(p, "end").unwrap()
+    assert fs.read_file(p).unwrap() == "new\nend"
+}
+
+test "a bytes file is written and read" {
+    p := make_temp_dir().join("b.bin")
+    fs.write_bytes(p, b"\x00\xff").unwrap()
+    fs.write_bytes(p, b"\xfe\x80").unwrap()
+    assert fs.read_bytes(p).unwrap() == b"\xfe\x80"
+    assert _error(fs.read_file(p)).ends_with("use fs.read_bytes for binary files")
+}
+
+test "a missing file is an error that names it" {
+    p := make_temp_dir().join("none")
+    assert _error(fs.read_file(p)).starts_with("{p}: "), _error(fs.read_file(p))
+}

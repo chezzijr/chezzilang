@@ -173,7 +173,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             spec: "Offload",
-            body: "    _ := must(process.spawn_child(\"sh\", [\"-c\", \"sleep 0.DL; echo x > fifo\"]))\n    print(show(io.read_file(\"fifo\")))",
+            body: "    _ := must(process.spawn_child(\"sh\", [\"-c\", \"sleep 0.DL; echo x > fifo\"]))\n    print(show(fs.read_file(\"fifo\")))",
             prelude: FIFO_PRELUDE,
             self_ends: true,
             ..R
@@ -252,6 +252,7 @@ fn rows() -> Vec<Row> {
 const PROGRAM: &str = "import Iterator from std.iter\nimport std.concurrency\nimport Shared from std.concurrency\nimport Executor from std.concurrency.executor
 import std.time
 import std.io
+import std.fs
 import std.net\nimport Socket from std.net
 import std.process
 import std.request

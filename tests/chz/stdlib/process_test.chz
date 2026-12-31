@@ -4,20 +4,19 @@
 # Text is `.decode()` (strict, `str!`) or `.decode_lossy()` (display only). `cmd` is the text
 # convenience and decodes strictly: non-UTF-8 stdout is `!e` naming `run`, never a mangled string.
 # `run_bytes` / `run_args_bytes` stay as the no-status-channel convenience: any failed child is `!e`.
-# The undecodable byte is SYNTHESIZED with `io.write_bytes` — `printf '\377'` is shell/locale dependent.
+# The undecodable byte is SYNTHESIZED with `fs.write_bytes` — `printf '\377'` is shell/locale dependent.
 # Temp paths carry the pid (the suite runs concurrently with other `cargo test` / `chezzi test` runs)
 # and are SINGLE-QUOTED into any shell line (TMPDIR may contain a space/glob).
 # Run: `cargo run -- test tests/chz/`. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
 import std.process as pr
-import std.io
 import std.os
 import std.fs
 
 # Write the 3 bytes `A \xff B` to a per-process scratch file and return its path.
 fn bad_bytes_file(name: str) -> str {
     p := os.temp_dir().str() + "/chz_w6_4_" + name + "_{os.getpid()}.bin"
-    match io.write_bytes(p, b"A\xffB") {
+    match fs.write_bytes(p, b"A\xffB") {
         ?_ {}
         !e { assert false, "setup: " + e.error() }
     }

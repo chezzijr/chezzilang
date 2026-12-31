@@ -24,7 +24,7 @@ test "symlink readlink and hard link" {
     make_dir(dir)
     defer fs.remove_dir_all(dir)
     target := dir + "/target.txt"
-    match io.write_file(target, "hello") {
+    match fs.write_file(target, "hello") {
         ?_ {}
         !e { assert false, "write: " + e.error() }
     }
@@ -63,7 +63,7 @@ test "symlink readlink and hard link" {
 test "remove dir all removes a nested tree" {
     dir := scratch("tree")
     make_dir(dir + "/a/b")
-    match io.write_file(dir + "/a/b/file.txt", "x") {
+    match fs.write_file(dir + "/a/b/file.txt", "x") {
         ?_ {}
         !e { assert false, "write: " + e.error() }
     }
@@ -134,7 +134,7 @@ test "truncate and utime" {
     make_dir(dir)
     defer fs.remove_dir_all(dir)
     p := dir + "/f.txt"
-    match io.write_file(p, "abcdef") {
+    match fs.write_file(p, "abcdef") {
         ?_ {}
         !e { assert false, "write: " + e.error() }
     }
@@ -142,7 +142,7 @@ test "truncate and utime" {
         ?_ {}
         !e { assert false, "truncate: " + e.error() }
     }
-    match io.read_file(p) {
+    match fs.read_file(p) {
         ?s { assert s == "abc", s }
         !e { assert false, "read: " + e.error() }
     }
@@ -166,7 +166,7 @@ test "reader seek and tell" {
     make_dir(dir)
     defer fs.remove_dir_all(dir)
     p := dir + "/f.txt"
-    match io.write_file(p, "abcdef") {
+    match fs.write_file(p, "abcdef") {
         ?_ {}
         !e { assert false, "write: " + e.error() }
     }

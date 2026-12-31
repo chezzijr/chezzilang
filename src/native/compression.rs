@@ -7,7 +7,7 @@
 //!
 //! Every decoder is capped at [`MAX_DECOMPRESSED`] bytes. A tiny compressed "bomb" must not be able
 //! to allocate without bound: the cap is checked while reading, before the buffer can grow past it.
-//! There is no streaming handle; a caller with a file uses `io.read_bytes` / `io.write_bytes`.
+//! There is no streaming handle; a caller with a file uses `fs.read_bytes` / `fs.write_bytes`.
 
 use super::{Host, HostError, Kind, NativeFn, NativeRet, expect_args, result_of};
 use std::io::{Read, Write};

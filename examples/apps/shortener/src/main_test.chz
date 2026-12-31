@@ -1,6 +1,5 @@
 import std.fs
 import std.http
-import std.io
 import make_temp_dir from std.testing
 import answer from src.main
 import Store from src.store
@@ -55,13 +54,13 @@ test "a link that cannot be saved is an error, and is not kept" {
     assert ask(store, "POST", "/", "http://a.test/").status == 500
     fs.mkdir(dir).unwrap()
     assert ask(store, "POST", "/", "http://b.test/").status == 201
-    assert not ("a.test" in io.read_file("{dir}/links.json").unwrap())
+    assert not ("a.test" in fs.read_file("{dir}/links.json").unwrap())
 }
 
 test "a wrong file is an error at the start" {
     file := "{make_temp_dir()}/links.json"
     for text in ["", "[]", "{{\"a\": 1}}"] {
-        io.write_file(file, text).unwrap()
+        fs.write_file(file, text).unwrap()
         match Store.open(file) {
             ?_ { assert false, text }
             !_ {}

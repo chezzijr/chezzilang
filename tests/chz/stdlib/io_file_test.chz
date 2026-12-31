@@ -18,7 +18,7 @@ fn scratch(name: str) -> str {
 
 fn make(name: str, data: bytes) -> str! {
     p := scratch(name)
-    io.write_bytes(p, data)?
+    fs.write_bytes(p, data)?
     return ?p
 }
 
@@ -45,7 +45,7 @@ test "a write lands after the bytes the program read" {
     assert f.tell().unwrap() == 7
     assert f.read_bytes(100).unwrap() == b"orld", "a read goes on after the write"
     f.close().unwrap()
-    assert io.read_bytes(p).unwrap() == b"helloXXorld"
+    assert fs.read_bytes(p).unwrap() == b"helloXXorld"
 }
 
 test "a write lands after the line the program read" {
@@ -56,7 +56,7 @@ test "a write lands after the line the program read" {
     assert f.write_bytes(b"TW").unwrap() == 2
     assert f.read_line() == ?"o"
     f.close().unwrap()
-    assert io.read_bytes(p).unwrap() == b"one\nTWo\nthree\n"
+    assert fs.read_bytes(p).unwrap() == b"one\nTWo\nthree\n"
 }
 
 test "a write after a refused line lands at its start" {
@@ -71,7 +71,7 @@ test "a write after a refused line lands at its start" {
     assert f.read_line() == ?"", "the refused line is gone, not served again"
     assert f.read_line() == ?"end"
     f.close().unwrap()
-    assert io.read_bytes(p).unwrap() == b"ok\nxyz\nend\n"
+    assert fs.read_bytes(p).unwrap() == b"ok\nxyz\nend\n"
 }
 
 test "a part drained refused line counts from the drain" {
@@ -83,7 +83,7 @@ test "a part drained refused line counts from the drain" {
     assert f.read_bytes(2).unwrap() == b"A\xff"
     assert f.write("C").unwrap() == 1
     f.close().unwrap()
-    assert io.read_bytes(p).unwrap() == b"A\xffC\nend\n"
+    assert fs.read_bytes(p).unwrap() == b"A\xffC\nend\n"
 }
 
 test "seek then write" {
@@ -96,7 +96,7 @@ test "seek then write" {
     assert f.seek(0).unwrap() == 0
     assert f.write("X").unwrap() == 1
     f.close().unwrap()
-    assert io.read_bytes(p).unwrap() == b"X1234567ab"
+    assert fs.read_bytes(p).unwrap() == b"X1234567ab"
 }
 
 test "an empty write moves nothing" {
@@ -107,7 +107,7 @@ test "an empty write moves nothing" {
     assert f.write("").unwrap() == 0
     assert f.read_bytes(9).unwrap() == b"bc"
     f.close().unwrap()
-    assert io.read_bytes(p).unwrap() == b"abc"
+    assert fs.read_bytes(p).unwrap() == b"abc"
 }
 
 test "open rw does not make a file" {
@@ -128,7 +128,7 @@ test "a write on open is an error and loses no bytes" {
     assert num(f.write_bytes(b"x")).contains("Bad file descriptor")
     assert f.read_line() == ?"two"
     f.close().unwrap()
-    assert io.read_bytes(p).unwrap() == b"one\ntwo\n"
+    assert fs.read_bytes(p).unwrap() == b"one\ntwo\n"
 }
 
 fn refuses_reads(f: io.File, what: str) {
@@ -150,7 +150,7 @@ test "a read on a write handle is an error" {
     refuses_reads(a, "append")
     assert a.write("cd").unwrap() == 2
     a.close().unwrap()
-    assert io.read_bytes(p).unwrap() == b"abcd"
+    assert fs.read_bytes(p).unwrap() == b"abcd"
     refuses_reads(io.stdout(), "stdout")
     refuses_reads(io.stderr(), "stderr")
 }
@@ -316,7 +316,7 @@ test "a close ends a read whose byte another handle took" {
 test "a relative seek far before the start is an error" {
     p := fs.make_temp_file("seek", ".txt").unwrap()
     defer fs.remove_file(p)
-    io.write_file(p, "a\nb\nc\n").unwrap()
+    fs.write_file(p, "a\nb\nc\n").unwrap()
     f := io.open(p).unwrap()
     assert f.read_line() == ?"a"
     for offset in [-9223372036854775807 - 1, -9223372036854775807, -3] {

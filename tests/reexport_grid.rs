@@ -521,7 +521,7 @@ const FRONT_RULES: &[(&str, &str, &str, Result<&str, &str>)] = &[
     (
         "std module",
         "import std.io\n",
-        "import shapes\nshapes.io.read_file(\"x\")\n",
+        "import shapes\nshapes.io.print(\"x\")\n",
         Err("'io' is a module that 'shapes' imports, not a member of it; write `import std.io`"),
     ),
     (

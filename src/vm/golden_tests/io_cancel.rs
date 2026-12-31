@@ -326,7 +326,7 @@ fn writer_create_roundtrip() {
     let t = TmpDir::new();
     let f = t.0.join("out.txt");
     let src = format!(
-        "import create, read_file from std.io\nfn main() {{\n    w := create(\"{}\")?\n    w.write(\"hi\")?\n    w.close()?\n    print(read_file(\"{}\")?)\n}}\nmain()\n",
+        "import create from std.io\nimport read_file from std.fs\nfn main() {{\n    w := create(\"{}\")?\n    w.write(\"hi\")?\n    w.close()?\n    print(read_file(\"{}\")?)\n}}\nmain()\n",
         f.display(),
         f.display()
     );
@@ -342,7 +342,7 @@ fn writer_append_no_truncate() {
     let t = TmpDir::new();
     let f = t.0.join("log.txt");
     let src = format!(
-        "import create, append, read_file from std.io\nfn main() {{\n    w := create(\"{f}\")?\n    w.write(\"a\")?\n    w.close()?\n    w2 := append(\"{f}\")?\n    w2.write(\"b\")?\n    w2.close()?\n    print(read_file(\"{f}\")?)\n}}\nmain()\n",
+        "import create, append from std.io\nimport read_file from std.fs\nfn main() {{\n    w := create(\"{f}\")?\n    w.write(\"a\")?\n    w.close()?\n    w2 := append(\"{f}\")?\n    w2.write(\"b\")?\n    w2.close()?\n    print(read_file(\"{f}\")?)\n}}\nmain()\n",
         f = f.display()
     );
     let entry = t.write("main.chz", &src);
@@ -378,7 +378,7 @@ fn writer_write_bytes_binary_roundtrip() {
     let t = TmpDir::new();
     let f = t.0.join("bin");
     let src = format!(
-        "import create, read_bytes from std.io\nfn main() {{\n    w := create(\"{f}\")?\n    w.write_bytes(bytes.from_iter([0, 1, 255]))?\n    w.close()?\n    b := read_bytes(\"{f}\")?\n    print(\"{{b.len()}}\" + \":\" + \"{{b[0]}}\" + \",\" + \"{{b[1]}}\" + \",\" + \"{{b[2]}}\")\n}}\nmain()\n",
+        "import create from std.io\nimport read_bytes from std.fs\nfn main() {{\n    w := create(\"{f}\")?\n    w.write_bytes(bytes.from_iter([0, 1, 255]))?\n    w.close()?\n    b := read_bytes(\"{f}\")?\n    print(\"{{b.len()}}\" + \":\" + \"{{b[0]}}\" + \",\" + \"{{b[1]}}\" + \",\" + \"{{b[2]}}\")\n}}\nmain()\n",
         f = f.display()
     );
     let entry = t.write("main.chz", &src);
@@ -436,7 +436,7 @@ fn shared_writer_across_tasks_same_lines() {
     let t = TmpDir::new();
     let f = t.0.join("shared.txt");
     let src = format!(
-        "import create, read_file from std.io\nfn main() {{\n    w := create(\"{f}\")?\n    parallel {{\n        spawn {{\n            w.write(\"A\\n\")?\n        }}\n        spawn {{\n            w.write(\"B\\n\")?\n        }}\n    }}\n    w.close()?\n    print(read_file(\"{f}\")?)\n}}\nmain()\n",
+        "import create from std.io\nimport read_file from std.fs\nfn main() {{\n    w := create(\"{f}\")?\n    parallel {{\n        spawn {{\n            w.write(\"A\\n\")?\n        }}\n        spawn {{\n            w.write(\"B\\n\")?\n        }}\n    }}\n    w.close()?\n    print(read_file(\"{f}\")?)\n}}\nmain()\n",
         f = f.display()
     );
     let entry = t.write("main.chz", &src);

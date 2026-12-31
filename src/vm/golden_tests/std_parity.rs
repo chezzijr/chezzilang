@@ -27,7 +27,7 @@ fn std_io_read_write_file() {
     let t = TmpDir::new();
     let data = t.0.join("data.txt").display().to_string();
     let src = format!(
-        "import std.io\nfn main() {{\n    match io.write_file(\"{data}\", \"hello\\nworld\") {{\n        ?_: io.print(\"wrote\")\n        !e: io.print(e)\n    }}\n    match io.read_file(\"{data}\") {{\n        ?s: io.print(s)\n        !e: io.print(e)\n    }}\n}}\nmain()"
+        "import std.io\nimport std.fs\nfn main() {{\n    match fs.write_file(\"{data}\", \"hello\\nworld\") {{\n        ?_: io.print(\"wrote\")\n        !e: io.print(e)\n    }}\n    match fs.read_file(\"{data}\") {{\n        ?s: io.print(s)\n        !e: io.print(e)\n    }}\n}}\nmain()"
     );
     let entry = t.write("main.chz", &src);
     let (vo, _ve, vr, _) = run_file(&entry);
@@ -39,7 +39,7 @@ fn std_io_read_write_file() {
 fn std_io_read_missing_file_errs() {
     // The error text comes from the same `std::fs` call, so it matches; we only
     // assert the Err branch is taken (deterministic regardless of OS message).
-    let src = "import std.io\nfn main() {\n    match io.read_file(\"/no/such/chezzi/path/xyz\") {\n        ?s: io.print(s)\n        !e: io.print(\"err\")\n    }\n}\nmain()";
+    let src = "import std.io\nimport std.fs\nfn main() {\n    match fs.read_file(\"/no/such/chezzi/path/xyz\") {\n        ?s: io.print(s)\n        !e: io.print(\"err\")\n    }\n}\nmain()";
     assert_eq!(golden_entry(src), "err\n");
 }
 
@@ -47,7 +47,7 @@ fn std_io_read_missing_file_errs() {
 #[cfg(target_os = "linux")]
 fn read_file_caps_oversized_input() {
     // /dev/zero is unbounded; read_file must return an Err (the size cap), not OOM.
-    let src = "import std.io\nfn main() {\n    match io.read_file(\"/dev/zero\") {\n        ?s: io.print(\"ok\")\n        !e: io.print(\"capped\")\n    }\n}\nmain()";
+    let src = "import std.io\nimport std.fs\nfn main() {\n    match fs.read_file(\"/dev/zero\") {\n        ?s: io.print(\"ok\")\n        !e: io.print(\"capped\")\n    }\n}\nmain()";
     assert_eq!(golden_entry(src), "capped\n");
 }
 

@@ -36,7 +36,7 @@ match cancel.timeout(300).run(fn(): request.get("http://127.0.0.1:8080/")) {
 
 - `f` runs in its own task and ends at its next [cancellation point](#cancellation-points). Its `defer`s have run when
   `run` returns.
-- A read of stdin, `fs.*`, `io.*` on a whole file and a C call are not cut: `run` returns after they do.
+- A read of stdin, `fs.*` and a C call are not cut: `run` returns after they do.
 - A token that is done already does not start `f`.
 - `f` returns a `T!`, so a function that cannot fail returns `?x`.
 - A fault in `f` is a fault of `run`, and a `recover` around it catches it.
@@ -97,7 +97,7 @@ task only at one of these points:
 | a socket operation, a read or write on a child's pipe, `Child.wait_child()`, `ffi.wait_readable`, `ffi.wait_writable` | ends it at once (within 5 ms inside an FFI callback or a `hash`/`eq` of a map lookup); a child of `spawn_child` lives on |
 | `std.request` | ends it at once and closes the connection; a name lookup or a connect goes on in the background until its own limit |
 | `process.run`, `run_args`, `cmd`, `run_bytes`, `run_args_bytes`, `call` | kills the child and ends the call; a process that the child started lives on |
-| `fs.*`, `io.*` on a whole file, a read of stdin, a C call | seen after it returns; the value it returns is dropped |
+| `fs.*`, a read of stdin, a C call | seen after it returns; the value it returns is dropped |
 
 This is the same in `main`, in a task and in a pool job. What is not a point:
 

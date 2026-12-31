@@ -4,7 +4,7 @@
 # or a type that lists `BytesLike`. Each compressor returns `bytes`; each decompressor returns `bytes!`,
 # reporting corrupt or truncated input as a recoverable error. gzip and zlib verify their checksums; raw
 # DEFLATE has no checksum. Decompressed output is capped at 256 MiB per call. There is no streaming
-# handle; for files use `std.io` `read_bytes` / `write_bytes`.
+# handle; for files use `std.fs` `read_bytes` / `write_bytes`.
 
 # FILE-BACKED, IMPORT-GATED native module (same pattern as std/crypto.chz). Its functions are in
 # scope ONLY after `import std.compression` (or an `import … from std.compression`). The resolver
@@ -24,7 +24,7 @@
 #
 # The output of every decompressor is capped at 256 MiB PER CALL: a small compressed "bomb" must
 # not allocate without bound, but N concurrent calls can hold N x 256 MiB (there is no process-wide
-# budget). There is no streaming handle; for a file use `io.read_bytes` / `io.write_bytes`.
+# budget). There is no streaming handle; for a file use `fs.read_bytes` / `fs.write_bytes`.
 
 import BytesLike from std.binary
 

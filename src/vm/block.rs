@@ -61,7 +61,7 @@ pub(super) enum WaitSpec {
     Wait { deadline: bool, has_send: bool },
     /// `time.sleep_ms` (`Kind::TimedWait`)
     Sleep,
-    /// an off-heap blocking native: `std.fs`, `io.read_file` (`Kind::Blocking`)
+    /// an off-heap blocking native: `std.fs` (`Kind::Blocking`)
     Offload,
     /// a host fd wait: a stdin read (`Kind::HostWait`), or an `Fd` syscall on a FIFO, a
     /// pipe or a device (it waits without end for the party on the other end)

@@ -63,7 +63,7 @@ test "b_sleep_ok" {
 }
 "#;
 
-const J_2A: &str = r#"import std.io
+const J_2A: &str = r#"import std.fs
 import std.process
 ch := Channel[int](0)
 fn r(n: int) -> int {
@@ -103,7 +103,7 @@ fn recv_in_a_native_callback_reads_the_deadline_rung() {
 
 /// The grid program: one shared channel and guard, one `op_<wait>` per wait kind. `hold` keeps the
 /// guard for 3 s inside a callback sleep, so `op_guard` waits on it.
-const GRID_HDR: &str = "import std.io\nimport std.process\nimport std.time\nimport std.os\nimport Shared from std.concurrency\nch := Channel[int](0)\nsh := Shared(0)\nfn op_recv(n: int) -> int {\n    v := ch.recv() else: panic(\"ch closed\")\n    return v\n}\nfn op_send(n: int) -> int {\n    ch.send(n)\n    return n\n}\nfn op_wait(n: int) -> int {\n    wait {\n        r := ch.recv() {\n            v := r else: panic(\"ch closed\")\n            return v\n        }\n    }\n    return 0\n}\nfn op_sleep(n: int) -> int {\n    time.sleep_ms(3000)\n    return n\n}\nfn op_timer(n: int) -> int {\n    _ := time.timer(3000).recv()\n    return n\n}\nfn op_guard(n: int) -> int {\n    sh.update(fn(v: int) -> int: v + 1)\n    return n\n}\nfn slow(v: int) -> int {\n    time.sleep_ms(3000)\n    return v\n}\nfn hold(n: int) -> int {\n    sh.update(slow)\n    return n\n}\n";
+const GRID_HDR: &str = "import std.fs\nimport std.process\nimport std.time\nimport std.os\nimport Shared from std.concurrency\nch := Channel[int](0)\nsh := Shared(0)\nfn op_recv(n: int) -> int {\n    v := ch.recv() else: panic(\"ch closed\")\n    return v\n}\nfn op_send(n: int) -> int {\n    ch.send(n)\n    return n\n}\nfn op_wait(n: int) -> int {\n    wait {\n        r := ch.recv() {\n            v := r else: panic(\"ch closed\")\n            return v\n        }\n    }\n    return 0\n}\nfn op_sleep(n: int) -> int {\n    time.sleep_ms(3000)\n    return n\n}\nfn op_timer(n: int) -> int {\n    _ := time.timer(3000).recv()\n    return n\n}\nfn op_guard(n: int) -> int {\n    sh.update(fn(v: int) -> int: v + 1)\n    return n\n}\nfn slow(v: int) -> int {\n    time.sleep_ms(3000)\n    return v\n}\nfn hold(n: int) -> int {\n    sh.update(slow)\n    return n\n}\n";
 /// The task that holds the guard before `op_guard` asks for it.
 const GUARD_HOLDER: &str =
     "        spawn {\n            _ := hold(0)\n        }\n        time.sleep_ms(50)\n";
@@ -192,7 +192,7 @@ test "b_sleep_ok" {
 "#;
 
 /// A timed-out test whose child sits in a 3 s host call.
-const HOST_CALL_CHILD: &str = r#"import std.io
+const HOST_CALL_CHILD: &str = r#"import std.fs
 import std.process
 import std.time
 test "a_first" {
@@ -408,7 +408,7 @@ fn a_hard_halt_in_a_cancelled_task_leaves_its_levels_body_defers_first() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_timed_out_call_leaves_no_child_and_no_signal_handler() {
-    let src = r#"import std.io
+    let src = r#"import std.fs
 import std.os
 import std.process
 import std.time
@@ -423,9 +423,9 @@ test "c_after" {
     children := "?"
     while children != "" {
         time.sleep_ms(5)
-        children = io.read_file("/proc/self/task/{os.getpid()}/children").unwrap()
+        children = fs.read_file("/proc/self/task/{os.getpid()}/children").unwrap()
     }
-    for l in io.read_file("/proc/self/status").unwrap().split("\n") {
+    for l in fs.read_file("/proc/self/status").unwrap().split("\n") {
         if l.starts_with("SigCgt") { print(l) }
     }
 }

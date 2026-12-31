@@ -12,7 +12,6 @@
 # Run: `cargo run -- test tests/chz/`. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
 import std.fs
-import std.io
 import std.os
 import std.process as pr
 
@@ -21,14 +20,14 @@ fn scratch(name: str) -> str {
 }
 
 fn seed(p: str, text: str) {
-    match io.write_file(p, text) {
+    match fs.write_file(p, text) {
         ?_ {}
         !e { assert false, "setup: " + e.error() }
     }
 }
 
 fn contents(p: str) -> str {
-    match io.read_file(p) {
+    match fs.read_file(p) {
         ?s { return s }
         !e {
             assert false, "read: " + e.error()

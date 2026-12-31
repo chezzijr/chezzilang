@@ -2,14 +2,13 @@
 
 import std.crypto
 import std.fs
-import std.io
 import std.json
 import Shared from std.concurrency
 
 fn _load(file: str) -> Map[str, str]! {
     links: Map[str, str] = {}
     if not fs.exists(file) { return ?links }
-    match json.parse(io.read_file(file)?)?.as_object() {
+    match json.parse(fs.read_file(file)?)?.as_object() {
         ?saved {
             for id, url in saved {
                 match url.as_str() {

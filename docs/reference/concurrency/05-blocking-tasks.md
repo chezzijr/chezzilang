@@ -7,7 +7,7 @@ A task that waits lets the other tasks run, at every `--threads` count. The tabl
 | `recv`, a full `send`, `wait` (with or without a timer or send arm), `timer(ms).recv()`, `time.sleep_ms` | parks | blocks a thread |
 | a `Shared` or `RwShared` guard, the end of a `parallel`, `shutdown()` of a pool | parks | blocks a thread |
 | `accept`/`read`/`write`/`recv_from` on a socket, the handshake of `net.connect`, `std.request`, `std.process`, a read or write on a child's pipe, `Child.wait_child()`, `ffi.wait_readable`, `ffi.wait_writable` | parks | blocks a thread |
-| `fs.*`, `io.*` on a whole file | parks | blocks a thread |
+| `fs.*` | parks | blocks a thread |
 | a read of stdin; a `File` on a FIFO, a pipe or a device | blocks a thread | blocks a thread |
 | an `extern` C call | blocks its thread | blocks its thread |
 

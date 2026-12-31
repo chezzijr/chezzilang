@@ -9,7 +9,7 @@ import std.fs
 
 fn read_back(tag: str, content: str, via_lines: bool) -> List[str]! {
     p := os.temp_dir().str() + "/chz_t143_" + tag + "_{os.getpid()}.txt"
-    io.write_file(p, content)?
+    fs.write_file(p, content)?
     defer fs.remove_file(p)
     r := io.open(p)?
     out: List[str] = []

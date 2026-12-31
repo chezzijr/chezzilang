@@ -1,4 +1,5 @@
-//! `std.fs` — filesystem queries + mutations (M8), extending `std.io`'s whole-file read/write.
+//! `std.fs` — filesystem queries + mutations (M8), and whole-file I/O: as `str` (`read_file`/`write_file`/
+//! `append_file`, UTF-8) or raw `bytes` (`read_bytes`/`write_bytes`, R1).
 //!
 //! `list_dir` returns entry names (not full paths), sorted for determinism. `exists`/`is_file`/
 //! `is_dir` are booleans; `size` returns the byte length as a `Result[int]`. `glob` is the Go
@@ -9,10 +10,10 @@
 //!
 //! Mutations (each `Result[nil]`, recoverable fault on error): `mkdir` (recursive, idempotent),
 //! `remove_file`, `remove_dir` (empty-only — no recursive `rm -rf`), `rename`, `copy` (file),
-//! `copy_dir` (a whole tree), and `append` (create-or-append, never truncates). All filesystem access is real (like
-//! `std.io.read_file`).
+//! `copy_dir` (a whole tree), and `append_file` (create-or-append, never truncates). All filesystem access is real.
 
 use super::{Host, HostError, Kind, NativeFn, NativeRet, expect_args};
+use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -26,7 +27,7 @@ static ATOMIC_SEQ: AtomicU64 = AtomicU64::new(0);
 #[cfg(any(test, feature = "test-api"))]
 pub static FS_SCRATCH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// W7-8 — read argument `i` as RAW OS path bytes. Every path-taking `std.fs`/`std.io`/`std.os` native
+/// W7-8 — read argument `i` as RAW OS path bytes. Every path-taking `std.fs`/`std.os` native
 /// takes a `bytes` param now (the public `PathLike` wrapper in the `.chz` calls `p.as_path()` first),
 /// so a non-UTF-8 filename reaches the syscall byte-exactly instead of through a `str` that cannot
 /// represent it. On unix the bytes ARE the path (`OsStringExt`); elsewhere there is no byte-exact
@@ -508,7 +509,7 @@ pub fn bytes_path(b: &[u8]) -> std::path::PathBuf {
 }
 
 // --- Mutations (M8+). All return `Result[nil]`, faulting (never panicking) on an I/O error,
-// mirroring `std.io.write_file`'s `Ok(NativeRet::Ok(Nil))` / `Ok(NativeRet::Err("{path}: {e}"))`
+// mirroring `write_file`'s `Ok(NativeRet::Ok(Nil))` / `Ok(NativeRet::Err("{path}: {e}"))`
 // idiom so a permission-denied / missing-parent failure is a catchable Chezzi error.
 
 /// Create a directory, recursively (like `mkdir -p`): missing parents are created and an existing
@@ -699,11 +700,81 @@ fn copy_symlink(src: &Path, dst: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Upper bound on `read_file` input, so a huge or unbounded file (`/dev/zero`, a multi-GB log)
+/// returns a clean error instead of exhausting memory — mirroring `range`'s length cap.
+const MAX_READ_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
+fn read_file(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "read_file", 1)?;
+    // W7-8 — the path is RAW OS bytes; only the error TEXT is lossily rendered (`Path::display()`).
+    let path = arg_path(h, 0)?;
+    let shown = path.display();
+    let file = match std::fs::File::open(&path) {
+        Ok(f) => f,
+        Err(e) => return Ok(NativeRet::Err(format!("{shown}: {e}"))),
+    };
+    // Read at most the cap + 1 byte: if we got more than the cap, the file is over-limit.
+    let mut buf = String::new();
+    match file.take(MAX_READ_FILE_BYTES + 1).read_to_string(&mut buf) {
+        Ok(_) if buf.len() as u64 > MAX_READ_FILE_BYTES => Ok(NativeRet::Err(format!(
+            "{shown}: file exceeds the {MAX_READ_FILE_BYTES}-byte read limit"
+        ))),
+        Ok(_) => Ok(NativeRet::Ok(Box::new(NativeRet::Str(buf)))),
+        // R1 — a non-UTF-8 file is not a mystery I/O error: point at the binary reader.
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => Ok(NativeRet::Err(format!(
+            "{shown}: {e} — use fs.read_bytes for binary files"
+        ))),
+        Err(e) => Ok(NativeRet::Err(format!("{shown}: {e}"))),
+    }
+}
+
+/// R1 — read a file as raw `bytes` (the binary twin of `read_file`, which decodes UTF-8 and so hard-
+/// fails on any binary file). Same `MAX_READ_FILE_BYTES` read cap.
+fn read_bytes(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "read_bytes", 1)?;
+    let path = arg_path(h, 0)?;
+    let shown = path.display();
+    let file = match std::fs::File::open(&path) {
+        Ok(f) => f,
+        Err(e) => return Ok(NativeRet::Err(format!("{shown}: {e}"))),
+    };
+    let mut buf = Vec::new();
+    match file.take(MAX_READ_FILE_BYTES + 1).read_to_end(&mut buf) {
+        Ok(_) if buf.len() as u64 > MAX_READ_FILE_BYTES => Ok(NativeRet::Err(format!(
+            "{shown}: file exceeds the {MAX_READ_FILE_BYTES}-byte read limit"
+        ))),
+        Ok(_) => Ok(NativeRet::Ok(Box::new(NativeRet::Bytes(buf)))),
+        Err(e) => Ok(NativeRet::Err(format!("{shown}: {e}"))),
+    }
+}
+
+/// R1 — write raw `bytes` to a file. No size cap, matching `write_file` (the cap
+/// is read-side only: the writer already holds the data in memory).
+fn write_bytes(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "write_bytes", 2)?;
+    let path = arg_path(h, 0)?;
+    let data = h.arg_bytes(1)?;
+    match std::fs::write(&path, &data) {
+        Ok(()) => Ok(NativeRet::Ok(Box::new(NativeRet::Nil))),
+        Err(e) => Ok(NativeRet::Err(format!("{}: {e}", path.display()))),
+    }
+}
+
+fn write_file(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+    expect_args(h, "write_file", 2)?;
+    let path = arg_path(h, 0)?;
+    let contents = h.arg_str(1)?;
+    match std::fs::write(&path, &contents) {
+        Ok(()) => Ok(NativeRet::Ok(Box::new(NativeRet::Nil))),
+        Err(e) => Ok(NativeRet::Err(format!("{}: {e}", path.display()))),
+    }
+}
+
 /// Append a string to a file, creating it if absent (never truncates — complements
-/// `std.io.write_file`'s overwrite). Faults on a real I/O error.
-fn append(h: &mut dyn Host) -> Result<NativeRet, HostError> {
+/// `write_file`'s overwrite). Faults on a real I/O error.
+fn append_file(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     use std::io::Write;
-    expect_args(h, "append", 2)?;
+    expect_args(h, "append_file", 2)?;
     let path = arg_path(h, 0)?;
     let contents = h.arg_str(1)?;
     let result = std::fs::OpenOptions::new()
@@ -1117,7 +1188,11 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("_rename", rename, Kind::Blocking),
     ("_copy", copy, Kind::Blocking),
     ("_copy_dir", copy_dir, Kind::Blocking),
-    ("_append", append, Kind::Blocking),
+    ("_read_file", read_file, Kind::Blocking),
+    ("_write_file", write_file, Kind::Blocking),
+    ("_read_bytes", read_bytes, Kind::Blocking),
+    ("_write_bytes", write_bytes, Kind::Blocking),
+    ("_append_file", append_file, Kind::Blocking),
 ];
 
 #[cfg(test)]
@@ -1228,10 +1303,10 @@ mod tests {
         // mkdir is idempotent on an existing dir.
         assert!(is_ok(mkdir(&mut host(&[&nested])).unwrap()));
 
-        // append creates the file if absent, then appends (never truncates).
+        // append_file creates the file if absent, then appends (never truncates).
         let f = at(&tmp, "a/b/c/log.txt");
-        assert!(is_ok(append(&mut host(&[&f, "hello"])).unwrap()));
-        assert!(is_ok(append(&mut host(&[&f, " world"])).unwrap()));
+        assert!(is_ok(append_file(&mut host(&[&f, "hello"])).unwrap()));
+        assert!(is_ok(append_file(&mut host(&[&f, " world"])).unwrap()));
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "hello world");
 
         // rename moves the file.

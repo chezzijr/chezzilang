@@ -157,6 +157,7 @@ const DEADLOCK: &str = "deadlock: every task is blocked\n";
 const PROGRAM: &str = "import std.concurrency\nimport Iterator from std.iter\nimport Shared from std.concurrency\nimport Executor from std.concurrency.executor
 import std.time
 import std.io
+import std.fs
 import std.net
 import std.process
 import std.request
@@ -428,8 +429,8 @@ fn ops() -> Vec<Op> {
         ),
         op(
             "file",
-            "    print(must(io.read_file(\"fifo\")))",
-            "            time.sleep_ms(50)\n            _ := io.write_file(\"fifo\", \"hi\")\n",
+            "    print(must(fs.read_file(\"fifo\")))",
+            "            time.sleep_ms(50)\n            _ := fs.write_file(\"fifo\", \"hi\")\n",
             FIFO_PRELUDE,
             false,
             &[(Sibling, "hi\n")],

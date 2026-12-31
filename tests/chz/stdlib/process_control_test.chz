@@ -315,7 +315,7 @@ test "a fault of a sibling ends each call and its child" {
             parallel {
                 spawn f()
                 spawn {
-                    while (io.read_file(file) ?? "") == "" { time.sleep_ms(5) }
+                    while (fs.read_file(file) ?? "") == "" { time.sleep_ms(5) }
                     time.sleep_ms(50)
                     panic("stop")
                 }
@@ -327,7 +327,7 @@ test "a fault of a sibling ends each call and its child" {
         }
         assert ms_since(t0) < 3000.0, "{name}: {ms_since(t0)} ms"
         # The child is killed and reaped when the call has ended.
-        assert not alive(io.read_file(file).unwrap().trim()), "{name}: the child lives"
+        assert not alive(fs.read_file(file).unwrap().trim()), "{name}: the child lives"
         fs.remove_file(file).unwrap()
     }
 }

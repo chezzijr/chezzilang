@@ -10,7 +10,6 @@
 
 import std.path
 import std.fs
-import std.io
 import std.os
 
 test "new takes a str like every other path fn" {
@@ -56,7 +55,7 @@ test "path fns still take a bare str literal" {
     assert fs.is_dir("/")
     assert not fs.is_file("/")
     assert not fs.exists("/definitely/not/here/w78")
-    match io.read_file("/definitely/not/here/w78") {
+    match fs.read_file("/definitely/not/here/w78") {
         ?_ { assert false, "a missing file must Err" }
         !e {}
     }

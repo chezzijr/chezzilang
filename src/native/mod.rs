@@ -379,7 +379,7 @@ pub enum NativeArg {
     Bool(bool),
     Str(String),
     /// R1 — raw bytes (a `bytes` arg, copied out at the boundary), pre-extracted so
-    /// a BLOCKING native taking binary data (`std.io.write_bytes`) can still offload to the dirty
+    /// a BLOCKING native taking binary data (`std.fs.write_bytes`) can still offload to the dirty
     /// pool. Without this variant extraction returns `None` and the call quietly runs INLINE on a
     /// core worker (right answer, pinned worker — the D5 invariant it exists to protect), so it is
     /// unprovable black-box: it is pinned by direct unit tests on `Vm::extract_native_args` +
@@ -650,9 +650,9 @@ pub type NativeFn = fn(&mut dyn Host) -> Result<NativeRet, HostError>;
 /// every `MEMBERS` tuple, omitting it is a **compile error** instead.
 ///
 /// It rides the entry → `vm::heap::Obj::Native` (bound in `vm/exec.rs`) → `Vm::invoke_native`, so
-/// the dispatch site never compares a name: no lookup, and no bare-name ambiguity (`std.io::_append`
-/// and `std.fs::_append` are distinct entries with different kinds — under the old name-keyed scheme
-/// they collided and were kept apart only by check ORDER plus an exemption list in a test).
+/// the dispatch site never compares a name: no lookup, and no bare-name ambiguity (two modules may
+/// have a member of the same name with different kinds — under the old name-keyed scheme such a pair
+/// collided and was kept apart only by check ORDER plus an exemption list in a test).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     /// Run inline on the calling worker: pure CPU (math/crypto/encoding/regex/ffi) or a call that
@@ -663,8 +663,8 @@ pub enum Kind {
     /// is the contract that lets it run on a pool thread with no `Vm`: it reads only primitive args
     /// (`arg_int`/`arg_str`/`NativeArg::{Map,Bytes}`) and returns a primitive [`NativeRet`] — it
     /// never touches the heap, the stdout/stderr buffers, stdin, or os state during the blocking part
-    /// (so [`Host`]'s I/O methods are `unreachable!` on the off-heap host). The set: `std.io`'s four
-    /// file-seam members, all of `std.fs`, and what of `std._request` and `std._fd` starts a request or looks a
+    /// (so [`Host`]'s I/O methods are `unreachable!` on the off-heap host). The set: all of
+    /// `std.fs`, and what of `std._request` and `std._fd` starts a request or looks a
     /// name up.
     /// Also a cancellation checkpoint (see `vm/call.rs`).
     Blocking,
@@ -1318,9 +1318,8 @@ mod tests {
         }
     }
 
-    /// `std.io` splits two ways: the four file seams are dirty-pool [`Kind::Blocking`]; the rest touch
-    /// host stdio and run inline. The syscalls of `std._fd` are [`Kind::Fd`]; a question about an fd
-    /// makes none. `std.net` has one native, a name lookup.
+    /// The members of `std.io` touch host stdio and run inline or as a [`Kind::HostWait`]. The
+    /// syscalls of `std._fd` are [`Kind::Fd`]; a question about an fd makes none. `std.net` has one native, a name lookup.
     #[test]
     fn io_and_net_members_carry_their_intercept_and_blocking_kinds() {
         assert_eq!(
@@ -1340,11 +1339,6 @@ mod tests {
                 ("isatty_stdin", Kind::Inline),
                 ("isatty_stderr", Kind::Inline),
                 ("input", Kind::HostWait),
-                ("_read_file", Kind::Blocking),
-                ("_write_file", Kind::Blocking),
-                // R1 — the binary whole-file twins (`write_bytes` offloads via `NativeArg::Bytes`).
-                ("_read_bytes", Kind::Blocking),
-                ("_write_bytes", Kind::Blocking),
             ]
         );
         assert_eq!(

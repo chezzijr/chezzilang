@@ -1,11 +1,10 @@
-# tests/golden/stdlib/fs_mutations.chz — the std.fs MUTATION surface (M8+): mkdir / append / rename / copy /
+# tests/golden/stdlib/fs_mutations.chz — the std.fs MUTATION surface (M8+): mkdir / append_file / rename / copy /
 # remove_file / remove_dir, exercised as a self-cleaning round-trip. Output is FIXED status lines +
 # read-back contents only (never an absolute path), so the golden is deterministic and
 # path-independent on every run. The scratch dir is `tests/.fs_scratch`
 # (gitignored, and outside `tests/golden/`, which other tests walk at the same time) and is fully torn down at the end.
 
 import std.fs
-import std.io
 
 root := "tests/.fs_scratch"
 nested := root + "/a/b/c"
@@ -25,18 +24,18 @@ match fs.mkdir(nested) {
     !e: print("mkdir again err: " + e.error())
 }
 
-# append creates the file if absent, then appends (never truncates).
-match fs.append(log, "hello") {
+# append_file creates the file if absent, then appends (never truncates).
+match fs.append_file(log, "hello") {
     ?_: print("append1: ok")
     !e: print("append1 err: " + e.error())
 }
-match fs.append(log, " world") {
+match fs.append_file(log, " world") {
     ?_: print("append2: ok")
     !e: print("append2 err: " + e.error())
 }
 
 # read back the appended contents (proves append accumulated).
-match io.read_file(log) {
+match fs.read_file(log) {
     ?s: print("contents: " + s)
     !e: print("read err: " + e.error())
 }
@@ -53,7 +52,7 @@ match fs.copy(moved, copied) {
     !e: print("copy err: " + e.error())
 }
 
-match io.read_file(copied) {
+match fs.read_file(copied) {
     ?s: print("copy contents: " + s)
     !e: print("read err: " + e.error())
 }

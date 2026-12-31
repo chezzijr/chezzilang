@@ -5,7 +5,6 @@
 
 import std.os
 import std.fs
-import std.io
 
 test "cpu count is positive" {
     assert os.cpu_count() >= 1, "{os.cpu_count()}"
@@ -40,7 +39,7 @@ test "which requires a real execute permission" {
         ?d {
             defer fs.remove_dir_all(d)
             p := d.str() + "/tool"
-            match io.write_file(p, "#!/bin/sh\nexit 0\n") {
+            match fs.write_file(p, "#!/bin/sh\nexit 0\n") {
                 ?_ {}
                 !e { assert false, "write: " + e.error() }
             }

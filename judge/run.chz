@@ -19,7 +19,6 @@
 #   ./target/release/chezzi run judge/run.chz --timeout 30     # per-case limit in seconds (default 10)
 # Exits 1 if any case fails. `CHEZZI_BIN` overrides the binary under test.
 
-import std.io
 import std.fs
 import std.process
 import std.os
@@ -129,7 +128,7 @@ fn dirs_with(dir: str, file: str) -> List[str] {
 # 3 = the checker itself failed, any other code = wrong answer.
 fn judge_case(chezzi: str, timeout_s: int, sol: str, infile: str, expfile: str, checker: str, gotfile: str) -> Verdict {
     expected := ""
-    match io.read_file(expfile) {
+    match fs.read_file(expfile) {
         ?t { expected = t }
         !e { return Verdict("NOEXP", "no expected output {expfile}") }
     }
@@ -168,7 +167,7 @@ fn judge_case(chezzi: str, timeout_s: int, sol: str, infile: str, expfile: str, 
             }
         }
     }
-    got := io.read_file(gotfile) ?? ""
+    got := fs.read_file(gotfile) ?? ""
     if " ".join(tokens(got)) == " ".join(tokens(expected)) {
         return Verdict("PASS", "")
     }

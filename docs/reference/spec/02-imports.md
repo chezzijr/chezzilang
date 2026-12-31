@@ -4,10 +4,10 @@ This chapter says which file an import names. [Imports & modules](../syntax/14-i
 names, packages and reserved names in full.
 
 ```chezzi
-import std.io                       # whole module → io.read_file(...)
-import std.io as sio                # module alias → sio.read_file(...)
-import read_file, write_file from std.io   # named (no braces)
-import read_file as rf from std.io  # named + alias
+import std.fs                       # whole module → fs.read_file(...)
+import std.fs as sfs                # module alias → sfs.read_file(...)
+import read_file, write_file from std.fs   # named (no braces)
+import read_file as rf from std.fs  # named + alias
 import math from std                # a std module by name, like `import std.math`
 ```
 

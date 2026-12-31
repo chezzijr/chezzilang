@@ -4,7 +4,7 @@ A macro whose first parameter is a `std.meta.Member` stands above a `fn` or a me
 that function and returns it with another body:
 
 ```chezzi
-import std.io
+import std.fs
 import std.meta
 import std.time
 
@@ -37,7 +37,7 @@ fn retry(f: std.meta.Member, times: std.meta.Expr) -> std.meta.Member {
 @timed
 @retry(3)
 fn load(path: str) -> str! {
-    text := io.read_file(path)?
+    text := fs.read_file(path)?
     return ?text.trim()
 }
 ```

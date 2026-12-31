@@ -1,10 +1,10 @@
 ## 12. Imports & modules
 
 ```chezzi fragment
-import std.io                    # use as  io.read_file(...)
-import std.io as sio             # module alias → sio.read_file(...)
-import read_file, write_file from std.io   # pull names in (no braces)
-import read_file as rf from std.io         # named + alias
+import std.fs                    # use as  fs.read_file(...)
+import std.fs as sfs             # module alias → sfs.read_file(...)
+import read_file, write_file from std.fs   # pull names in (no braces)
+import read_file as rf from std.fs         # named + alias
 import core.db.pool              # local module → <root>/core/db/pool.chz, or the directory's core/db/pool/mod.chz
 pool.get()                       # by its last segment,
 core.db.pool.get()               # or by its full path (only without `as`)

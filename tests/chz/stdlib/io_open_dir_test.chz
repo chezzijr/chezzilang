@@ -1,7 +1,7 @@
 # tests/chz/stdlib/io_open_dir_test.chz — W6-18: `io.open(<dir>)` fails AT THE CALL.
 #
 # `File::open` succeeds on a directory, so `io.open` used to hand back an `?File` whose every
-# read failed — and `read_line`'s message advised `read_bytes`, which fails too. `io.read_file(dir)`
+# read failed — and `read_line`'s message advised `read_bytes`, which fails too. `fs.read_file(dir)`
 # already an error'd at the call; `io.open` now matches it (and Python's `IsADirectoryError`).
 # Run: `cargo run -- test tests/chz/`. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
@@ -20,15 +20,15 @@ test "open directory errs at the call" {
 test "open directory matches read file" {
     # The two entry points agree: neither hands back a usable handle for a directory.
     d := os.temp_dir()
-    match io.read_file(d) {
-        ?_ { assert false, "io.read_file on a directory must Err" }
+    match fs.read_file(d) {
+        ?_ { assert false, "fs.read_file on a directory must Err" }
         !_ { assert true }
     }
 }
 
 # Write a file, then read its first line back through `io.open` — the control path that must stay success.
 fn write_then_read_line(p: str) -> str! {
-    io.write_file(p, "hello\n")?
+    fs.write_file(p, "hello\n")?
     r := io.open(p)?
     line := ""
     match r.read_line() {          # str?, newline stripped

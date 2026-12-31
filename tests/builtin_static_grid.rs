@@ -310,7 +310,7 @@ const REJECT: &[(&str, &str)] = &[
         "print(bytes.zeroed(\"a\"))",
         "argument 1 of 'zeroed': expected int, found str",
     ),
-    // `int.from_be_bytes(b: bytes, signed: bool = false)`: `bytes` only, as `io.write_bytes`
+    // `int.from_be_bytes(b: bytes, signed: bool = false)`: `bytes` only, as `fs.write_bytes`
     // (a `bytearray` converts with `bytes.from_iter(ba)`). The arity texts are the user twins': a
     // static's `'f' expects 2 argument(s)`, a method's `'f' expects 1–2 argument(s)`.
     (

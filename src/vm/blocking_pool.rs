@@ -1,5 +1,5 @@
-//! D5 — the growable "dirty" / blocking pool for opaque blocking native calls (`std.io.read_file` /
-//! `write_file`, `std.fs.*`, `std.time.sleep_ms`).
+//! D5 — the growable "dirty" / blocking pool for opaque blocking native calls (`std.fs.*`,
+//! `std.time.sleep_ms`).
 //!
 //! The core `--parallel` pool ([`super::pool`]) is bounded to [`super::worker_count`]: a blocking
 //! native run inline on a core worker pins it for the whole call, so enough concurrent blocking calls

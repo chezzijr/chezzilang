@@ -20,7 +20,7 @@
 # negative epochs route through the floor-division helpers below.
 
 import std.time as time
-import std.io as io
+import std.fs as fs
 import std.os as os
 import std.duration
 import Eq from std.cmp
@@ -488,7 +488,7 @@ fn zone(name: str) -> Zone! {
     if not _zone_name_ok(name) {
         return !("datetime.zone: invalid zone name '" + name + "'")
     }
-    match io.read_bytes(_ZONEINFO + name) {
+    match fs.read_bytes(_ZONEINFO + name) {
         ?b { return _parse_zone(name, b) }
         !e { return !("datetime.zone: unknown zone '" + name + "'") }
     }

@@ -28,6 +28,7 @@ use std::time::Duration;
 const LIMIT: Duration = Duration::from_secs(60);
 
 const PRELUDE: &str = "import std.io as io
+import std.fs
 import std.time as time
 import Executor from std.concurrency.executor
 
@@ -121,7 +122,7 @@ fn main() {
     _ := churn(200)
     _ := must(f.write(\"A\"))
     close_it(f)
-    print(must(io.read_file(\"@FILE@\")))
+    print(must(fs.read_file(\"@FILE@\")))
 }
 main()
 ";

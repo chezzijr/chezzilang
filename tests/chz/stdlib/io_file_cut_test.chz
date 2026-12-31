@@ -64,7 +64,7 @@ test "a cancel inside a line loses nothing" {
     p := fs.make_temp_file("cut", ".txt").unwrap()
     defer fs.remove_file(p)
     a := "a".repeat(8000000)
-    io.write_file(p, a + "\n" + a + "\n" + a + "\nend\n").unwrap()
+    fs.write_file(p, a + "\n" + a + "\n" + a + "\nend\n").unwrap()
     for n in [0, 1, 2, 0, 1, 2] {
         f := io.open(p).unwrap()
         at := Channel[()](1)
@@ -87,7 +87,7 @@ fn close_at(f: io.File, at: Channel[()]) {
 test "a close during read line is the error of a closed file" {
     p := fs.make_temp_file("cut", ".txt").unwrap()
     defer fs.remove_file(p)
-    io.write_file(p, "some words\n".repeat(400000)).unwrap()
+    fs.write_file(p, "some words\n".repeat(400000)).unwrap()
     for i in 0..60 {
         f := io.open(p).unwrap()
         at := Channel[()](1)

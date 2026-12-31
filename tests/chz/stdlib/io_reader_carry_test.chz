@@ -30,7 +30,7 @@ fn scratch(name: str) -> str {
 # Write a fixture and hand back its path.
 fn make(name: str, data: bytes) -> str {
     p := scratch(name)
-    match io.write_bytes(p, data) {
+    match fs.write_bytes(p, data) {
         ?_ {}
         !e { assert false, "fixture " + name + ": " + e.error() }
     }

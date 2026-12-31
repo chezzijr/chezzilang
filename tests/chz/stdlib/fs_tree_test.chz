@@ -2,7 +2,6 @@
 # directory, `copy_dir`. The `**` answers are CPython 3.14 `pathlib.Path.glob`'s.
 
 import std.fs
-import std.io
 import std.path
 import std.process
 
@@ -19,7 +18,7 @@ fn tree() -> path.Path {
     fs.mkdir(d.join("sub/deep")).unwrap()
     fs.mkdir(d.join(".hid")).unwrap()
     for f in ["a.chz", "note.txt", "sub/b.chz", "sub/deep/c.chz", ".hid/h.chz"] {
-        io.write_file(d.join(f), f).unwrap()
+        fs.write_file(d.join(f), f).unwrap()
     }
     fs.symlink("..", d.join("sub/up")).unwrap()
     return d
@@ -67,7 +66,7 @@ test "two double stars list a path once" {
     d := fs.make_temp_dir("chz-twice-").unwrap()
     defer drop_tree(d)
     fs.mkdir(d.join("b/b/b")).unwrap()
-    io.write_file(d.join("b/b/b/c"), "").unwrap()
+    fs.write_file(d.join("b/b/b/c"), "").unwrap()
     assert hits(d, "**/b/**/c") == ["b/b/b/c"]
     assert hits(d, "**/b/**") == ["b/b", "b/b/b", "b/b/b/c"]
 }
@@ -115,7 +114,7 @@ test "copy dir copies files modes and links" {
     assert text(r) == "ok", text(r)
     assert same and mode == 0o555
     assert again.contains("the target exists"), again
-    assert io.read_file(e.join("sub/deep/c.chz")).unwrap() == "sub/deep/c.chz"
+    assert fs.read_file(e.join("sub/deep/c.chz")).unwrap() == "sub/deep/c.chz"
     assert fs.stat(e.join("a.chz")).unwrap().mode & 0o777 == 0o640
     assert fs.readlink(e.join("sub/up")).unwrap().str() == ".."
 }

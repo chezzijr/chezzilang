@@ -97,7 +97,7 @@ fn run_with(
 }
 
 const PRELUDE: &str = "import std.time
-import std.io
+import std.fs
 import std.concurrency\nimport Executor from std.concurrency.executor
 import std.os
 import std.process

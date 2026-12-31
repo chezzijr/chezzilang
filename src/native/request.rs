@@ -35,8 +35,8 @@ use ureq::unversioned::transport::{Connector, DefaultConnector};
 use ureq::{Agent, AsSendBody, Body, SendBody};
 
 /// Cap on one response body that is held in memory. Mirrors
-/// `io::read_bytes`' `MAX_READ_FILE_BYTES`; a hostile/huge download must not OOM the engine.
-// ponytail: 64MB cap mirrors io.read_bytes; make configurable only if a real download needs more.
+/// `fs::read_bytes`' `MAX_READ_FILE_BYTES`; a hostile/huge download must not OOM the engine.
+// ponytail: 64MB cap mirrors fs.read_bytes; make configurable only if a real download needs more.
 const MAX_DOWNLOAD_BYTES: u64 = 64 * 1024 * 1024;
 
 /// An agent with its own connections. Its connect/send/response-head timeouts end a call to a peer

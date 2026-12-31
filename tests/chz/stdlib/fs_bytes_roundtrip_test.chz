@@ -7,7 +7,6 @@
 # Run: `cargo run -- test tests/chz/`. Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
 import std.fs
-import std.io
 import std.os
 import std.path
 import Shared from std.concurrency
@@ -56,7 +55,7 @@ fn ok_nil(r: !, what: str) {
 fn fixture(name: str) -> bytes {
     d := os.temp_dir().str() + "/chz_w7_8_" + name + "_{os.getpid()}"
     ok_nil(fs.mkdir(d), "mkdir")
-    ok_nil(io.write_bytes(cat(cat(d.encode(), b"/"), BAD), b"hi"), "write_bytes")
+    ok_nil(fs.write_bytes(cat(cat(d.encode(), b"/"), BAD), b"hi"), "write_bytes")
     return d.encode()
 }
 
@@ -90,7 +89,7 @@ test "glob question matches one scalar" {
     defer fs.remove_dir(d)
     # `aéc.txt` — the é is TWO bytes (c3 a9), so a byte-counting `?` could not match it.
     f := cat(d.encode(), b"/a\xc3\xa9c.txt")
-    ok_nil(io.write_bytes(f, b"hi"), "write_bytes")
+    ok_nil(fs.write_bytes(f, b"hi"), "write_bytes")
     defer fs.remove_file(f)
     hits := paths(fs.glob(cat(d.encode(), b"/a?c.txt")))
     assert hits.len() == 1, "one `?` must consume the whole 2-byte scalar"
@@ -143,11 +142,11 @@ test "stat and reads take a non utf8 path" {
         ?n { assert n == 2 }
         !e { assert false, "size: " + e.error() }
     }
-    match io.read_bytes(f) {
+    match fs.read_bytes(f) {
         ?b { assert b == b"hi" }
         !e { assert false, "read_bytes: " + e.error() }
     }
-    match io.read_file(f) {
+    match fs.read_file(f) {
         ?s { assert s == "hi" }
         !e { assert false, "read_file: " + e.error() }
     }

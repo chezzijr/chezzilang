@@ -1501,7 +1501,7 @@ fn a_test_that_overran_inside_an_uninterruptible_blocking_native_reports_timed_o
     let d = TmpDir::new();
     let f = d.write(
         "blockingoverrun_test.chz",
-        &format!("import std.io\nimport std.process\ntest \"t\" {{\n    host_call(\"1\")\n}}\n{HOST_CALL}"),
+        &format!("import std.fs\nimport std.process\ntest \"t\" {{\n    host_call(\"1\")\n}}\n{HOST_CALL}"),
     );
     {
         let report = run_tests_timed(&f, 0, 300);
@@ -1539,7 +1539,7 @@ fn the_post_hoc_timeout_check_only_upgrades_an_over_cap_pass() {
 
     let slow = d.write(
         "slowuncapped_test.chz",
-        &format!("import std.io\nimport std.process\ntest \"t\" {{\n    host_call(\"1\")\n}}\n{HOST_CALL}"),
+        &format!("import std.fs\nimport std.process\ntest \"t\" {{\n    host_call(\"1\")\n}}\n{HOST_CALL}"),
     );
     let r = run_tests_timed(&slow, 0, 0);
     assert!(
@@ -1550,7 +1550,7 @@ fn the_post_hoc_timeout_check_only_upgrades_an_over_cap_pass() {
 
     let slow_fail = d.write(
             "slowfail_test.chz",
-            &format!("import std.io\nimport std.process\ntest \"t\" {{\n    host_call(\"1\")\n    assert false, \"boom\"\n}}\n{HOST_CALL}"),
+            &format!("import std.fs\nimport std.process\ntest \"t\" {{\n    host_call(\"1\")\n    assert false, \"boom\"\n}}\n{HOST_CALL}"),
         );
     let r = run_tests_timed(&slow_fail, 0, 300);
     assert!(
@@ -1772,7 +1772,7 @@ fn timeout_join_waits_out_a_job_in_a_host_call() {
         "joinnocp_test.chz",
         &format!(
             "import Executor from std.concurrency.executor\n\
-             import std.io\n\
+             import std.fs\n\
              import std.process\n\
              fn uninterruptible() {{\n    \
                  defer: print(\"job defer\")\n    \
@@ -1813,7 +1813,7 @@ fn a_finished_jobs_output_survives_a_timeout_bail() {
         "bailflush_test.chz",
         &format!(
             "import Executor from std.concurrency.executor\n\
-             import std.io\n\
+             import std.fs\n\
              import std.process\n\
              import std.time\n\
              fn quick() {{\n    \
@@ -1863,7 +1863,7 @@ fn a_bailed_join_stops_its_jobs_from_starting_new_work() {
         "bailcancel_test.chz",
         &format!(
             "import Executor from std.concurrency.executor\n\
-                 import std.io\n\
+                 import std.fs\n\
                  import std.process\n\
                  fn two_blocking() {{\n    \
                      r1 := recover: host_call(\"1\")\n    \
