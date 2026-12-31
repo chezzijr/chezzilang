@@ -451,7 +451,7 @@ impl Checker {
             || c.arg_idents.iter().any(|a| {
                 decl.params
                     .iter()
-                    .any(|p| p.name == *a && p.ty.as_ref().is_some_and(&names_a_type_param))
+                    .any(|p| p.name == *a && p.ty.as_ref().is_some_and(names_a_type_param))
             })
     }
 

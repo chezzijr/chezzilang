@@ -182,11 +182,11 @@ fn public_docs(module: &crate::ast::Module) -> Vec<(String, Option<String>)> {
             }
             StmtKind::TypeAlias { name, doc, .. } => push(None, name, doc),
             StmtKind::NativeType { name, doc, .. } => push(None, name, doc),
-            StmtKind::Let { target, doc, .. } => {
-                if let Pattern::Ident(name, _, _) = target {
-                    push(None, name, doc);
-                }
-            }
+            StmtKind::Let {
+                target: Pattern::Ident(name, _, _),
+                doc,
+                ..
+            } => push(None, name, doc),
             _ => {}
         }
     }

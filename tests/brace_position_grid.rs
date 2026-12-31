@@ -807,7 +807,7 @@ fn a_comma_follows_a_closure_that_ends_in_a_block() {
                 format!("fn g(f: Any, n: int) {{ print(n) }}\ng({closure}, 2)\n"),
             ),
         ] {
-            rows.push(out(&format!("{name}, {place}"), &src, "2\n"));
+            rows.push(out(format!("{name}, {place}"), &src, "2\n"));
         }
     }
     for (name, block) in [
@@ -1024,8 +1024,8 @@ fn a_colon_before_a_block_is_the_error() {
     ] {
         rows.push(out(
             name,
-            &format!("fn f() -> Map[str, int]: {value}\nprint(f())\n"),
-            &format!("{want}\n"),
+            format!("fn f() -> Map[str, int]: {value}\nprint(f())\n"),
+            format!("{want}\n"),
         ));
     }
     for (name, value, want) in [
@@ -1035,8 +1035,8 @@ fn a_colon_before_a_block_is_the_error() {
     ] {
         rows.push(out(
             name,
-            &format!("fn f() -> Set[int]: {value}\nprint(f())\n"),
-            &format!("{want}\n"),
+            format!("fn f() -> Set[int]: {value}\nprint(f())\n"),
+            format!("{want}\n"),
         ));
     }
     rows.push(err(

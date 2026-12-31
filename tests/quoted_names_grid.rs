@@ -226,7 +226,7 @@ fn a_quoted_name_is_the_quotes_modules_own() {
             let globals = globals.replace('N', k.name);
             let call = call.replace('N', k.name);
             // `deep.chz` is a dependency of the macro's module only.
-            let files = vec![("deep.chz".to_string(), DEEP.to_string())];
+            let files = [("deep.chz".to_string(), DEEP.to_string())];
             let prints = if *caller == "a_parameter" {
                 "1\n1"
             } else {

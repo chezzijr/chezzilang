@@ -1391,6 +1391,125 @@ impl Ty {
     }
 }
 
+/// TICKET-180 — what one name in expression position denotes, decided ONCE by the checker and read
+/// by the compiler (`Compiler::resolution`). Keyed `(graph module index, NodeId)` in a
+/// [`ResolutionTable`]. A compiler lookup miss is an `internal:` error, never a fallback.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Resolution {
+    /// A binding in a fn, closure, block or pattern scope. The compiler maps it to a slot or an
+    /// upvalue (storage is the capture analysis's job, not the checker's).
+    Local,
+    /// A module-level binding of the current module (scope 0): a top-level `:=` or an imported value.
+    Global { module: usize, name: String },
+    /// A module-level `fn`: the DECLARING module and the DECLARED name (an
+    /// `import reset as again from m` binding records `reset`). A plain positional call lowers to
+    /// `Op::CallProto` when the compiler has the callee's reserved proto id (a self- or
+    /// backward-reference); every other shape (a value read, named/witness args, a forward
+    /// reference) lowers to a load + `Op::Call`.
+    Fn { module: usize, name: String },
+    /// A builtin fn or ctor (`print`, `ord`, `Channel`): the opcode the compiler
+    /// emits is chosen by this id (`CallPrint`, `CallBuiltin`, `NewChannel`, ...).
+    Builtin(crate::base::builtin::Builtin),
+    /// A struct ctor, by runtime key (`Op::NewStruct`).
+    StructCtor(String),
+    /// A desugar-synthesized default provider the module cannot name (`Op::MakeFuncIn`).
+    Provider,
+    /// A bound's instance method read through a type parameter (`T.get`): a synthesized fn of
+    /// `arity` params that calls `method` on its first argument, dispatched on its runtime type.
+    /// `method` is the name the receiver's row is read by: a default's is its
+    /// `protocol_default_provider` name.
+    ParamMethodFn { method: String, arity: usize },
+    /// Recorded on a CALL node: this call indexes its callee with the call's `bracket`, then calls
+    /// the element (`fs[k](10)`, `Op::GetIndex` + `Op::Call`).
+    IndexCall,
+    /// Recorded on a CALL node with a bracket: the bracket is the callee's type arguments
+    /// (`f[int](1)`), DEC-210's other reading. The compiler never lowers the bracket.
+    TypeArgsCall,
+    /// An enum variant, by the enum's runtime key (`Op::NewEnum`).
+    Variant { enum_key: String, variant: String },
+    /// A struct or enum method named through its type path (`Bx[int].make`, `Pt.getx`): called,
+    /// `Op::CallStatic`; read as a VALUE (`Bx[int].make`,
+    /// `Pt.getx`); `Op::MakeMethodFunc`. An instance method takes its receiver as the first
+    /// argument.
+    MethodFn { type_key: String, method: String },
+    /// A builtin type's static method through its type path (`List.from_iter`), declared in its
+    /// `native struct`: called, `Op::CallNativeStatic`; read as a value, a synthesized fn that
+    /// makes the same call.
+    NativeStatic(crate::base::builtin_method::NativeStatic),
+    /// A payload variant, called (`E.V(1)`, `Op::NewEnum`). A read as a value is a type error
+    /// (U10), so the compiler never lowers it as one.
+    VariantFn { enum_key: String, variant: String },
+    /// A static-witness call `T.m()` on the named type parameter (`Op::CallStaticDyn`).
+    WitnessStatic(String),
+    /// A member of a whole-module import reached as `m.x` (`Op::CallMethod` / `Op::GetField` on
+    /// the module object): the imported module's index and the member name.
+    ModuleMember { module: usize, name: String },
+    /// A whole-module import name read as a head (`m` in `m.x`): the module's index.
+    Module(usize),
+    /// A field or method of a VALUE (`Op::GetField` / `Op::CallMethod` on the receiver).
+    Member,
+    /// A pattern head that binds the scrutinee (a bare catch-all name).
+    PatBinding,
+    /// A struct pattern head, by the struct's runtime key.
+    PatStruct(String),
+    /// A protocol method reached through the protocol's NAME (UFCS `Eq.eq(a, b)`,
+    /// `Error.origin(e)`), or a protocol-typed receiver's DEFAULT. `protocol` is the DEFAULT's
+    /// owner when the member is inherited from an embed, so `protocol_defaults` keys it.
+    /// `is_default` picks the lowering: `MakeFuncIn` + `Call` for a bodied default, `CallMethod`
+    /// (dispatch on the receiver) for a requirement.
+    ProtocolMember {
+        protocol: String,
+        method: String,
+        is_default: bool,
+    },
+    /// A `json.decode[T]` call: the descriptor of the target the checker resolved
+    /// (`Op::JsonDecode`).
+    Decode(crate::base::json_desc::TypeDescriptor<ArgFill>),
+}
+
+/// Every [`Resolution`] the checker recorded; see there.
+pub type ResolutionTable = HashMap<(usize, u32), Resolution>;
+
+/// What a fn with an annotated non-nil return does at its end, keyed by graph module index and
+/// `FnDecl::name_span`. A miss returns `nil` (a void fn).
+pub type FallOffTable = HashMap<(usize, Span), FallOff>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FallOff {
+    /// TICKET-184: the checker proved the end unreachable; the compiler traps there instead of
+    /// returning a silent `nil`.
+    Trap,
+    /// TICKET-227: a `!E` fn falling off its end succeeds with `Ok(nil)` (DEC-017's lowering
+    /// of a bare `return`).
+    OkNil,
+}
+
+/// One declaration slot of a bound call, as `Checker::bind_call` filled it. The compiler pushes the
+/// fills of a [`CallPlanTable`] entry in slot order, so the runtime call stays positional.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ArgFill {
+    /// The `i`-th expression of the combined `[positional args ++ named-arg values]` list.
+    Arg(usize),
+    /// The variadic slot: these combined-list indices, packed into one `List`.
+    Pack(Vec<usize>),
+    /// An omitted slot filled by calling this zero-arg default provider (`Op::MakeFuncIn`).
+    Provider(String),
+    /// An omitted slot filled from the declaration's own default node, compiled in the declaring
+    /// module (graph index `module`).
+    Inline {
+        module: usize,
+        expr: crate::ast::Expr,
+    },
+    /// An omitted slot of a native decl, filled with its literal default (the build's table).
+    Literal(crate::base::builtin_method::DeclDefault),
+}
+
+/// The argument slot plan of every call that `Checker::bind_call` bound, keyed `(graph module
+/// index, call NodeId)` like [`ResolutionTable`]. A trailing run of callee-filled slots is absent
+/// from the plan: the callee's prologue fills it. Written in every main walk: the error-gate pass
+/// reads it too (layer A's `bound_slots`, TICKET-189).
+pub type CallPlanTable = HashMap<(usize, u32), Vec<ArgFill>>;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1556,122 +1675,3 @@ mod tests {
         assert_eq!(nominal("pkg.b::Col").to_string(), "Col");
     }
 }
-
-/// TICKET-180 — what one name in expression position denotes, decided ONCE by the checker and read
-/// by the compiler (`Compiler::resolution`). Keyed `(graph module index, NodeId)` in a
-/// [`ResolutionTable`]. A compiler lookup miss is an `internal:` error, never a fallback.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Resolution {
-    /// A binding in a fn, closure, block or pattern scope. The compiler maps it to a slot or an
-    /// upvalue (storage is the capture analysis's job, not the checker's).
-    Local,
-    /// A module-level binding of the current module (scope 0): a top-level `:=` or an imported value.
-    Global { module: usize, name: String },
-    /// A module-level `fn`: the DECLARING module and the DECLARED name (an
-    /// `import reset as again from m` binding records `reset`). A plain positional call lowers to
-    /// `Op::CallProto` when the compiler has the callee's reserved proto id (a self- or
-    /// backward-reference); every other shape (a value read, named/witness args, a forward
-    /// reference) lowers to a load + `Op::Call`.
-    Fn { module: usize, name: String },
-    /// A builtin fn or ctor (`print`, `ord`, `Channel`): the opcode the compiler
-    /// emits is chosen by this id (`CallPrint`, `CallBuiltin`, `NewChannel`, ...).
-    Builtin(crate::base::builtin::Builtin),
-    /// A struct ctor, by runtime key (`Op::NewStruct`).
-    StructCtor(String),
-    /// A desugar-synthesized default provider the module cannot name (`Op::MakeFuncIn`).
-    Provider,
-    /// A bound's instance method read through a type parameter (`T.get`): a synthesized fn of
-    /// `arity` params that calls `method` on its first argument, dispatched on its runtime type.
-    /// `method` is the name the receiver's row is read by: a default's is its
-    /// `protocol_default_provider` name.
-    ParamMethodFn { method: String, arity: usize },
-    /// Recorded on a CALL node: this call indexes its callee with the call's `bracket`, then calls
-    /// the element (`fs[k](10)`, `Op::GetIndex` + `Op::Call`).
-    IndexCall,
-    /// Recorded on a CALL node with a bracket: the bracket is the callee's type arguments
-    /// (`f[int](1)`), DEC-210's other reading. The compiler never lowers the bracket.
-    TypeArgsCall,
-    /// An enum variant, by the enum's runtime key (`Op::NewEnum`).
-    Variant { enum_key: String, variant: String },
-    /// A struct or enum method named through its type path (`Bx[int].make`, `Pt.getx`): called,
-    /// `Op::CallStatic`; read as a VALUE (`Bx[int].make`,
-    /// `Pt.getx`); `Op::MakeMethodFunc`. An instance method takes its receiver as the first
-    /// argument.
-    MethodFn { type_key: String, method: String },
-    /// A builtin type's static method through its type path (`List.from_iter`), declared in its
-    /// `native struct`: called, `Op::CallNativeStatic`; read as a value, a synthesized fn that
-    /// makes the same call.
-    NativeStatic(crate::base::builtin_method::NativeStatic),
-    /// A payload variant, called (`E.V(1)`, `Op::NewEnum`). A read as a value is a type error
-    /// (U10), so the compiler never lowers it as one.
-    VariantFn { enum_key: String, variant: String },
-    /// A static-witness call `T.m()` on the named type parameter (`Op::CallStaticDyn`).
-    WitnessStatic(String),
-    /// A member of a whole-module import reached as `m.x` (`Op::CallMethod` / `Op::GetField` on
-    /// the module object): the imported module's index and the member name.
-    ModuleMember { module: usize, name: String },
-    /// A whole-module import name read as a head (`m` in `m.x`): the module's index.
-    Module(usize),
-    /// A field or method of a VALUE (`Op::GetField` / `Op::CallMethod` on the receiver).
-    Member,
-    /// A pattern head that binds the scrutinee (a bare catch-all name).
-    PatBinding,
-    /// A struct pattern head, by the struct's runtime key.
-    PatStruct(String),
-    /// A protocol method reached through the protocol's NAME (UFCS `Eq.eq(a, b)`,
-    /// `Error.origin(e)`), or a protocol-typed receiver's DEFAULT. `protocol` is the DEFAULT's
-    /// owner when the member is inherited from an embed, so `protocol_defaults` keys it.
-    /// `is_default` picks the lowering: `MakeFuncIn` + `Call` for a bodied default, `CallMethod`
-    /// (dispatch on the receiver) for a requirement.
-    ProtocolMember {
-        protocol: String,
-        method: String,
-        is_default: bool,
-    },
-    /// A `json.decode[T]` call: the descriptor of the target the checker resolved
-    /// (`Op::JsonDecode`).
-    Decode(crate::base::json_desc::TypeDescriptor<ArgFill>),
-}
-
-/// Every [`Resolution`] the checker recorded; see there.
-pub type ResolutionTable = HashMap<(usize, u32), Resolution>;
-
-/// What a fn with an annotated non-nil return does at its end, keyed by graph module index and
-/// `FnDecl::name_span`. A miss returns `nil` (a void fn).
-pub type FallOffTable = HashMap<(usize, Span), FallOff>;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FallOff {
-    /// TICKET-184: the checker proved the end unreachable; the compiler traps there instead of
-    /// returning a silent `nil`.
-    Trap,
-    /// TICKET-227: a `!E` fn falling off its end succeeds with `Ok(nil)` (DEC-017's lowering
-    /// of a bare `return`).
-    OkNil,
-}
-
-/// One declaration slot of a bound call, as `Checker::bind_call` filled it. The compiler pushes the
-/// fills of a [`CallPlanTable`] entry in slot order, so the runtime call stays positional.
-#[derive(Debug, Clone, PartialEq)]
-pub enum ArgFill {
-    /// The `i`-th expression of the combined `[positional args ++ named-arg values]` list.
-    Arg(usize),
-    /// The variadic slot: these combined-list indices, packed into one `List`.
-    Pack(Vec<usize>),
-    /// An omitted slot filled by calling this zero-arg default provider (`Op::MakeFuncIn`).
-    Provider(String),
-    /// An omitted slot filled from the declaration's own default node, compiled in the declaring
-    /// module (graph index `module`).
-    Inline {
-        module: usize,
-        expr: crate::ast::Expr,
-    },
-    /// An omitted slot of a native decl, filled with its literal default (the build's table).
-    Literal(crate::base::builtin_method::DeclDefault),
-}
-
-/// The argument slot plan of every call that `Checker::bind_call` bound, keyed `(graph module
-/// index, call NodeId)` like [`ResolutionTable`]. A trailing run of callee-filled slots is absent
-/// from the plan: the callee's prologue fills it. Written in every main walk: the error-gate pass
-/// reads it too (layer A's `bound_slots`, TICKET-189).
-pub type CallPlanTable = HashMap<(usize, u32), Vec<ArgFill>>;

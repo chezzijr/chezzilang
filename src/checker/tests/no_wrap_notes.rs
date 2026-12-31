@@ -251,9 +251,8 @@ fn a_plain_value_at_an_unsolved_optional_slot_gets_the_wrap_note() {
         ),
         // The caller's own `T` is a fixed type: a `List[int]` is no `List[U]?`.
         (
-            format!(
-                "fn h[T](a: List[T]?) {{}}\nfn k[U](u: U, xs: List[int]) {{\n    h[U](xs)\n}}\n"
-            ),
+            "fn h[T](a: List[T]?) {}\nfn k[U](u: U, xs: List[int]) {\n    h[U](xs)\n}\n"
+                .to_string(),
             false,
         ),
     ] {

@@ -113,6 +113,15 @@ ex := Executor.new(1)
 
 const SHAPES: [&str; 5] = ["loop", "rec", "mutual", "map", "sortkey"];
 
+type Event = (
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+    i32,
+    &'static str,
+    &'static [&'static str],
+);
+
 /// (party, event, main body, exit code, stderr must contain, shapes to run at T=2). `main` is the
 /// flagless party; a `job` holds its executor's cancel flag, so `Vm::exit_halt` takes its other arm.
 ///
@@ -123,7 +132,7 @@ const SHAPES: [&str; 5] = ["loop", "rec", "mutual", "map", "sortkey"];
 /// is a run-wide halt that lands at every function entry; that gap is open (plan P2, Open issues),
 /// and this row must not assert what the engine does not provide. `os.exit` is a run-wide halt and
 /// still covers every shape at T=1 and T=2.
-const EVENTS: [(&str, &str, &[&str], i32, &str, &[&str]); 3] = [
+const EVENTS: [Event; 3] = [
     (
         "main",
         "exit",

@@ -1121,7 +1121,11 @@ mod tests {
                 want[i] = v;
                 assert!(items.view().h == block, "the block moved");
                 assert!(items.to_vec() == want && (0..5).all(|k| items.get(k) == want[k]));
-                assert!(items.iter().fold(true, |ok, v| ok && want.contains(&v)));
+                let walked = items.iter().fold(Vec::new(), |mut seen, v| {
+                    seen.push(v);
+                    seen
+                });
+                assert!(walked == want);
                 assert!(items.clone().to_vec() == want);
                 let twice = items.view().repeat(2).expect("fits");
                 assert!(twice.to_vec() == want.repeat(2));

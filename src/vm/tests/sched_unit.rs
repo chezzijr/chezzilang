@@ -414,8 +414,8 @@ fn mn_take_scope_slots_drains_only_its_range() {
     let _s1 = sched.register_scope(2, Arc::new(AtomicBool::new(false)), Vec::new()); // scope 1: base 2, total 2
     {
         let mut c = sched.lock();
-        for i in 0..4 {
-            c.slots[i] = Some(TaskOutcome::Cancelled {
+        for slot in &mut c.slots[..4] {
+            *slot = Some(TaskOutcome::Cancelled {
                 out: Vec::new(),
                 stderr: Vec::new(),
             });
