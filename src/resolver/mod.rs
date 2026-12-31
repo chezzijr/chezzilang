@@ -24,7 +24,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 mod bundle;
-pub use bundle::Bundle;
+pub use bundle::{Bundle, Sources};
 
 pub mod packages;
 pub use packages::{Package, PackageSet};
@@ -249,6 +249,8 @@ pub struct ModuleGraph {
     pub(crate) words: HashMap<u32, Words>,
     /// The packages of the program: a message reads them to spell an import path ([`path_for`]).
     pub packages: PackageSet,
+    /// The text of each user module, and the links that led to them.
+    pub sources: Sources,
 }
 
 /// TICKET-265 — the top-level fns, or the bodied native methods, of one std module that the program
@@ -818,6 +820,7 @@ pub fn standalone_graph(stmts: &[crate::ast::Stmt]) -> ModuleGraph {
         spelled_members: None,
         words: HashMap::new(),
         packages: PackageSet::default(),
+        sources: Sources::default(),
         modules: vec![
             prelude.clone(),
             LoadedModule {
@@ -940,15 +943,7 @@ pub fn module_keys(graph: &ModuleGraph) -> Vec<String> {
 /// found → the entry's own directory. The walk needs the full path: a relative one has no parents
 /// above the current directory.
 pub fn find_root(entry: &Path) -> PathBuf {
-    let entry = abs(entry);
-    let mut start = entry.parent().unwrap_or(&entry).to_path_buf();
-    // `parent()` of `a/..` is `a`, a child. Only the OS knows what `..` after a symlink is.
-    if start
-        .components()
-        .any(|c| c == std::path::Component::ParentDir)
-    {
-        start = canonical_or_abs(&start);
-    }
+    let start = dir_of(&abs(entry));
     let mut dir = Some(start.as_path());
     while let Some(d) = dir {
         if d.join("chezzi.toml").is_file() {
@@ -957,6 +952,19 @@ pub fn find_root(entry: &Path) -> PathBuf {
         dir = d.parent();
     }
     start
+}
+
+/// The directory of the absolute path `entry`, without `..` in it.
+fn dir_of(entry: &Path) -> PathBuf {
+    let dir = entry.parent().unwrap_or(entry);
+    // `parent()` of `a/..` is `a`, a child. Only the OS knows what `..` after a symlink is.
+    if dir
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+    {
+        return canonical_or_abs(dir);
+    }
+    dir.to_path_buf()
 }
 
 /// Walk up from `start` itself (typically the current working directory) looking for `chezzi.toml`;
@@ -1186,7 +1194,21 @@ pub(super) fn resolve_graph(
         file_seq: std::cell::Cell::new(STD_FILE_IDS),
         prelude_named: std::cell::Cell::new(PreludeUse::default()),
         words: std::cell::RefCell::new(HashMap::new()),
+        sources: Sources::default(),
     };
+    // An entry outside the root was reached through a link: note its path below the root.
+    if !entry_id.0.starts_with(&b.project_root) {
+        let root = canonical_or_abs(&b.project_root);
+        let below = |dir: &&Path| canonical_or_abs(dir) == root;
+        let entry_dir = dir_of(&entry_abs);
+        if let Some(dir) = entry_dir.ancestors().find(below) {
+            let rel = entry_dir
+                .strip_prefix(dir)
+                .expect("a path starts with its ancestor")
+                .join(entry_abs.file_name().unwrap_or_default());
+            b.sources.note(b.project_root.join(rel), &entry_id.0);
+        }
+    }
     // ALWAYS-LINK std.prelude: the eight universe builtins' SIGNATURES (`ord`/`chr`/`panic`/`int`/
     // `float`/`str`/`bytes`/`bytearray`, phase 3a) are declared here as `native fn`/`native ctor` decls
     // and read by the checker as their signature source. Injected FIRST (before the entry DFS) so
@@ -1229,6 +1251,7 @@ pub(super) fn resolve_graph(
         spelled_members: Some(spelled_members),
         words,
         packages: b.packages,
+        sources: b.sources,
     };
     // ENTRY-LAST BACKSTOP: every positional-entry consumer (compiler `entry_idx = modules.len()-1`,
     // the VM's `entry_home() = modules.last()`) derives the entry as the FINAL module, so the
@@ -1300,6 +1323,8 @@ struct Builder {
     /// TICKET-265 — each parsed module's identifier words with their lines ([`lexer::ident_words`]),
     /// keyed by file id. Feeds [`ModuleGraph::skipped_fns`].
     words: std::cell::RefCell<HashMap<u32, Words>>,
+    /// Feeds [`ModuleGraph::sources`].
+    sources: Sources,
     /// If set, `(entry_id, source)` — the entry module reads from this string instead of disk.
     entry_override: Option<(ModuleId, String)>,
     /// Import-chain depth backstop (see [`MAX_IMPORT_DEPTH`]). Fielded so tests can inject a tiny
@@ -1580,6 +1605,7 @@ impl Builder {
             })?;
         if !std_file {
             rewrite_library_refs(&mut ast, self.package_of(&id.0));
+            self.sources.texts.insert(id.0.clone(), source);
         }
         let resolved = self.resolve_ast_imports(id, dotted, &ast)?;
 
@@ -1692,6 +1718,7 @@ impl Builder {
                 .module_file_for(id, &path, relative)
                 .map_err(|files| path_error(two_files_message(&path, &files)))?;
             let target = ModuleId(canonical_or_abs(&file));
+            self.sources.note(normalize(&file), &target.0);
             self.visit(&target, &path, relative, span)?;
             resolved.push(ResolvedImport {
                 target: target.clone(),
@@ -2302,7 +2329,7 @@ fn abs(p: &Path) -> PathBuf {
 /// how `render_diag`'s pre-seeded entry source came to be re-read from disk (TICKET-007).
 pub fn canonical_or_abs(p: &Path) -> PathBuf {
     if bundle::installed().is_some() {
-        return normalize(p);
+        return bundle::follow(normalize(p));
     }
     std::fs::canonicalize(p).unwrap_or_else(|_| normalize(&abs(p)))
 }

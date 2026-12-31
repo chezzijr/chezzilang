@@ -1,9 +1,9 @@
 //! `chezzi build`: each program is built, its sources are deleted, and it runs in an empty directory.
 #![cfg(target_os = "linux")]
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::TcpStream;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -50,12 +50,23 @@ fn built(t: &TmpDir, dir: &str, args: &[&str], name: &str, sources: &[&str]) -> 
     to.join("program")
 }
 
+/// A new file for each content: the kernel may refuse a write to a program that has just run.
+fn put_program(program: &Path, bytes: &[u8]) {
+    std::fs::remove_file(program).unwrap();
+    std::fs::write(program, bytes).unwrap();
+    std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 fn run(program: &Path, args: &[&str]) -> Output {
-    Command::new(program)
-        .args(args)
-        .current_dir(program.parent().unwrap())
-        .output()
-        .unwrap()
+    let mut command = Command::new(program);
+    command.args(args).current_dir(program.parent().unwrap());
+    loop {
+        match command.output() {
+            // A child that another test thread starts holds the file of `put_program` open until its `exec`.
+            Err(e) if e.kind() == ErrorKind::ExecutableFileBusy => std::thread::yield_now(),
+            out => return out.unwrap(),
+        }
+    }
 }
 
 fn prints(program: &Path, args: &[&str]) -> String {
@@ -180,6 +191,170 @@ fn a_shared_library_is_refused() {
     assert!(!t.join("app/app").exists());
 }
 
+/// `chezzi run` follows a link to a file or a directory, so a built program does too.
+#[test]
+fn a_linked_module_is_packed() {
+    let shapes: [(&str, &str, &str, &str); 5] = [
+        ("a file in the project", "src/a.chz", "b.chz", "src.a"),
+        ("a file outside", "src/a.chz", "../../shared.chz", "src.a"),
+        ("a directory in the project", "src/d", "e", "src.d.a"),
+        ("a directory outside", "src/d", "../../far", "src.d.a"),
+        (
+            "a file of a dependency",
+            "src/a.chz",
+            "../lib/greet/hi.chz",
+            "src.a",
+        ),
+    ];
+    for (shape, link, to, import) in shapes {
+        let t = TmpDir::new();
+        t.write("app/chezzi.toml", "[project]\nname = \"app\"\nentrypoint = \"src.main\"\n\n[dependencies]\ngreet = { path = \"lib/greet\" }\n");
+        t.write("app/lib/greet/chezzi.toml", "[project]\nname = \"greet\"\n");
+        for file in [
+            "app/src/b.chz",
+            "shared.chz",
+            "far/a.chz",
+            "app/lib/greet/hi.chz",
+        ] {
+            t.write(file, &format!("X: const str = \"{file}\"\n"));
+        }
+        t.write("app/src/e/a.chz", "import .c\nX: const str = c.Y\n");
+        t.write("app/src/e/c.chz", "Y: const str = \"e\"\n");
+        // The file and the link are one module: `greet.hi` too, when the link leads there.
+        t.write(
+            "app/src/main.chz",
+            &format!("import {import} as one\nimport greet.hi as two\nprint(one.X, two.X)\n"),
+        );
+        symlink(to, t.join("app").join(link)).unwrap();
+        let ran = chezzi(&t.join("app"), &["run"]);
+        assert!(ran.status.success(), "{shape}: {ran:?}");
+        let program = built(&t, "app", &["build"], "app", &["app"]);
+        assert_eq!(prints(&program, &[]), text(&ran.stdout), "{shape}");
+    }
+}
+
+#[test]
+fn a_linked_entry_file_is_packed() {
+    let t = TmpDir::new();
+    // The imports of the file start where the link is, not where the file is.
+    t.write("real/app.chz", "import side\nprint(side.X)\n");
+    t.write("here/side.chz", "X: const str = \"here\"\n");
+    symlink("../real/app.chz", t.join("here/app.chz")).unwrap();
+    symlink("here", t.join("dir")).unwrap();
+    for (from, file) in [
+        ("here", "app.chz"),
+        (".", "here/app.chz"),
+        (".", "dir/app.chz"),
+    ] {
+        let ran = chezzi(&t.join(from), &["run", file]);
+        assert_eq!(text(&ran.stdout), "here\n", "{file}: {ran:?}");
+        let program = built(&t, from, &["build", file, "-o", "out"], "out", &[]);
+        assert_eq!(prints(&program, &[]), "here\n", "{file}");
+    }
+}
+
+/// The directories between the project root and the entry file may be links.
+#[test]
+fn an_entry_file_in_a_linked_directory_is_packed() {
+    for args in [&[][..], &["src/main.chz"]] {
+        let t = TmpDir::new();
+        t.write(
+            "p/chezzi.toml",
+            "[project]\nname = \"p\"\nentrypoint = \"src.main\"\n",
+        );
+        t.write("code/main.chz", "import src.side\nprint(side.X)\n");
+        t.write("code/side.chz", "X: const str = \"linked\"\n");
+        symlink("../code", t.join("p/src")).unwrap();
+        let ran = chezzi(&t.join("p"), &[&["run"], args].concat());
+        assert_eq!(text(&ran.stdout), "linked\n", "{args:?}: {ran:?}");
+        let build = [&["build", "-o", "out"], args].concat();
+        let program = built(&t, "p", &build, "out", &["p", "code"]);
+        assert_eq!(prints(&program, &[]), "linked\n", "{args:?}");
+    }
+}
+
+/// The path of a linked entry file may have a `..` below the project root.
+#[test]
+fn a_linked_entry_file_is_found_from_a_directory_below() {
+    let t = TmpDir::new();
+    t.write("p/chezzi.toml", "[project]\nname = \"p\"\n");
+    t.write("p/src/tests/x", "");
+    t.write("shared.chz", "print(\"ok\")\n");
+    symlink("../../shared.chz", t.join("p/src/main.chz")).unwrap();
+    for (from, file) in [
+        ("p/src/tests", "../main.chz"),
+        ("p", "src/tests/../main.chz"),
+    ] {
+        let program = built(&t, from, &["build", file, "-o", "out"], "out", &[]);
+        assert_eq!(prints(&program, &[]), "ok\n", "{file}");
+    }
+}
+
+/// A file that holds a built program is not one: `tar` keeps a program whole and aligned.
+#[test]
+fn an_archive_of_a_program_is_not_replaced() {
+    let t = TmpDir::new();
+    t.write("a.chz", "print(1)\n");
+    assert!(chezzi(&t.0, &["build", "a.chz"]).status.success());
+    let archive = [vec![b'x'; 512], std::fs::read(t.join("a")).unwrap()].concat();
+    std::fs::write(t.join("a.tar"), &archive).unwrap();
+    assert!(
+        fails(&t.0, &["build", "a.chz", "-o", "a.tar"])
+            .starts_with("chezzi build: a.tar exists and is no built program")
+    );
+    assert!(std::fs::read(t.join("a.tar")).unwrap() == archive);
+}
+
+/// A damaged program says "build it again", so a build must replace it.
+#[test]
+fn a_damaged_older_build_is_replaced() {
+    let t = TmpDir::new();
+    t.write("a.chz", "print(1)\n");
+    assert!(chezzi(&t.0, &["build", "a.chz"]).status.success());
+    let whole = std::fs::read(t.join("a")).unwrap();
+    for keep in [whole.len() - 1, whole.len() - 30, whole.len() - 1000] {
+        put_program(&t.join("a"), &whole[..keep]);
+        let out = chezzi(&t.0, &["build", "a.chz"]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(prints(&t.join("a"), &[]), "1\n");
+    }
+    std::fs::set_permissions(t.join("a"), std::fs::Permissions::from_mode(0o111)).unwrap();
+    // Root may read each file.
+    if std::fs::File::open(t.join("a")).is_err() {
+        assert_eq!(
+            fails(&t.0, &["build", "a.chz"]),
+            "chezzi build: cannot read a: Permission denied (os error 13)\n"
+        );
+    }
+}
+
+/// An open of a named pipe waits for a writer: the build must not try it.
+#[test]
+fn a_named_pipe_is_not_replaced() {
+    let t = TmpDir::new();
+    t.write("a.chz", "print(1)\n");
+    assert!(
+        Command::new("mkfifo")
+            .arg(t.join("p"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let child = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+        .args(["build", "a.chz", "-o", "p"])
+        .current_dir(&t.0)
+        .env_remove("CHEZZI_STD")
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (status, _, err) = end_within(child, Duration::from_secs(30));
+    assert_eq!(status.and_then(|s| s.code()), Some(1), "{err}");
+    assert!(
+        err.starts_with("chezzi build: p exists and is no built program"),
+        "{err}"
+    );
+}
+
 #[test]
 fn only_an_older_build_is_replaced() {
     let t = TmpDir::new();
@@ -225,7 +400,7 @@ fn a_damaged_program_says_so() {
     let at = bytes.len() - 24;
     for byte in at..at + 8 {
         bytes[byte] ^= 0x55;
-        std::fs::write(t.join("a"), &bytes).unwrap();
+        put_program(&t.join("a"), &bytes);
         let out = run(&t.join("a"), &[]);
         assert_eq!(out.status.code(), Some(1), "{out:?}");
         assert_eq!(
@@ -258,10 +433,10 @@ fn a_built_program_never_acts_as_chezzi() {
     let damaged = "a: this program is damaged; build it again\n";
     // The mark is gone; the end is cut off; all of the program is cut off, as `strip` does.
     for keep in [whole.len() - 1, whole.len() - 30, whole.len() - 1000] {
-        std::fs::write(&program, &whole[..keep]).unwrap();
+        put_program(&program, &whole[..keep]);
         says(damaged);
     }
-    std::fs::write(&program, &whole).unwrap();
+    put_program(&program, &whole);
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o111)).unwrap();
     // Root may read each file.
     if std::fs::File::open(&program).is_err() {

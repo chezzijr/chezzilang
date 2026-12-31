@@ -603,6 +603,7 @@ fn deep_chain_builder(root: PathBuf, max_depth: usize) -> Builder {
         file_seq: std::cell::Cell::new(STD_FILE_IDS),
         prelude_named: std::cell::Cell::new(PreludeUse::default()),
         words: std::cell::RefCell::new(HashMap::new()),
+        sources: Sources::default(),
     }
 }
 
@@ -1033,7 +1034,9 @@ fn a_bundle_has_made_up_paths_and_survives_its_bytes() {
     let (app, packages) = packed_project(&t);
     let entry = app.join("src/main.chz");
     let graph = build_graph_with_root_and_packages(&entry, app, packages).unwrap();
-    let bundle = Bundle::of(&graph, "the checked text", Some("main")).unwrap();
+    // The text that the graph has read is packed, not the one that the file has now.
+    t.write("app/src/shapes/circle.chz", "saved during the build");
+    let bundle = Bundle::of(&graph, Some("main")).unwrap();
 
     assert_eq!(bundle.entry, Path::new("src/main.chz"));
     let roots: Vec<_> = bundle
@@ -1053,7 +1056,7 @@ fn a_bundle_has_made_up_paths_and_survives_its_bytes() {
         "src/shapes/circle.chz",
         "greet@1/hello.chz",
         "low@2/hello.chz",
-        "the checked text",
+        "import std.math",
     ] {
         assert!(text.contains(want), "{want} in {text:?}");
     }
@@ -1061,6 +1064,7 @@ fn a_bundle_has_made_up_paths_and_survives_its_bytes() {
         !text.contains(t.0.to_str().unwrap()),
         "a path of this machine: {text:?}"
     );
+    assert!(!text.contains("saved during the build"), "{text:?}");
 
     let bytes = bundle.to_bytes();
     assert_eq!(Bundle::from_bytes(&bytes).as_ref(), Some(&bundle));
@@ -1085,7 +1089,7 @@ fn a_module_that_a_bundle_cannot_hold_is_an_error() {
     let build = |packages: &PackageSet| {
         let graph =
             build_graph_with_root_and_packages(&entry, app.clone(), packages.clone()).unwrap();
-        Bundle::of(&graph, "", None).unwrap_err()
+        Bundle::of(&graph, None).unwrap_err()
     };
     packages.packages[1].libraries = vec![("g".to_string(), PathBuf::from("/x/libg.so"))];
     assert_eq!(
@@ -1095,10 +1099,10 @@ fn a_module_that_a_bundle_cannot_hold_is_an_error() {
     packages.packages[1].libraries.clear();
     #[cfg(unix)]
     {
+        // `low` is a dependency: `chezzi run` reads its linked file as one of the project.
         t.write("other.chz", "");
-        std::fs::remove_file(t.join("app/src/shapes/circle.chz")).unwrap();
-        std::os::unix::fs::symlink(t.join("other.chz"), t.join("app/src/shapes/circle.chz"))
-            .unwrap();
+        std::fs::remove_file(t.join("low/hello.chz")).unwrap();
+        std::os::unix::fs::symlink(t.join("other.chz"), t.join("low/hello.chz")).unwrap();
         let err = build(&packages);
         assert!(err.contains("other.chz is outside of its package"), "{err}");
     }

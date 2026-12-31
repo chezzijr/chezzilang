@@ -616,14 +616,12 @@ fn build_program(args: &[String]) -> Result<Option<String>, String> {
         (None, None) => stem_of(std::path::Path::new(&path)),
     };
     let out = std::path::Path::new(&out);
-    if let Some(why) = chezzi::build::refuse_target(out) {
-        return Err(why);
-    }
+    chezzi::build::check_target(out)?;
     let checked = checked_program("build", &path, entry_fn.as_deref(), root.as_deref(), false);
-    let Some((graph, source)) = checked else {
+    let Some((graph, _)) = checked else {
         return Ok(None);
     };
-    let bundle = resolver::Bundle::of(&graph, &source, entry_fn.as_deref())?;
+    let bundle = resolver::Bundle::of(&graph, entry_fn.as_deref())?;
     let size = chezzi::build::write(bundle, out)?;
     let mb = size as f64 / 1e6;
     Ok(Some(format!("built {} ({mb:.1} MB)", out.display())))

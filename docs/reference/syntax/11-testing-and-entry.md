@@ -192,10 +192,13 @@ The file holds `chezzi` and the source of the program: its modules, its dependen
 machine without `chezzi` and without the source.
 
 - The name is `-o`, else `[project] name`, else the name of the directory; for `chezzi build app.chz` it is `app`. The file
-  goes in the current directory. An older build of that name is replaced; any other file or directory is an error.
+  goes in the current directory. An older build of that name is replaced, also a damaged one; any other file or directory is an
+  error.
 - The program is checked first, as `chezzi check` does. An error writes no file.
 - Every argument goes to the program (`os.args()`), also `--threads=4` and `--`. `CHEZZI_THREADS` sets the worker threads.
   `CHEZZI_STD` is not read.
+- A link to a file or a directory is followed, as `chezzi run` does. One case is an error: a dependency with a link to a file
+  outside of it.
 - A trace names the files from the project root (`src/main.chz`). A file of a dependency starts with its alias and a
   number: `greet@1/hello.chz`.
 

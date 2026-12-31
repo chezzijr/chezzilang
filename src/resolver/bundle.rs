@@ -9,7 +9,7 @@
 //! `<alias>@<number>`, so two packages never mix.
 
 use super::{ModuleGraph, Package, PackageSet};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -17,11 +17,31 @@ use std::sync::OnceLock;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bundle {
     files: BTreeMap<PathBuf, String>,
+    /// Another path of a file -> its path in `files`.
+    links: BTreeMap<PathBuf, PathBuf>,
     pub packages: PackageSet,
     /// The entry module, one of `files`.
     pub entry: PathBuf,
     /// The function to call after the top level of the entry module.
     pub entry_fn: Option<String>,
+}
+
+/// The user files of a graph as the resolver read them.
+#[derive(Debug, Clone, Default)]
+pub struct Sources {
+    /// The text of each module, by its path without links.
+    pub(super) texts: HashMap<PathBuf, String>,
+    /// A path that the program asked for and that is a link -> the path without links.
+    links: BTreeMap<PathBuf, PathBuf>,
+}
+
+impl Sources {
+    /// The program asked for the file `asked`, which is `found`.
+    pub(super) fn note(&mut self, asked: PathBuf, found: &Path) {
+        if asked != found {
+            self.links.insert(asked, found.to_path_buf());
+        }
+    }
 }
 
 static INSTALLED: OnceLock<Bundle> = OnceLock::new();
@@ -34,9 +54,15 @@ pub(super) fn installed() -> Option<&'static Bundle> {
 /// Is there a source file at `path`?
 pub(super) fn is_file(path: &Path) -> bool {
     match installed() {
-        Some(bundle) => bundle.files.contains_key(path),
+        Some(bundle) => bundle.files.contains_key(path) || bundle.links.contains_key(path),
         None => path.is_file(),
     }
+}
+
+/// `path` without links, in the installed bundle.
+pub(super) fn follow(path: PathBuf) -> PathBuf {
+    let target = installed().and_then(|bundle| bundle.links.get(&path));
+    target.cloned().unwrap_or(path)
 }
 
 /// The text of the source file at `path`.
@@ -55,17 +81,15 @@ pub(super) fn read(path: &Path) -> std::io::Result<String> {
 const HEAD: &[u8] = b"chezzi bundle 1\n";
 
 impl Bundle {
-    /// The program of the checked `graph`. `entry_source` is the text of the entry module that was checked;
-    /// every other module is read from the disk again.
-    pub fn of(
-        graph: &ModuleGraph,
-        entry_source: &str,
-        entry_fn: Option<&str>,
-    ) -> Result<Bundle, String> {
+    /// The program of the checked `graph`, with the texts that were checked.
+    pub fn of(graph: &ModuleGraph, entry_fn: Option<&str>) -> Result<Bundle, String> {
         let old = &graph.packages;
         let roots: Vec<PathBuf> = (0..old.packages.len()).map(|i| new_root(old, i)).collect();
         let index = |root: &Path| old.packages.iter().position(|p| p.root == root);
-        let new_of = |root: &Path| index(root).map(|i| roots[i].clone());
+        let new_of = |root: &Path| {
+            let index = index(root).expect("a package and its dependencies are in the set");
+            &roots[index]
+        };
         let packages = PackageSet {
             packages: old
                 .packages
@@ -76,14 +100,21 @@ impl Bundle {
                     deps: package
                         .deps
                         .iter()
-                        .filter_map(|(alias, dep)| Some((alias.clone(), new_of(dep)?)))
+                        .map(|(alias, dep)| (alias.clone(), new_of(dep).clone()))
                         .collect(),
                     libraries: Vec::new(),
                 })
                 .collect(),
         };
+        // The path in the bundle, when `path` is in its package and stays in that one.
+        let place = |path: &Path| {
+            let package = old.of(path);
+            let new = new_of(&package.root).join(path.strip_prefix(&package.root).ok()?);
+            (packages.of(&new).root == *new_of(&package.root)).then_some(new)
+        };
+        let Sources { texts, links } = &graph.sources;
+        let mut places = HashMap::new();
         let mut files = BTreeMap::new();
-        let mut entry = None;
         for module in graph.modules.iter().filter(|m| !m.is_std()) {
             let path = &module.id.0;
             let package = old.of(path);
@@ -94,35 +125,37 @@ impl Bundle {
                     file.display()
                 ));
             }
-            let new = path
-                .strip_prefix(&package.root)
-                .ok()
-                .zip(new_of(&package.root))
-                .map(|(rel, root)| root.join(rel))
-                .filter(|new| Some(&packages.of(new).root) == new_of(&package.root).as_ref())
-                .ok_or_else(|| {
-                    format!(
-                        "{} is outside of its package {} (is it a link?)",
-                        path.display(),
-                        package.root.display()
-                    )
-                })?;
+            // A file outside is read through a link: it gets the path of the link.
+            let link = || {
+                let mut links = links.iter().filter(|(_, target)| *target == path);
+                links
+                    .find_map(|(link, _)| place(link).filter(|_| old.of(link).root == package.root))
+            };
+            let new = place(path).or_else(link).ok_or_else(|| {
+                format!(
+                    "{} is outside of its package {} (is it a link?)",
+                    path.display(),
+                    package.root.display()
+                )
+            })?;
             if new.to_str().is_none() {
                 return Err(format!("the path {} is not valid UTF-8", path.display()));
             }
-            let is_entry = *path == graph.entry.0;
-            let text = if is_entry {
-                entry = Some(new.clone());
-                entry_source.to_string()
-            } else {
-                read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?
-            };
-            files.insert(new, text);
+            files.insert(new.clone(), texts[path].clone());
+            places.insert(path, new);
         }
+        let entry = places.get(&graph.entry.0);
+        let entry = entry.ok_or("a file of std cannot be built")?.clone();
+        let links = links
+            .iter()
+            .filter_map(|(link, target)| Some((place(link)?, places.get(target)?.clone())))
+            .filter(|(link, target)| link != target && link.to_str().is_some())
+            .collect();
         Ok(Bundle {
             files,
+            links,
             packages,
-            entry: entry.ok_or("a file of std cannot be built")?,
+            entry,
             entry_fn: entry_fn.map(str::to_string),
         })
     }
@@ -140,6 +173,11 @@ impl Bundle {
         for (path, text) in &self.files {
             put_path(&mut out, path);
             put_text(&mut out, text);
+        }
+        put_len(&mut out, self.links.len());
+        for (link, target) in &self.links {
+            put_path(&mut out, link);
+            put_path(&mut out, target);
         }
         put_len(&mut out, self.packages.packages.len());
         for package in &self.packages.packages {
@@ -163,6 +201,10 @@ impl Bundle {
         for _ in 0..take_len(rest)? {
             files.insert(take_path(rest)?, take_text(rest)?);
         }
+        let mut links = BTreeMap::new();
+        for _ in 0..take_len(rest)? {
+            links.insert(take_path(rest)?, take_path(rest)?);
+        }
         let mut packages = Vec::new();
         for _ in 0..take_len(rest)? {
             let mut package = Package::single(take_path(rest)?);
@@ -174,6 +216,7 @@ impl Bundle {
         let whole = rest.is_empty() && !packages.is_empty() && files.contains_key(&entry);
         whole.then_some(Bundle {
             files,
+            links,
             packages: PackageSet { packages },
             entry,
             entry_fn,
@@ -193,7 +236,8 @@ fn new_root(set: &PackageSet, index: usize) -> PathBuf {
     match index {
         0 => PathBuf::new(),
         _ => {
-            let alias = alias_of(set, &set.packages[index].root).unwrap_or_default();
+            let alias = alias_of(set, &set.packages[index].root)
+                .expect("a package besides the first one is a dependency");
             PathBuf::from(format!("{alias}@{index}"))
         }
     }

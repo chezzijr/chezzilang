@@ -1823,6 +1823,7 @@ mod tests {
             spelled_members: None,
             words: std::collections::HashMap::new(),
             packages: crate::resolver::PackageSet::default(),
+            sources: crate::resolver::Sources::default(),
             modules: vec![LoadedModule {
                 id,
                 dotted: vec![],
@@ -1846,6 +1847,7 @@ mod tests {
             spelled_members: None,
             words: std::collections::HashMap::new(),
             packages: crate::resolver::PackageSet::default(),
+            sources: crate::resolver::Sources::default(),
             modules: vec![LoadedModule {
                 id,
                 dotted: vec![],

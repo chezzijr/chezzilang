@@ -86,8 +86,7 @@ pub fn graph_of(bundle: &'static Bundle) -> Result<ModuleGraph, ResolveError> {
 }
 
 /// Write the program `bundle` to `out`, and give the size of the file. The bundle becomes the program of this
-/// process: it is resolved, checked and compiled as the built program does it, so a file that it lacks is
-/// found here.
+/// process: it is resolved and compiled as the built program does it, so a file that it lacks is found here.
 pub fn write(bundle: Bundle, out: &Path) -> Result<usize, String> {
     let program = bundle.to_bytes();
     let lost = |why: String| format!("the packed program does not load: {why}");
@@ -104,21 +103,29 @@ pub fn write(bundle: Bundle, out: &Path) -> Result<usize, String> {
     Ok(bytes.len())
 }
 
-/// Why `out` cannot be the name of the program, if so. Only an older build is replaced: `-o app.chz` must not
-/// destroy a source file.
-pub fn refuse_target(out: &Path) -> Option<String> {
+/// An error when `out` cannot be the name of the program. Only an older build is replaced, also a damaged one:
+/// `-o app.chz` must not destroy a source file.
+pub fn check_target(out: &Path) -> Result<(), String> {
+    let shown = out.display();
     if out.is_dir() {
-        return Some(format!(
-            "{} is a directory; name the program with -o",
-            out.display()
-        ));
+        return Err(format!("{shown} is a directory; name the program with -o"));
     }
-    (out.symlink_metadata().is_ok() && !matches!(tail_of(out), Ok(Some(_)))).then(|| {
-        format!(
-            "{} exists and is no built program; remove it, or name the program with -o",
-            out.display()
-        )
-    })
+    if out.symlink_metadata().is_err() {
+        return Ok(());
+    }
+    // An open of a named pipe would wait for its other end.
+    if out.is_file() {
+        let bytes = std::fs::read(out).map_err(|e| format!("cannot read {shown}: {e}"))?;
+        let mut built = kind();
+        built[63] = 1;
+        // An archive that holds a built program has the same bytes in it, but it is no executable.
+        if bytes.starts_with(b"\x7fELF") && bytes.as_chunks::<64>().0.contains(&built) {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "{shown} exists and is no built program; remove it, or name the program with -o"
+    ))
 }
 
 /// Write `bytes` to an executable file at `out`. An older one stays until the new one is complete.
