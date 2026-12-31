@@ -334,6 +334,59 @@ main()
     }
 }
 
+/// The client learns nothing of a fault; the one who runs the server does. The path comes from the client,
+/// so its control characters are escaped.
+#[test]
+fn an_http_server_writes_a_handler_fault_to_stderr() {
+    let src = r#"
+import std.http
+import std.io
+import std.net
+import std.signal
+
+fn answer(q: http.Request) -> http.Response {
+    xs: List[int] = []
+    if q.path != "/ok" { print(xs[3]) }
+    return http.text(200, "fine")
+}
+
+fn main() {
+    l := net.listen("127.0.0.1:0").unwrap()
+    ch := signal.notify([signal.TERM])
+    spawn {
+        _ := ch.recv()
+        l.close()
+    }
+    print(l.addr().unwrap())
+    io.flush()
+    http.serve(l, answer).unwrap()
+}
+main()
+"#;
+    let mut p = start(src, "4");
+    let mut addr = String::new();
+    p.out.read_line(&mut addr).unwrap();
+    let mut c = std::net::TcpStream::connect(addr.trim()).unwrap();
+    c.write_all(b"GET /a\x1b[31m HTTP/1.1\r\nHost: a\r\n\r\n")
+        .unwrap();
+    c.write_all(b"GET /ok HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let mut answers = String::new();
+    c.read_to_string(&mut answers).unwrap();
+    p.signal(libc::SIGTERM);
+    let (_, err, status) = p.end();
+    assert_eq!(status.code(), Some(0), "{err}");
+    assert!(answers.starts_with("HTTP/1.1 500 "), "{answers}");
+    assert!(
+        answers.contains("\r\n\r\nInternal Server ErrorHTTP/1.1 200 "),
+        "{answers}"
+    );
+    assert_eq!(
+        err,
+        "http: GET \"/a\\u001b[31m\" failed: index 3 out of bounds (len 0)\n"
+    );
+}
+
 /// `exec` drops a handler and keeps an ignored signal, as in Go: a child of a program that waits for
 /// USR1 dies of it, a child of a program that ignores HUP does not.
 #[test]

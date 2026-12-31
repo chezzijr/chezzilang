@@ -253,7 +253,7 @@ fn _explode(q: http.Request) -> http.Response {
     return http.text(200, "unreachable {xs[3]}")
 }
 
-test "a handler fault is a 500 with the message" {
+test "a handler fault is a 500 that says nothing of it" {
     l := _listen()
     addr := _addr(l)
     done := Channel[bool](1)
@@ -266,7 +266,8 @@ test "a handler fault is a 500 with the message" {
             resp := _roundtrip(addr, [b"GET /boom HTTP/1.1\r\nHost: x\r\n\r\n"])
             head, body := _split_response(resp)
             assert head.decode_lossy().starts_with("HTTP/1.1 500 "), head.decode_lossy()
-            assert body.decode_lossy().contains("out of bounds"), body.decode_lossy()
+            assert body == b"Internal Server Error", body.decode_lossy()
+            assert not ("out of bounds" in head.decode_lossy()), head.decode_lossy()
             l.close()
         }
     }

@@ -8,7 +8,8 @@
 # (`Transfer-Encoding: chunked`) is put together before the handler runs.
 #
 # The handler always returns a `Response`: the serve loop runs the call under `recover` and
-# answers a fault with a `500` whose body carries the fault text. A malformed request is a `400`
+# answers a fault with a plain `500`. The fault text goes to stderr, never to the client:
+# `http: GET "/items" failed: index 3 out of bounds (len 0)`. A malformed request is a `400`
 # before the handler runs, and ends the connection.
 #
 # `stream` answers with an `io.Reader`, of any length: each piece is sent as soon as the reader gives it.
@@ -476,7 +477,11 @@ fn _answer(handler: fn(Request) -> Response, req: Request) -> Response {
     }
     match rec {
         ?_ {}
-        !e { resp = text(500, "handler failed: " + e.error()) }
+        !e {
+            # The path comes from the client: `escape` keeps its control characters out of the log.
+            io.eprint("http: {req.method} {std_json.escape(req.path)} failed: {e.error()}")
+            resp = text(500, "Internal Server Error")
+        }
     }
     return resp
 }
