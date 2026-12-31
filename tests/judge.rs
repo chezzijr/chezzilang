@@ -3,6 +3,8 @@
 
 use std::process::Command;
 
+use crate::support::tmp_dir::TmpDir;
+
 #[test]
 fn judge_run_type_checks() {
     let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
@@ -87,22 +89,24 @@ fn judge_samples_pass() {
 /// The harness must test the binary cargo just built. With another `CARGO_TARGET_DIR` its default
 /// `./target/release/chezzi` is a stale, unrelated binary - and in a fresh worktree it is
 /// absent entirely. A non-zero exit and the string `exit 127` are therefore
-/// facts BOTH branches produce, so neither can falsify this. The falsifying evidence is the
-/// PATH: `judge_case` builds its FAULT detail as `exit {r.code}: {first_line(r.stderr)}`
-/// and `main` prints that detail to stdout, so a harness that read CHEZZI_BIN names
-/// `/nonexistent/chezzi` there, while one that ignored it names `./target/release/chezzi`
-/// or passes at exit 0.
+/// facts BOTH branches produce, so neither can falsify this. The falsifying evidence is a
+/// MARKER that only the stand-in binary prints: `judge_case` builds its FAULT detail as
+/// `exit {r.code}: {first_line(r.stderr)}` and `main` prints that detail to stdout. A missing
+/// binary cannot be the evidence: not every `timeout` names the path it failed to run (the one of
+/// Ubuntu 26.04 does not).
 #[test]
 fn judge_harness_honours_chezzi_bin() {
+    let dir = TmpDir::new();
+    let stand_in = dir.write("stand_in.sh", "echo stand-in-ran >&2\nexit 3\n");
     let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
         .args(["run", "judge/run.chz", "--samples-only", "weird_algorithm"])
-        .env("CHEZZI_BIN", "/nonexistent/chezzi")
+        .env("CHEZZI_BIN", format!("sh {}", stand_in.display()))
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
         .expect("run chezzi run judge/run.chz");
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        !out.status.success() && stdout.contains("/nonexistent/chezzi"),
+        !out.status.success() && stdout.contains("exit 3: stand-in-ran"),
         "CHEZZI_BIN was ignored - the harness ran some other binary:\n{stdout}"
     );
 }
