@@ -143,15 +143,15 @@ fn _all_digits(s: str) -> bool {
     return true
 }
 
-# RFC 9110 `token`: the only characters a header name may hold.
+# RFC 9110 `token`: the only characters a header name or a transfer coding may hold.
 TOKEN_PUNCT: const str = "!#$%&'*+-.^_`|~"
 
-fn _header_name(s: str) -> bool {
+fn _token(s: str) -> bool {
     if s == "" {
         return false
     }
     for c in s.chars() {
-        alpha := c >= "a" and c <= "z"
+        alpha := (c >= "a" and c <= "z") or (c >= "A" and c <= "Z")
         digit := c >= "0" and c <= "9"
         if not alpha and not digit and not (c in TOKEN_PUNCT) {
             return false
@@ -207,10 +207,11 @@ fn _parse_head(text: str) -> Request! {
         if raw != raw.trim() {
             return !"whitespace before ':' in a header name"
         }
-        name := raw.lower()
-        if not _header_name(name) {
+        # Before `lower`, which turns the Kelvin sign into a `k`: `Coo\u{212a}ie` is not `cookie`.
+        if not _token(raw) {
             return !"malformed header name"
         }
+        name := raw.lower()
         value := line[c + 1..line.len()].strip(?_BLANKS)
         # RFC 9112 §6.3: two DIFFERING `Content-Length` fields must be rejected (a proxy may read one
         # and this server the other). Equal duplicates are one value.
@@ -227,8 +228,9 @@ fn _parse_head(text: str) -> Request! {
     te := headers.all("transfer-encoding")
     if te.len() > 0 {
         if te.len() > 1 { return !"conflicting transfer-encoding" }
-        if te[0].lower() != "identity" {
-            if te[0].lower() != "chunked" or version == "HTTP/1.0" {
+        coding := if _token(te[0]): te[0].lower() else: ""
+        if coding != "identity" {
+            if coding != "chunked" or version == "HTTP/1.0" {
                 return !("unsupported transfer-encoding '" + te[0] + "'")
             }
             if "content-length" in headers { return !"content-length beside transfer-encoding" }
@@ -409,7 +411,7 @@ fn _send(c: _Conn, resp: Response, method: str, version: str, stay: bool) -> boo
     if streams and version == "HTTP/1.0" { stays = false }
     out := ["HTTP/1.1 {resp.status} {_status.reason(resp.status)}\r\n"]
     for name, v in resp.headers {
-        if name in ["content-length", "connection", "transfer-encoding"] or not _header_name(name) {
+        if name in ["content-length", "connection", "transfer-encoding"] or not _token(name) {
             continue
         }
         # A handler may echo untrusted text into a header; a CR/LF in it would SPLIT the response

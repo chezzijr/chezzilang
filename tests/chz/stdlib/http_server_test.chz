@@ -575,6 +575,9 @@ test "a line break or a control character hides no header" {
             "Transfer-Encoding: \nchunked\r\n\r\n0\r\n\r\n": "a control character in the request head",
             "Transfer-Encoding: \u{b}chunked\r\n\r\n0\r\n\r\n": "unsupported transfer-encoding '\u{b}chunked'",
             "Transfer-Encoding: chunked\u{a0}\r\n\r\n0\r\n\r\n": "unsupported transfer-encoding 'chunked\u{a0}'",
+            # `lower` turns the Kelvin sign into a `k`.
+            "Transfer-Encoding: chun\u{212a}ed\r\n\r\n0\r\n\r\n": "unsupported transfer-encoding 'chun\u{212a}ed'",
+            "Coo\u{212a}ie: a\r\n\r\n": "malformed header name",
             "Content-Length: 3\u{a0}\r\n\r\nabc": "invalid content-length '3\u{a0}'",
             te + "1\n\r\na\r\n0\r\n\r\n": "malformed chunk size",
             te + "1;\nxx\r\na\r\n0\r\n\r\n": "malformed chunk size",
