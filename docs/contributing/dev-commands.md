@@ -35,7 +35,7 @@ cargo test --lib checker::       # scope to the area you're editing → seconds 
 cargo test --features lsp --test lsp_smoke   # the feature-gated LSP server smoke test (off the default build)
 # Local shortcut: `.cargo/config.toml` (git-excluded) aliases these as `cargo tfast` / `tfull` / `tlsp`.
 cargo test --lib conformance   # execute docs/reference/grammar.bnf, differential-test vs the parser
-cargo clippy -- -D warnings   # lint (must be clean before commit)
+cargo clippy --all-targets -- -D warnings   # lint, tests included, as CI does (must be clean before commit)
 cargo run -- help        # CLI usage
 cargo run -- version     # print the toolchain version (also --version / -V)
 

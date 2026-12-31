@@ -68,7 +68,7 @@ cargo test -p chezzi-syntax      # one crate's tests: chezzi-syntax (lexer, ast,
 cargo test -p chezzi-front       #   chezzi-base, chezzi-front (resolver, desugar, checker, compiler),
 cargo test -p chezzi-vm          #   chezzi-vm; the root `chezzi` crate holds the CLI, `run`, the editor
 cargo test --lib conformance     # execute docs/reference/grammar.bnf, differential-test vs the parser
-cargo clippy -- -D warnings      # lint (must be clean before commit)
+cargo clippy --all-targets -- -D warnings   # lint, tests included, as CI does (must be clean before commit)
 cargo run -- check examples/hello.chz   # type-check only; also: run <file>, test <file|dir>
 ```
 
