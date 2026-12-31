@@ -226,12 +226,12 @@ fn fuzz_no_panics_seeds_0_2000() {
 /// the problem, not silently score the range as "0 findings". Mirrors
 /// `tests/difftest.rs::fuzz_range_aborts_on_harness_error` (W7-34/W7-35).
 /// The gate must refuse to pass over ZERO checked inputs (W7-38) — mirrors
-/// `tests/difftest.rs::fuzz_range_refuses_to_pass_over_zero_comparisons`. A 1 ms timeout no real
-/// `chezzi check` can beat forces every seed to `Timeout`.
+/// `tests/difftest.rs::fuzz_range_refuses_to_pass_over_zero_comparisons`. `yes` never ends, so
+/// every seed comes back `Timeout`; a fast `chezzi check` can end inside any timeout.
 #[test]
 #[should_panic(expected = "checked 0 of")]
 fn fuzz_range_refuses_to_pass_over_zero_checks() {
-    let mut cfg = config();
+    let mut cfg = Config::new("yes");
     cfg.timeout = Duration::from_millis(1);
     fuzz_range_cfg(&cfg, &panicfuzz::load_corpus(), 0, 2);
 }
