@@ -334,8 +334,8 @@ main()
     }
 }
 
-/// The client learns nothing of a fault; the one who runs the server does. The path comes from the client,
-/// so its control characters are escaped.
+/// The client learns nothing of a fault; the one who runs the server does. The path and a text in the fault
+/// can come from the client: they must not start a new line or reach the terminal as control characters.
 #[test]
 fn an_http_server_writes_a_handler_fault_to_stderr() {
     let src = r#"
@@ -346,6 +346,7 @@ import std.signal
 
 fn answer(q: http.Request) -> http.Response {
     xs: List[int] = []
+    if q.path == "/say" { panic("it's " + q.body.decode_lossy()) }
     if q.path != "/ok" { print(xs[3]) }
     return http.text(200, "fine")
 }
@@ -367,8 +368,12 @@ main()
     let mut addr = String::new();
     p.out.read_line(&mut addr).unwrap();
     let mut c = std::net::TcpStream::connect(addr.trim()).unwrap();
-    c.write_all(b"GET /a\x1b[31m HTTP/1.1\r\nHost: a\r\n\r\n")
+    c.write_all("GET /a\x1b[31m\u{9b}\u{202e}\x7f HTTP/1.1\r\nHost: a\r\n\r\n".as_bytes())
         .unwrap();
+    c.write_all(
+        b"POST /say HTTP/1.1\r\nHost: a\r\nContent-Length: 18\r\n\r\nx\nhttp: GET / \x1b[2J",
+    )
+    .unwrap();
     c.write_all(b"GET /ok HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
         .unwrap();
     let mut answers = String::new();
@@ -383,7 +388,8 @@ main()
     );
     assert_eq!(
         err,
-        "http: GET \"/a\\u001b[31m\" failed: index 3 out of bounds (len 0)\n"
+        "http: GET /a\\x1b[31m\\x9b\\u202e\\x7f failed: index 3 out of bounds (len 0)\n\
+         http: POST /say failed: it's x\\nhttp: GET / \\x1b[2J\n"
     );
 }
 
