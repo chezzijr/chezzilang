@@ -100,14 +100,9 @@ impl Checker {
         self.module_sigs.get(self.imported_modules.get(mname)?)
     }
 
-    /// [`Self::whole_import_fix`] for the module that this module imports as `mname`.
-    pub(super) fn imported_by(&self, mname: &str, name: &str) -> Option<String> {
-        self.whole_import_fix(self.imported_modules.get(mname)?, name)
-    }
-
     /// When the module `home` imports a module as `name`: the end of the message that says so, with
     /// the import that this module writes to get it, if it can.
-    pub(super) fn whole_import_fix(&self, home: &ModuleId, name: &str) -> Option<String> {
+    fn whole_import_fix(&self, home: &ModuleId, name: &str) -> Option<String> {
         let import = self.module_sigs.get(home)?.modules.get(name)?;
         let reader = self.current_module_id.as_ref()?;
         let path = crate::resolver::path_for(
@@ -143,23 +138,30 @@ impl Checker {
         true
     }
 
-    /// Report that `module` has no member `name`. `imported` is [`Self::whole_import_fix`].
+    /// Report that `module` has no member `name`. `home` is the module that `module` names here.
     pub(super) fn no_member_error(
         &mut self,
         span: Span,
         module: &str,
-        imported: Option<String>,
+        home: Option<&ModuleId>,
         name: &str,
         candidates: &[String],
     ) {
-        if let Some(fix) = imported {
+        if let Some(fix) = home.and_then(|home| self.whole_import_fix(home, name)) {
             let message =
                 format!("'{name}' is a module that '{module}' imports, not a member of it{fix}");
             return self.error(span, message);
         }
+        let reader = self.current_module_id.as_ref();
+        let below = home.zip(reader).and_then(|(home, reader)| {
+            crate::resolver::module_below(&self.packages, &reader.0, &home.0, name)
+        });
+        let fix = below.map_or(String::new(), |path| {
+            format!("; it is a module of its own: write `import {path}` and use `{name}`")
+        });
         self.error_help(
             span,
-            format!("module '{module}' has no member '{name}'"),
+            format!("module '{module}' has no member '{name}'{fix}"),
             suggest::did_you_mean(name, candidates),
         );
     }
@@ -843,8 +845,8 @@ impl Checker {
                         }
                         let candidates = Self::sig_member_names(sig);
                         let module = module_label(&imp.import);
-                        let imported = this.whole_import_fix(&imp.target, member);
-                        this.no_member_error(*name_span, &module, imported, member, &candidates);
+                        let home = Some(&imp.target);
+                        this.no_member_error(*name_span, &module, home, member, &candidates);
                     };
                     if !holds {
                         if sig.types.contains(member) {

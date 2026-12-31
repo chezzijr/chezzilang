@@ -396,8 +396,8 @@ impl Checker {
                     return Ty::Unknown;
                 }
                 let names = self.module_member_names(mname);
-                let imported = self.imported_by(mname, method);
-                self.no_member_error(name_span, mname, imported, method, &names);
+                let home = self.imported_modules.get(mname).cloned();
+                self.no_member_error(name_span, mname, home.as_ref(), method, &names);
                 Ty::Unknown
             }
             // A protocol existential (e.g. `Error`, or a parameterized `Container[int]`): the

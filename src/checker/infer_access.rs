@@ -265,8 +265,8 @@ impl Checker {
                             self.type_not_value(&read, name_span);
                         } else {
                             let names = self.module_member_names(mname);
-                            let imported = self.imported_by(mname, name);
-                            self.no_member_error(name_span, mname, imported, name, &names);
+                            let home = self.imported_modules.get(mname).cloned();
+                            self.no_member_error(name_span, mname, home.as_ref(), name, &names);
                         }
                         Ty::Unknown
                     }

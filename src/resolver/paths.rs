@@ -174,9 +174,41 @@ pub fn path_for(
         let own = packages.of(target).root == there.root && writable(path);
         return own.then(|| format!("{alias}.{}", path.join(".")));
     }
-    if writable(path) {
+    // A path that starts with the name of a dependency does not name the directory of that name.
+    if writable(path) && here.dep(&path[0]).is_none() {
         return Some(path.join("."));
     }
     let below = path.strip_prefix(relative_prefix(reader, &here.root)?.as_slice())?;
     writable(below).then(|| format!(".{}", below.join(".")))
+}
+
+/// The path from the directory of the file `importer` to the module `path`, `.a.b`, when that is a
+/// module that `importer` can import so.
+pub(super) fn beside(importer: &Path, root: &Path, path: &[String]) -> Option<String> {
+    relative_prefix(importer, root)?;
+    let file = locate(importer.parent()?, path).ok()?;
+    (file.is_file() && canonical_or_abs(&file) != importer).then(|| written_path(path, Some(0)))
+}
+
+/// The path that the file `reader` writes to import the module `name` in the directory of the module
+/// `home`: `shapes/circle.chz` for `shapes/mod.chz`, or for a plain `shapes.chz`. `None` when there is
+/// no such module, or `reader` can't import it. The front file of the directory is `home` itself.
+pub fn module_below(
+    packages: &PackageSet,
+    reader: &Path,
+    home: &Path,
+    name: &str,
+) -> Option<String> {
+    let dir = front_dir(home).map_or_else(|| home.with_extension(""), Path::to_path_buf);
+    let file = locate(&dir, &[name.to_string()]).ok()?;
+    let target = canonical_or_abs(&file);
+    if name.starts_with('_') || name == "mod" || !file.is_file() || target == reader {
+        return None;
+    }
+    let mut path = relative_prefix(&file, &packages.of(home).root)?;
+    // The front file of `name` is in the directory `name` already.
+    if front_dir(&file).is_none() {
+        path.push(name.to_string());
+    }
+    path_for(packages, reader, home, &path, &target)
 }

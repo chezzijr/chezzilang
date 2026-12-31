@@ -95,6 +95,14 @@ there is an error.
 the depth. With no `chezzi.toml`, `cannot find module` also names the root that was used, and a directory above it that has the
 module: a `chezzi.toml` there makes the import work from every file.
 
+An error for a module that is near names the fix:
+
+| you write | what exists | the error says |
+|---|---|---|
+| `import util` in `d/a.chz` | `d/util.chz` | write `.util` |
+| `import shapes` | `shapes/` without a `mod.chz` | add a `mod.chz` to it |
+| `shapes.circle` after `import shapes` | `shapes/circle.chz`, not passed on | write `import shapes.circle` and use `circle` |
+
 ### Types belong to their module
 
 A `struct`, `enum`, `protocol` or `type` alias is exported by default, as a function is (there is no `pub`), also when the

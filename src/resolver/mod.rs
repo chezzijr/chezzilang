@@ -27,7 +27,7 @@ pub mod packages;
 pub use packages::{Package, PackageSet};
 
 mod paths;
-pub use paths::{is_for_importers, module_file, passed_on, path_for};
+pub use paths::{is_for_importers, module_below, module_file, passed_on, path_for};
 
 /// Maximum depth of a transitive import chain before the resolver gives up with a clean diagnostic
 /// instead of recursing further. The DFS `Builder::visit` recurses once per import *edge*; a
@@ -1445,6 +1445,30 @@ impl Builder {
         }
     }
 
+    /// The fix for an import of the module `path`, missing at `file`, when something near it is meant: a
+    /// file beside the importer, a directory without a front file, or a module above the root.
+    fn near_miss_hint(&self, file: &Path, path: &[String], relative: Option<usize>) -> String {
+        let Some(importer) = self.importer_path() else {
+            return String::new();
+        };
+        let pkg = self.package_of(&importer);
+        if relative.is_none()
+            && let Some(path) = paths::beside(&importer, &pkg.root, path)
+        {
+            return format!("; it is beside this file: write `{path}`");
+        }
+        // `import dep` never names a directory in the dependency.
+        let bare_dep = relative.is_none() && path.len() == 1 && pkg.dep(&path[0]).is_some();
+        let dir = file.with_extension("");
+        if !bare_dep && dir.is_dir() {
+            return format!(
+                "; to import the directory {}, add a mod.chz to it",
+                dir.display()
+            );
+        }
+        self.missing_root_hint(path, relative)
+    }
+
     /// Why a missing module may be there after all: with no `chezzi.toml` the root is only the directory
     /// of the entry file, so an import path from a directory above it names nothing.
     fn missing_root_hint(&self, path: &[String], relative: Option<usize>) -> String {
@@ -1525,7 +1549,7 @@ impl Builder {
                                 dotted_label(dotted),
                                 id.0.display(),
                                 self.transitive_alias_hint(&id.0, dotted, relative),
-                                self.missing_root_hint(dotted, relative)
+                                self.near_miss_hint(&id.0, dotted, relative)
                             ),
                         ),
                         span: import_span,

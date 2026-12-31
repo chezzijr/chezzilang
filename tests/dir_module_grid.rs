@@ -27,6 +27,9 @@ fn run(dir: &Path, args: &[&str]) -> (String, String, bool) {
     run_env(dir, args, &[])
 }
 
+/// A path and its text.
+type File = (&'static str, &'static str);
+
 /// One place an import path is looked up in.
 struct Place {
     name: &'static str,
@@ -241,4 +244,248 @@ fn a_std_override_follows_the_rule() {
         std::fs::remove_file(&front).unwrap();
         assert_eq!(go(), ("200\n".into(), String::new(), true), "{name}.chz");
     }
+}
+
+/// An import that fails although the module is near names the import, or the file, that works.
+#[test]
+fn a_near_miss_names_the_fix() {
+    const NO_FRONT: &str = "add a mod.chz to it";
+    let shapes = |front: &'static str| {
+        vec![
+            ("shapes/mod.chz", front),
+            ("shapes/circle.chz", AREA),
+            ("shapes/_hidden.chz", AREA),
+        ]
+    };
+    let used = "import shapes\nprint(shapes.circle.area(3))\n";
+    // (name, files, a part of the error, a text that must not be in it)
+    let cells: Vec<(&str, Vec<File>, &str, &str)> = vec![
+        (
+            "a file beside the importer",
+            vec![
+                ("main.chz", "import d.a\n"),
+                ("d/a.chz", "import util\n"),
+                ("d/util.chz", AREA),
+            ],
+            "it is beside this file: write `.util`",
+            "chezzi.toml",
+        ),
+        (
+            "a directory beside the importer",
+            vec![
+                ("main.chz", "import d.a\n"),
+                ("d/a.chz", "import area from util.deep\n"),
+                ("d/util/deep/mod.chz", AREA),
+            ],
+            "it is beside this file: write `.util.deep`",
+            "chezzi.toml",
+        ),
+        (
+            "no front file",
+            vec![("main.chz", "import shapes\n"), ("shapes/circle.chz", AREA)],
+            NO_FRONT,
+            "chezzi.toml",
+        ),
+        (
+            "no front file, relative",
+            vec![
+                ("main.chz", "import .shapes\n"),
+                ("shapes/circle.chz", AREA),
+            ],
+            NO_FRONT,
+            "chezzi.toml",
+        ),
+        (
+            "nothing near",
+            vec![("main.chz", "import shapes\n")],
+            "cannot find module 'shapes'",
+            "write `",
+        ),
+        (
+            "not passed on",
+            [shapes(""), vec![("main.chz", used)]].concat(),
+            "module 'shapes' has no member 'circle'; it is a module of its own: write `import shapes.circle` and use `circle`",
+            "imports",
+        ),
+        (
+            "not passed on, from",
+            [
+                shapes(""),
+                vec![("main.chz", "import circle from shapes\n")],
+            ]
+            .concat(),
+            "write `import shapes.circle` and use `circle`",
+            "imports",
+        ),
+        (
+            "a plain file beside its directory",
+            vec![
+                ("shapes.chz", ""),
+                ("shapes/circle.chz", AREA),
+                ("main.chz", used),
+            ],
+            "write `import shapes.circle` and use `circle`",
+            "imports",
+        ),
+        (
+            "not passed on, in a dependency",
+            vec![
+                ("chezzi.toml", "[dependencies]\ndep = { path = \"lib\" }\n"),
+                ("lib/chezzi.toml", ""),
+                ("lib/mod.chz", ""),
+                ("lib/circle.chz", AREA),
+                ("main.chz", "import dep\nprint(dep.circle.area(3))\n"),
+            ],
+            "write `import dep.circle`",
+            "imports",
+        ),
+        (
+            "a private module",
+            [
+                shapes(""),
+                vec![("main.chz", "import shapes\nprint(shapes._hidden.area(3))\n")],
+            ]
+            .concat(),
+            "module 'shapes' has no member '_hidden'",
+            "write `",
+        ),
+        (
+            "no such module",
+            [
+                shapes(""),
+                vec![("main.chz", "import shapes\nprint(shapes.cube.area(3))\n")],
+            ]
+            .concat(),
+            "module 'shapes' has no member 'cube'",
+            "write `",
+        ),
+    ];
+    let mut bad = Vec::new();
+    for (name, files, want, not) in cells {
+        let t = TmpDir::new();
+        for (rel, text) in files {
+            t.write(rel, text);
+        }
+        let (_, err, ok) = run(&t.0, &["run", "main.chz"]);
+        if ok || !err.contains(want) || err.contains(not) {
+            bad.push(format!("{name}: {err}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// The hint for a module that is not passed on works when the program follows it, however the program
+/// names the directory.
+#[test]
+fn the_hint_for_a_module_below_works() {
+    const DEP: (&str, &str) = (
+        "chezzi.toml",
+        "[dependencies]\ndep = { path = \"lib\" }\nshapes = { path = \"lib\" }\n",
+    );
+    let mut bad = Vec::new();
+    // (the start file, its import, the name it binds, what the hint must say to import)
+    for (start, import, bound, fix) in [
+        ("main.chz", "import a.shapes", "shapes", "a.shapes.circle"),
+        ("main.chz", "import a.shapes as s", "s", "a.shapes.circle"),
+        ("a/x.chz", "import .shapes", "shapes", "a.shapes.circle"),
+        ("main.chz", "import dep", "dep", "dep.circle"),
+        // `shapes` is a dependency too, so only the relative path names the directory.
+        ("main.chz", "import .shapes", "shapes", ".shapes.circle"),
+    ] {
+        let t = TmpDir::new();
+        for (rel, text) in [
+            DEP,
+            ("lib/chezzi.toml", ""),
+            ("lib/mod.chz", ""),
+            ("lib/circle.chz", AREA),
+            ("a/shapes/mod.chz", ""),
+            ("a/shapes/circle.chz", AREA),
+            ("shapes/mod.chz", ""),
+            ("shapes/circle.chz", AREA),
+        ] {
+            t.write(rel, text);
+        }
+        t.write(start, &format!("{import}\nprint({bound}.circle.area(3))\n"));
+        let (_, err, ok) = run(&t.0, &["run", start]);
+        let hint = format!("write `import {fix}` and use `circle`");
+        t.write(start, &format!("import {fix}\nprint(circle.area(3))\n"));
+        let followed = run(&t.0, &["run", start]);
+        if ok || !err.contains(&hint) || followed != ("9\n".into(), String::new(), true) {
+            bad.push(format!("{start}, {import}: {err}{followed:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// No hint where following it would fail.
+#[test]
+fn no_hint_that_does_not_work() {
+    let dep = "[dependencies]\ndep = { path = \"lib\" }\n";
+    // (name, files, the start file, a part of the error)
+    let cells: &[(&str, &[File], &str, &str)] = &[
+        (
+            "the front file of a dependency",
+            &[
+                ("lib/mod.chz", ""),
+                ("main.chz", "import dep\nprint(dep.mod)\n"),
+            ],
+            "main.chz",
+            "module 'dep' has no member 'mod'",
+        ),
+        (
+            "the front file, from",
+            &[
+                ("shapes/mod.chz", ""),
+                ("main.chz", "import mod from shapes\n"),
+            ],
+            "main.chz",
+            "module 'shapes' has no member 'mod'",
+        ),
+        (
+            "a directory that a dependency's alias does not name",
+            &[("lib/dep/x.chz", ""), ("main.chz", "import dep\n")],
+            "main.chz",
+            "cannot find module 'dep'",
+        ),
+        (
+            "the importer itself",
+            &[("d/a.chz", "import a\n")],
+            "d/a.chz",
+            "cannot find module 'a'",
+        ),
+        (
+            "the reader itself",
+            &[
+                ("shapes.chz", ""),
+                ("shapes/circle.chz", "import shapes\nprint(shapes.circle)\n"),
+            ],
+            "shapes/circle.chz",
+            "module 'shapes' has no member 'circle'",
+        ),
+    ];
+    let mut bad = Vec::new();
+    for (name, files, start, want) in cells {
+        let t = TmpDir::new();
+        t.write("chezzi.toml", dep);
+        t.write("lib/chezzi.toml", "");
+        for (rel, text) in *files {
+            t.write(rel, text);
+        }
+        let (_, err, ok) = run(&t.0, &["run", start]);
+        if ok || !err.contains(want) || err.contains("write `") || err.contains("add a mod.chz") {
+            bad.push(format!("{name}: {err}"));
+        }
+    }
+    // A link to a file outside the project has no relative imports.
+    let t = TmpDir::new();
+    t.write("p/chezzi.toml", "");
+    t.write("p/main.chz", "import d.a\n");
+    t.write("out/a.chz", "import util\n");
+    t.write("out/util.chz", "");
+    std::os::unix::fs::symlink(t.join("out"), t.join("p/d")).unwrap();
+    let (_, err, _) = run(&t.join("p"), &["run", "main.chz"]);
+    if !err.contains("cannot find module 'util'") || err.contains("write `") {
+        bad.push(format!("link: {err}"));
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
