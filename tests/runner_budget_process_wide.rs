@@ -40,22 +40,13 @@ fn assert_cores_at_most(name: &str, program: &str, threads: &str, bound: f64) {
     let dir = std::env::temp_dir().join(format!("chz-t230-budget-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let path = dir.join(format!("{name}.chz"));
-    std::fs::write(&path, format!("{BURN}{program}")).expect("write program");
-
-    let (wall, user, sys, status, stdout) =
-        child_rusage::run_timed(&["run", path.to_str().unwrap()], threads);
+    let (cpu, wall) = child_rusage::run_burns(&format!("{BURN}{program}"), &path, threads, &mut 1);
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(status.success(), "chezzi run must exit 0: {stdout}");
-    assert!(
-        user > std::time::Duration::from_millis(500),
-        "program finished too fast (user={user:?}) to be a meaningful measurement"
-    );
-    let cpu = (user + sys).as_secs_f64();
-    let cores_used = cpu / wall.as_secs_f64();
+    let cores_used = cpu.as_secs_f64() / wall.as_secs_f64();
     eprintln!("{name}: used {cores_used:.2} cores");
     assert!(
         cores_used <= bound,
-        "--threads={threads} must cap runners at {threads} process-wide: used {cores_used:.2} cores (user={user:?} sys={sys:?} wall={wall:?})"
+        "--threads={threads} must cap runners at {threads} process-wide: used {cores_used:.2} cores (cpu={cpu:?} wall={wall:?})"
     );
 }
 
