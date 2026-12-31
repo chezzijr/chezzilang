@@ -21,8 +21,6 @@ native fn now_ms() -> int
 native fn monotonic() -> float
 # suspend the current task for `ms` milliseconds (cancellable)
 native fn sleep_ms(ms: int)
-# epoch seconds `ts` as `YYYY-MM-DD HH:MM:SS` in UTC
-native fn format(ts: int) -> str
 # make the fresh `ch` ready from now + `ms` milliseconds on; the scheduler delivers it
 native fn _fire_at(ch: Channel[()], ms: int)
 

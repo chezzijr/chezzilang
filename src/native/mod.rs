@@ -1051,7 +1051,7 @@ mod tests {
     }
 
     /// `std.rand` is a native (virtual, no-file) module: it resolves to a canonical name and exposes
-    /// its four scalar members. (Their kinds are asserted by
+    /// its scalar members. (Their kinds are asserted by
     /// `every_pure_and_host_state_module_member_is_inline` — draws are inline CPU, not I/O.)
     #[test]
     fn native_rand_module_is_wired() {
@@ -1059,12 +1059,12 @@ mod tests {
             native_name(&["std".into(), "rand".into()]),
             Some("std.rand")
         );
-        assert_eq!(native_members("std.rand").len(), 4);
+        assert_eq!(native_members("std.rand").len(), 5);
         let names: Vec<&str> = native_members("std.rand")
             .iter()
             .map(|(n, _, _)| *n)
             .collect();
-        assert_eq!(names, ["seed", "float", "int", "bool"]);
+        assert_eq!(names, ["seed", "float", "int", "bool", "_int"]);
     }
 
     /// `std.encoding` / `std.crypto` / `std.uuid` are native (virtual) modules: each resolves to a
@@ -1302,7 +1302,6 @@ mod tests {
                 ("now_ms", Kind::Inline),
                 ("monotonic", Kind::Inline),
                 ("sleep_ms", Kind::TimedWait),
-                ("format", Kind::Inline),
                 ("_fire_at", Kind::Inline),
             ]
         );

@@ -529,23 +529,23 @@ fn every_sandboxed_module_is_refused_with_its_reason() {
 /// The ban follows the declaration, whatever the spelling: a full path, or another module's import.
 #[test]
 fn a_sandboxed_member_is_refused_through_every_spelling() {
-    let front = "import run_bytes, run_bytes as go from std.process\n";
-    let outer = "import run_bytes, go from front\n";
+    let front = "import run, run as go from std.process\n";
+    let outer = "import run, go from front\n";
     for (import, call) in [
-        ("import run_bytes from std.process", "run_bytes"),
-        ("import std.process", "process.run_bytes"),
-        ("import std.process", "std.process.run_bytes"),
-        ("import std.process as p", "p.run_bytes"),
-        ("import process from std", "process.run_bytes"),
-        ("import run_bytes from front", "run_bytes"),
-        ("import run_bytes as r from front", "r"),
+        ("import run from std.process", "run"),
+        ("import std.process", "process.run"),
+        ("import std.process", "std.process.run"),
+        ("import std.process as p", "p.run"),
+        ("import process from std", "process.run"),
+        ("import run from front", "run"),
+        ("import run as r from front", "r"),
         ("import go from front", "go"),
-        ("import front", "front.run_bytes"),
+        ("import front", "front.run"),
         ("import front", "front.go"),
         ("import front as f", "f.go"),
         ("import pkg.front", "pkg.front.go"),
         ("import go from outer", "go"),
-        ("import outer", "outer.run_bytes"),
+        ("import outer", "outer.run"),
     ] {
         for body in [format!("_ := {call}(\"true\")"), format!("_f := {call}")] {
             let mac = format!(
@@ -1907,7 +1907,7 @@ fn a_schema_attribute_in_a_position_the_derive_never_reads_names_its_position() 
 
 #[test]
 fn a_schema_field_the_derive_cannot_handle_is_refused_at_the_field() {
-    // One grid for a struct field and an enum payload: both go through `std.codec`'s `codec_fn`.
+    // One grid for a struct field and an enum payload: both go through `std.codec`'s `_codec_fn`.
     for (ty, want) in [
         ("(int, str)", "unsupported type '(int, str)'"),
         ("List[(int, str)]", "unsupported type '(int, str)'"),

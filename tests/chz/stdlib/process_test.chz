@@ -1,9 +1,8 @@
 # tests/chz/stdlib/process_test.chz — std.process text vs bytes (the binary-carrier standard).
 #
 # `ProcResult.stdout`/`.stderr` are `bytes`, so `run`/`run_args` are byte-exact and decode nothing.
-# Text is `.decode()` (strict, `str!`) or `.decode_lossy()` (display only). `cmd` is the text
-# convenience and decodes strictly: non-UTF-8 stdout is `!e` naming `run`, never a mangled string.
-# `run_bytes` / `run_args_bytes` stay as the no-status-channel convenience: any failed child is `!e`.
+# Text is `.decode()` (strict, `str!`) or `.decode_lossy()` (display only). `output()` is the
+# no-status-channel convenience: the stdout bytes, and any failed child is `!e`.
 # The undecodable byte is SYNTHESIZED with `fs.write_bytes` — `printf '\377'` is shell/locale dependent.
 # Temp paths carry the pid (the suite runs concurrently with other `cargo test` / `chezzi test` runs)
 # and are SINGLE-QUOTED into any shell line (TMPDIR may contain a space/glob).
@@ -23,41 +22,49 @@ fn bad_bytes_file(name: str) -> str {
     return p
 }
 
-test "run bytes is byte exact" {
-    p := bad_bytes_file("run_bytes")
+fn output(r: pr.ProcResult!) -> bytes! {
+    return r?.output()
+}
+
+fn text(r: pr.ProcResult!) -> str! {
+    return output(r)?.decode()
+}
+
+test "run output is byte exact" {
+    p := bad_bytes_file("run_output")
     defer fs.remove_file(p)
-    match pr.run_bytes("cat '" + p + "'") {
-        ?b { assert b == b"A\xffB", "run_bytes must be byte-exact" }
-        !e { assert false, "run_bytes: " + e.error() }
+    match output(pr.run("cat '" + p + "'")) {
+        ?b { assert b == b"A\xffB", "run output must be byte-exact" }
+        !e { assert false, "run output: " + e.error() }
     }
 }
 
-test "run args bytes is byte exact" {
+test "run args output is byte exact" {
     # The injection-safe argv form needs the same hatch (there is no shell on this path at all).
-    p := bad_bytes_file("run_args_bytes")
+    p := bad_bytes_file("run_args_output")
     defer fs.remove_file(p)
-    match pr.run_args_bytes("cat", [p]) {
-        ?b { assert b == b"A\xffB", "run_args_bytes must be byte-exact" }
-        !e { assert false, "run_args_bytes: " + e.error() }
+    match output(pr.run_args("cat", [p])) {
+        ?b { assert b == b"A\xffB", "run_args output must be byte-exact" }
+        !e { assert false, "run_args output: " + e.error() }
     }
 }
 
-test "bytes twins err on a non zero exit" {
-    # The bytes twins carry NO status channel, so a failed child MUST be `!e` — else a failure is
+test "output errs on a non zero exit" {
+    # `output` carries NO status channel, so a failed child MUST be `!e` — else a failure is
     # byte-indistinguishable from a successful command that printed nothing.
-    match pr.run_bytes("printf out; exit 3") {
-        ?_ { assert false, "a non-zero exit must be Err on the bytes twin" }
+    match output(pr.run("printf out; exit 3")) {
+        ?_ { assert false, "a non-zero exit must be Err on `output`" }
         !e { assert e.error().contains("status 3"), e.error() }
     }
-    # stderr becomes the message when the child wrote one (same rendering as `cmd`).
-    match pr.run_args_bytes("sh", ["-c", "printf boom 1>&2; exit 3"]) {
-        ?_ { assert false, "a non-zero exit must be Err on the bytes twin" }
+    # stderr becomes the message when the child wrote one.
+    match output(pr.run_args("sh", ["-c", "printf boom 1>&2; exit 3"])) {
+        ?_ { assert false, "a non-zero exit must be Err on `output`" }
         !e { assert e.error() == "boom", e.error() }
     }
 }
 
-test "bytes twins err on a spawn failure" {
-    match pr.run_args_bytes("definitely-no-such-prog-xyz", []) {
+test "output of a spawn failure is an error" {
+    match output(pr.run_args("definitely-no-such-prog-xyz", [])) {
         ?_ { assert false, "a spawn failure must be Err" }
         !e { assert e.error().contains("failed to run command"), e.error() }
     }
@@ -99,15 +106,12 @@ test "decode is strict and decode lossy is display only" {
     }
 }
 
-test "cmd refuses non utf8 and points at run" {
-    p := bad_bytes_file("cmd")
+test "the text of an output refuses non utf8" {
+    p := bad_bytes_file("text")
     defer fs.remove_file(p)
-    match pr.cmd("cat '" + p + "'") {
-        ?_ { assert false, "cmd must not return a mangled string" }
-        !e {
-            assert e.error().contains("not valid UTF-8"), e.error()
-            assert e.error().contains("run"), e.error()
-        }
+    match text(pr.run("cat '" + p + "'")) {
+        ?_ { assert false, "a strict decode must not return a mangled string" }
+        !e { assert e.error().contains("invalid UTF-8"), e.error() }
     }
 }
 
@@ -131,8 +135,36 @@ test "text results unchanged" {
         ?r { assert r.code == 3, "a non-zero exit stays Ok with the code" }
         !e { assert false, e.error() }
     }
-    match pr.cmd("printf hi") {
+    match text(pr.run("printf hi")) {
         ?s { assert s == "hi", s }
         !e { assert false, e.error() }
+    }
+}
+
+test "output is the stdout of a success and an error for a failure" {
+    assert pr.run("printf hi").unwrap().output().unwrap() == b"hi"
+    cases := [
+        ("echo out; printf why >&2; exit 3", "why"),
+        ("echo why >&2; exit 3", "why\n"),
+        ("printf out; exit 3", "command exited with status 3"),
+        ("kill -9 $$", "command terminated by signal"),
+    ]
+    for line, want in cases {
+        match pr.run(line).unwrap().output() {
+            ?_ { assert false, "{line}: a failed command must be an error" }
+            !e { assert e.error() == want, "{line}: {e.error()}" }
+        }
+    }
+}
+
+test "output keeps bytes that are not utf8" {
+    p := bad_bytes_file("output")
+    defer fs.remove_file(p)
+    assert pr.run("cat '{p}'").unwrap().output().unwrap() == b"A\xffB"
+    # A stderr on success is no error, and an error text shows a bad byte as U+FFFD.
+    assert pr.run("printf hi; cat '{p}' >&2").unwrap().output().unwrap() == b"hi"
+    match pr.run("cat '{p}' >&2; exit 1").unwrap().output() {
+        ?_ { assert false, "a failed command must be an error" }
+        !e { assert e.error().encode() == b"A\xef\xbf\xbdB", e.error() }
     }
 }

@@ -1,8 +1,7 @@
-# tests/golden/stdlib/rand_iter.chz — std.iter random helpers (shuffle / choice / sample) golden. Seeds the
+# tests/golden/stdlib/rand_iter.chz — std.rand list helpers (shuffle / choice / sample) golden. Seeds the
 # shared rand stream first, then draws STRICTLY SEQUENTIALLY so the output is deterministic and
 # byte-identical.
 
-import std.iter
 import std.rand
 
 fn main() {
@@ -10,28 +9,28 @@ fn main() {
 
     rand.seed(7)
     print("shuffle:")
-    print(iter.shuffle(nums))
+    print(rand.shuffle(nums))
     # shuffle is non-mutating: the source is unchanged.
     print("source unchanged:")
     print(nums)
 
     print("choice:")
-    match iter.choice(nums) {
+    match rand.choice(nums) {
         ?v: print(v)
         None: print("none")
     }
 
     empty: List[int] = []
     print("choice empty:")
-    match iter.choice(empty) {
+    match rand.choice(empty) {
         ?v: print(v)
         None: print("none")
     }
 
     print("sample 3:")
-    print(iter.sample(nums, 3))
+    print(rand.sample(nums, 3))
     print("sample clamped (k > len):")
-    print(iter.sample(nums, 99))
+    print(rand.sample(nums, 99))
 }
 
 main()

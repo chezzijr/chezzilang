@@ -96,7 +96,7 @@ task only at one of these points:
 | `time.sleep_ms`, `time.timer(ms).recv()`, `ch.recv()`, a `send` on a full channel, `wait`, a guard of a `Shared` | ends it at once |
 | a socket operation, a read or write on a child's pipe, `Child.wait_child()`, `ffi.wait_readable`, `ffi.wait_writable` | ends it at once (within 5 ms inside an FFI callback or a `hash`/`eq` of a map lookup); a child of `spawn_child` lives on |
 | `std.request` | ends it at once and closes the connection; a name lookup or a connect goes on in the background until its own limit |
-| `process.run`, `run_args`, `cmd`, `run_bytes`, `run_args_bytes`, `call` | kills the child and ends the call; a process that the child started lives on |
+| `process.run`, `run_args`, `call` | kills the child and ends the call; a process that the child started lives on |
 | `fs.*`, a read of stdin, a C call | seen after it returns; the value it returns is dropped |
 
 This is the same in `main`, in a task and in a pool job. What is not a point:

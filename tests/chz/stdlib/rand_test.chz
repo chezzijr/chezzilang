@@ -1,0 +1,22 @@
+# tests/chz/stdlib/rand_test.chz — the list helpers of std.rand draw from the seeded stream.
+#
+# Run: `cargo run -- test tests/chz/stdlib/rand_test.chz`. The exact values are in
+# tests/golden/stdlib/rand_iter.chz.
+
+import std.rand
+
+# One test only: the stream is process-wide, so a second test could draw between the two passes.
+test "one seed gives the same shuffle choice and sample" {
+    xs := List.from_iter(0..100)
+    passes: List[(List[int], int?, List[int])] = []
+    for _ in 0..2 {
+        rand.seed(1)
+        passes.push((rand.shuffle(xs), rand.choice(xs), rand.sample(xs, 10)))
+    }
+    assert passes[0] == passes[1]
+    shuffled, one, some := passes[0]
+    assert shuffled != xs and shuffled.sorted() == xs
+    assert one.unwrap() in xs
+    assert some.len() == 10 and Set.from_iter(some).len() == 10
+    assert xs == List.from_iter(0..100), "the source list must not change"
+}

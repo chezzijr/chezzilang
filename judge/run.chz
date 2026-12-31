@@ -183,6 +183,10 @@ struct Problem {
     checker: str
 }
 
+fn mktemp() -> str! {
+    return process.run("mktemp")?.output()?.decode()
+}
+
 fn sh_ok(cmd: str) -> bool {
     match process.run(cmd) {
         ?r {
@@ -278,7 +282,7 @@ fn main() {
         os.exit(2)
     }
     # One output file per harness run, so two runs in one checkout never share it.
-    gotfile := (process.cmd("mktemp") ?? "").trim()
+    gotfile := (mktemp() ?? "").trim()
     if gotfile == "" {
         print("cannot create a temp file (mktemp)")
         os.exit(2)

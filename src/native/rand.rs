@@ -1,11 +1,9 @@
 //! `std.rand` — native pseudo-random number generator (SplitMix64).
 //!
 //! Exposes ONLY scalars: `seed(n) -> nil` (deterministic reseed), `float() -> float` in `[0, 1)`,
-//! `int(lo, hi) -> int` (half-open `[lo, hi)`, faults if `hi <= lo`), `bool() -> bool`. Generic
-//! collection helpers (`shuffle`/`choice`/`sample`) live in the pure-Chezzi `std.iter` module and
-//! call `rand.int` — the native FFI seam carries only engine-neutral scalars, so it cannot return a
-//! generic `list[T]` (forcing the split), and a native module name short-circuits a same-named
-//! `std/<name>.chz` file in the resolver (so scalars + helpers cannot share the `rand` namespace).
+//! `int(lo, hi) -> int` (half-open `[lo, hi)`, faults if `hi <= lo`), `bool() -> bool`. The generic
+//! list helpers (`shuffle`/`choice`/`sample`) are Chezzi functions over `_int` in `std/rand.chz`: the
+//! native FFI seam carries only engine-neutral scalars, so it cannot return a generic `List[T]`.
 //!
 //! State is a single PROCESS-GLOBAL `OnceLock<Mutex<u64>>` (NOT thread-local, NOT Host-side): every
 //! task on the M:N engine shares one stream at the NativeFn seam, so any SEQUENTIAL draw sequence is
@@ -132,6 +130,7 @@ pub const MEMBERS: &[(&str, NativeFn, Kind)] = &[
     ("float", float, Kind::Inline),
     ("int", int, Kind::Inline),
     ("bool", bool, Kind::Inline),
+    ("_int", int, Kind::Inline),
 ];
 
 #[cfg(test)]

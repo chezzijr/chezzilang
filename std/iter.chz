@@ -1,4 +1,4 @@
-# std.iter — the iterator protocols, functions over any iterable and random list helpers.
+# std.iter — the iterator protocols and functions over any iterable.
 #
 # Every function here takes any `Iterable[T]`: a list, set, map, string, range, generator or a user
 # type that lists `Iterable`. The adapters (`map`, `filter`, `enumerate`, `zip`, `chain`, `take`, ...)
@@ -7,15 +7,8 @@
 # `reduce`, `fold`, `group_by`, `combinations`, `permutations` and `product` run at once.
 #
 # A list has its own eager methods with no import: `xs.map(f)`, `xs.sorted()`, `xs.any(f)`.
-#
-# `shuffle`, `choice` and `sample` take a list and draw from the process-wide `std.rand` stream; seed
-# it with `rand.seed(n)` for deterministic results.
-
-# Implementation notes: `shuffle`/`choice`/`sample` live here (not under `rand.*`) because the
-# native `std.rand` module carries scalars only.
 
 import std.cmp
-import std.rand
 
 # `Iterator[Elem]` -- `next` yields the element, or `None` when the cursor is spent. The value type
 # `Iterator[T]` (a generator's type; it also takes any type that lists `Iterator[T]`) and a bound `[T: Iterator[int]]` both need
@@ -393,64 +386,6 @@ fn product[SA: Iterable[A], SB: Iterable[B], A, B](a: SA, b: SB) -> List[(A, B)]
         for y in ys {
             out.push((x, y))
         }
-    }
-    return out
-}
-
-# --- Random helpers (call native rand.int; seed with rand.seed(n) for deterministic output) ---
-
-# Return a NEW list with the elements of `xs` randomly permuted (Fisher–Yates). Non-mutating:
-# `xs` is left untouched.
-fn shuffle[T](xs: List[T]) -> List[T] {
-    out: List[T] = []
-    for x in xs {
-        out.push(x)
-    }
-    # Walk from the high index down, swapping each element with a uniformly-chosen earlier-or-self.
-    i := out.len() - 1
-    while i > 0 {
-        j := rand.int(0, i + 1)
-        tmp := out[i]
-        out[i] = out[j]
-        out[j] = tmp
-        i -= 1
-    }
-    return out
-}
-
-# A uniformly-random element of `xs`, `?x`, or `None` if `xs` is empty.
-fn choice[T](xs: List[T]) -> T? {
-    if xs.len() == 0 {
-        return None
-    }
-    return ?xs[rand.int(0, xs.len())]
-}
-
-# `k` elements drawn WITHOUT replacement (a random subset, in random order). `k` is clamped to
-# `[0, len]`. Uses a partial Fisher–Yates on a copy, then takes the first `k`. Non-mutating.
-fn sample[T](xs: List[T], k: int) -> List[T] {
-    n := xs.len()
-    take_n := k
-    if take_n > n {
-        take_n = n
-    }
-    if take_n < 0 {
-        take_n = 0
-    }
-    pool: List[T] = []
-    for x in xs {
-        pool.push(x)
-    }
-    out: List[T] = []
-    i := 0
-    while i < take_n {
-        # Pick from the unshuffled tail [i, n), swap into position i, then take it.
-        j := rand.int(i, n)
-        tmp := pool[i]
-        pool[i] = pool[j]
-        pool[j] = tmp
-        out.push(pool[i])
-        i += 1
     }
     return out
 }

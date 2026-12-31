@@ -14,13 +14,6 @@ fn out(r: process.ProcResult!) -> str {
     }
 }
 
-fn text(r: str!) -> str {
-    match r {
-        ?s { return s }
-        !e { return "error: " + e.error() }
-    }
-}
-
 fn raw(r: bytes!) -> str {
     match r {
         ?b { return b.decode_lossy() }
@@ -55,11 +48,8 @@ test "every call sees setenv and unsetenv" {
         } else {
             os.setenv("CHZ_PE1", want)
         }
-        assert text(process.cmd(line)) == want
         assert out(process.run(line)) == want
         assert out(process.run_args("sh", args)) == want
-        assert raw(process.run_bytes(line)) == want
-        assert raw(process.run_args_bytes("sh", args)) == want
         assert spawned(process.spawn_child("sh", args)) == want
         assert code(process.call("sh", ["-c", "test \"${{CHZ_PE1-unset}}\" = " + want])) == 0
     }
@@ -110,11 +100,10 @@ test "a bad variable is an error that names it" {
         assert want in out(process.run_args("true", [], env={bad: "v"}))
         assert want in spawned(process.spawn_child("true", extra_env={bad: "v"}))
         os.setenv(bad, "v")
-        assert want in text(process.cmd("true"))
-        assert want in raw(process.run_bytes("true"))
-        assert want in raw(process.run_args_bytes("true", []))
+        assert want in out(process.run("true"))
+        assert want in out(process.run_args("true", []))
         os.unsetenv(bad)
-        assert text(process.cmd("true")) == ""
+        assert out(process.run("true")) == ""
     }
     assert "CHZ=PE" in out(process.run("true", extra_env={"CHZ=PE": "v"}))
     assert "CHZ_PE6" in out(process.run("true", extra_env={"CHZ_PE6": "a\0b"}))

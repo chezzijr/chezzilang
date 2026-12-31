@@ -3,11 +3,11 @@
 # Import-gated: `ProcResult`, `Child` and the functions below are in scope after
 # `import std.process` (or an `import … from std.process`).
 #
-# `cmd` runs a shell command and returns stdout as text. `run` and `run_args` run a command through
-# a shell or directly with an argument list, capturing stdout, stderr and the exit code in a
-# `ProcResult`. `run_bytes` and `run_args_bytes` are stdout-only byte conveniences: a non-zero exit
-# returns an error. `spawn_child` starts a process with piped stdin/stdout/stderr for incremental
-# interaction. `call` runs a program on the program's own terminal: nothing is captured.
+# `run` and `run_args` run a command through a shell or directly with an argument list, capturing
+# stdout, stderr and the exit code in a `ProcResult`. When only a success is of use, `output()` gives
+# its stdout and turns a failure into an error: `run("git diff")?.output()?`. `spawn_child` starts a
+# process with piped stdin/stdout/stderr for incremental interaction. `call` runs a program on the
+# program's own terminal: nothing is captured.
 #
 # Streams are raw `bytes`; decode text explicitly with `.decode()` (strict) or `.decode_lossy()`
 # (display only).
@@ -41,8 +41,7 @@
 # the child started, as in Go and Python.
 #
 # The two streams are RAW BYTES (the binary-carrier standard, docs/contributing/code-conventions.md). Text is
-# `.decode()` (strict, `str!`) or `.decode_lossy()` (display only). `cmd` is the text convenience and
-# decodes strictly; `run_bytes`/`run_args_bytes` stay as the "succeed or fail" stdout-only twins.
+# `.decode()` (strict, `str!`) or `.decode_lossy()` (display only).
 #
 # SECURITY: the shell forms hand the line to `sh -c`, so untrusted text in it is a shell injection.
 # `run_args`, `call` and `spawn_child` use no shell.
@@ -65,6 +64,17 @@ struct ProcResult(Eq, Stringable) {
     stderr: bytes
     # process exit code (0 on success)
     code: int
+
+    # The stdout of a command that succeeded. A non-zero exit is an error: its text is stderr, or the
+    # exit status when stderr is empty. A command whose non-zero exit still has a meaningful stdout
+    # (`grep`, `diff`) needs the fields.
+    fn output(self) -> bytes! {
+        if self.code == 0 { return ?self.stdout }
+        why := self.stderr.decode_lossy()
+        if why != "" { return !why }
+        # Only a signal gives -1.
+        return !(if self.code == -1: "command terminated by signal" else: "command exited with status {self.code}")
+    }
 }
 
 # A child's stdout or stderr, from `Child.stdout()` or `Child.stderr()`.
@@ -162,14 +172,6 @@ struct Child(Stringable) {
     }
 }
 
-# run `command` through the shell and return its stdout, or `!e` on a non-zero exit
-fn cmd(command: str) -> str! {
-    text := run_bytes(command)?.decode() else {
-        return !"cmd: stdout is not valid UTF-8; use run(...).stdout for the exact bytes"
-    }
-    return ?text
-}
-
 # run `command` through the shell, capturing both streams and the exit code
 fn run(command: str, stdin: bytes = b"", env: Map[str, str] = {}, cwd: PathLike = "",
        timeout_ms: int = 0, extra_env: Map[str, str] = {}) -> ProcResult! {
@@ -248,27 +250,4 @@ fn _start(command: str, args: List[str], env: Map[str, str], cwd: PathLike,
     _stop_if_cancelled()
     child, inp, out, err := _fd.process_spawn(command, args, env, extra_env, cwd.as_path(), stdin)?
     return ?Child(child, inp, out, err)
-}
-
-# Internal: W6-4 — stdout-only byte capture on success. `ProcResult` carries both streams
-# byte-exactly, so this is the no-status-channel convenience: any failed child is `!e` (stderr as
-# the message, else a status line) — `?bytes` means the command succeeded. A non-zero exit with
-# meaningful stdout (`grep`/`diff`) belongs on `run`/`run_args`, which carry `code` and both byte
-# streams.
-
-# run `command` through the shell, returning stdout bytes on success (`!e` on a non-zero exit,
-# with stderr as the error message when present). A command whose non-zero exit still has
-# meaningful stdout should use `run`, which carries the exit code and both streams.
-fn run_bytes(command: str) -> bytes! {
-    return run_args_bytes("sh", ["-c", command])
-}
-
-# run `command` with `args` (no shell), returning stdout bytes or `!e` on a non-zero exit
-fn run_args_bytes(command: str, args: List[str]) -> bytes! {
-    r := run_args(command, args)?
-    if r.code == 0 { return ?r.stdout }
-    why := r.stderr.decode_lossy()
-    if why != "" { return !why }
-    # Only a signal gives -1.
-    return !(if r.code == -1: "command terminated by signal" else: "command exited with status {r.code}")
 }

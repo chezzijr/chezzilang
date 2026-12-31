@@ -1,7 +1,7 @@
 # benches/run.chz — the benchmark driver, written in Chezzi (dogfood).
 #
 # Builds the release binary, then runs each chezzi/python pair under `hyperfine`,
-# shelling out via std.process.cmd. `hyperfine` owns the timing; this script just
+# shelling out via std.process. `hyperfine` owns the timing; this script just
 # orchestrates and prints. Run it with:
 #
 #   cargo run -- run benches/run.chz
@@ -17,13 +17,18 @@
 import std.os
 import std.process
 
+# The stdout of a shell command that succeeds.
+fn sh(command: str) -> str! {
+    return process.run(command)?.output()?.decode()
+}
+
 # Run one chezzi/python pair under hyperfine. `-N` (shell=none) keeps the timing clean —
 # both commands are plain binary invocations, no shell needed.
 fn bench(name: str) {
     chz := "./target/release/chezzi run benches/chz/{name}.chz"
     py := "python3 benches/py/{name}.py"
     cmd := "hyperfine --warmup 2 -N --export-markdown benches/last-{name}.md '{chz}' '{py}'"
-    match process.cmd(cmd) {
+    match sh(cmd) {
         ?out: print(out)
         !e: print("FAILED [{name}]: {e.error()}")
     }
@@ -35,7 +40,7 @@ fn bench_jit(name: str) {
     on := "./target/release/chezzi run benches/chz/{name}.chz"
     off := "env CHEZZI_JIT=0 ./target/release/chezzi run benches/chz/{name}.chz"
     cmd := "hyperfine --warmup 3 -r 10 -N --export-markdown benches/last-{name}-jit.md '{on}' '{off}'"
-    match process.cmd(cmd) {
+    match sh(cmd) {
         ?out: print(out)
         !e: print("FAILED [{name} jit]: {e.error()}")
     }
@@ -44,7 +49,7 @@ fn bench_jit(name: str) {
 fn main() {
     want_jit := "--jit" in os.args()
     print("building release binary (cargo build --release)...")
-    match process.cmd("cargo build --release") {
+    match sh("cargo build --release") {
         ?_: print("build ok\n")
         !e {
             print("build failed: {e.error()}")
@@ -60,7 +65,7 @@ fn main() {
 
     if want_jit {
         print("building the JIT release binary (cargo build --release --features jit)...")
-        match process.cmd("cargo build --release --features jit") {
+        match sh("cargo build --release --features jit") {
             ?_: print("build ok\n")
             !e {
                 print("build failed: {e.error()}")

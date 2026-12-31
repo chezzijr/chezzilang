@@ -1,20 +1,21 @@
-# std.rand — pseudo-random scalars backed by a process-wide SplitMix64 generator.
+# std.rand — pseudo-random scalars and list picks backed by a process-wide SplitMix64 generator.
 #
 # Import with `import std.rand` (or qualify as `rand.int`). `seed(n)` resets the shared stream;
-# `float()`, `int(lo, hi)` and `bool()` draw from it. Generic collection helpers (`shuffle`,
-# `choice`, `sample`) live in `std.iter` and use this stream.
+# `float()`, `int(lo, hi)` and `bool()` draw from it, and so do `shuffle`, `choice` and `sample`, which
+# take a list.
 
 # FILE-BACKED, IMPORT-GATED native module (like std.regex). Functions are in scope ONLY after
 # `import std.rand` (or an `import … from std.rand`) or qualified as `rand.int`. The resolver loads this
 # real file (keeping the `native` marker); the checker harvests the `native fn` decls below as the
 # module's SIGNATURE source — retiring the hand-built `native_module_sig` rand arm.
 #
-# Every declaration is BODY-LESS: the implementations stay native (name-keyed in `src/native/rand.rs`,
-# dispatched via `native_members("std.rand")`). The backends compile NOTHING for a `native fn`. The
-# native seam carries only scalars; generic collection helpers (shuffle/choice/sample) live in the
-# pure-Chezzi std.iter and call `int`.
+# A `native fn` is BODY-LESS: its implementation is name-keyed in `src/native/rand.rs`, dispatched via
+# `native_members("std.rand")`. The native seam carries only scalars, so the generic list helpers are
+# Chezzi functions over `_int`.
 #
 # `float`/`int`/`bool` reuse reserved scalar/ctor names as FUNCTION names — legal for module members.
+# A bare `int(..)` in this file is the scalar's constructor when the file is checked on its own, so the
+# helpers call the same function as `_int`.
 
 # reseed the process-wide PRNG (the same stream the other fns draw from)
 native fn seed(seed: int)
@@ -24,3 +25,61 @@ native fn float() -> float
 native fn int(lo: int, hi: int) -> int
 # a fair coin flip
 native fn bool() -> bool
+# `int` under a name that no builtin has
+native fn _int(lo: int, hi: int) -> int
+
+# Return a NEW list with the elements of `xs` randomly permuted (Fisher–Yates). Non-mutating:
+# `xs` is left untouched.
+fn shuffle[T](xs: List[T]) -> List[T] {
+    out: List[T] = []
+    for x in xs {
+        out.push(x)
+    }
+    # Walk from the high index down, swapping each element with a uniformly-chosen earlier-or-self.
+    i := out.len() - 1
+    while i > 0 {
+        j := _int(0, i + 1)
+        tmp := out[i]
+        out[i] = out[j]
+        out[j] = tmp
+        i -= 1
+    }
+    return out
+}
+
+# A uniformly-random element of `xs`, `?x`, or `None` if `xs` is empty.
+fn choice[T](xs: List[T]) -> T? {
+    if xs.len() == 0 {
+        return None
+    }
+    return ?xs[_int(0, xs.len())]
+}
+
+# `k` elements drawn WITHOUT replacement (a random subset, in random order). `k` is clamped to
+# `[0, len]`. Uses a partial Fisher–Yates on a copy, then takes the first `k`. Non-mutating.
+fn sample[T](xs: List[T], k: int) -> List[T] {
+    n := xs.len()
+    take_n := k
+    if take_n > n {
+        take_n = n
+    }
+    if take_n < 0 {
+        take_n = 0
+    }
+    pool: List[T] = []
+    for x in xs {
+        pool.push(x)
+    }
+    out: List[T] = []
+    i := 0
+    while i < take_n {
+        # Pick from the unshuffled tail [i, n), swap into position i, then take it.
+        j := _int(i, n)
+        tmp := pool[i]
+        pool[i] = pool[j]
+        pool[j] = tmp
+        out.push(pool[i])
+        i += 1
+    }
+    return out
+}

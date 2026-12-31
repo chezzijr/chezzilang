@@ -54,7 +54,7 @@ it. The 2x rule decides a move too: a row that says "moves" is measured before t
 | `std.net` | `resolve` | stays | OS (`getaddrinfo` of a host with no port) |
 | `std.time` | `now_ms` `monotonic` | stays | OS clock |
 | `std.time` | `sleep_ms` `_fire_at` | stays | scheduler. A timer made of a task and a sleep cost at least 65x the CPU and 39x the memory |
-| `std.time` | `now` `format` | moves | arithmetic on `now_ms` and on a date |
+| `std.time` | `now` | moves | arithmetic on `now_ms` |
 | `std.io` | `_index_byte` `_last_index_byte` | stays | the block search under the line splitter |
 | `std.io` | `isatty` `isatty_stdin` `isatty_stderr` | stays | OS; one function that takes an `Fd` can replace the three |
 | `std.io` | `print` `eprint` `flush` | moves | a write to `_fd.console` |
@@ -80,7 +80,7 @@ it. The 2x rule decides a move too: a row that says "moves" is measured before t
 | `std.regex` | `is_match` `find` `find_all` `find_all_text` `replace_all` `split` | stays | the `regex` crate; the match loop runs per character |
 | `std.math` | `floor` `ceil` `round` `trunc` `sqrt` `cbrt` `hypot` `pow` `exp` `ln` `log2` `log10` `log` `sin` `cos` `tan` `asin` `acos` `atan` `atan2` | stays | the CPU or the C math library gives the exact bits |
 | `std.math` | `abs` `sign` `is_nan` `is_inf` `is_finite` `gcd` `lcm` `factorial` `comb` `perm` `parse_int_base` | measure | plain arithmetic |
-| `std.rand` | `seed` `float` `int` `bool` | measure | one shared state under a lock; the generator needs multiplication that wraps, and an `int` faults |
+| `std.rand` | `seed` `float` `int` `bool` `_int` | measure | one shared state under a lock; the generator needs multiplication that wraps, and an `int` faults |
 | `std.uuid` | `v4` `uuid_seed` | moves | `secure_bytes` and a format; the seeded stream needs its own generator |
 | `std.testing` | `cleanup` `skip` | stays | they act on the running test, which only the engine knows |
 | `std.ffi` | `null` `is_null` `alloc` `alloc_zeroed` `free` | stays | raw memory |
@@ -147,6 +147,6 @@ The same against `05c755ba`, wall time, both binaries in turn, for the calls tha
 | `request.get`, a small answer on a kept connection | 153 us | 166 us (1.09x) |
 | `request.get`, 60 MB | 76 ms | 69 ms |
 | `process.run_args("true", [])` | 609 us | 680 us (1.12x) |
-| `process.cmd("true")`, `process.call("true")` | 1608 us, 633 us | 1.0x, 1.02x |
+| `process.cmd("true")` (now `run` and `output()`), `process.call("true")` | 1608 us, 633 us | 1.0x, 1.02x |
 | `process.run_args`, 60 MB of output | 50 ms | 233 ms (accepted: the bytes pass through Chezzi) |
 | `import std.process` | 58.5 ms | 55.5 ms |

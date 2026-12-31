@@ -7,17 +7,17 @@ use super::*;
 // ===== M8-M3: native trio std.process / std.fs / std.time signatures =====
 
 #[test]
-fn native_process_cmd_returns_result_str() {
+fn native_process_output_returns_result_bytes() {
     entry_ok(
-        "import std.process\nfn main() {\n    match process.cmd(\"echo hi\") {\n        ?s: print(s)\n        !e: print(e)\n    }\n}\n",
+        "import std.process\nfn main() {\n    match process.run(\"echo hi\").unwrap().output() {\n        ?b {\n            o: bytes = b\n            print(o.decode_lossy())\n        }\n        !e: print(e)\n    }\n}\n",
     );
 }
 
 #[test]
-fn native_process_cmd_arg_must_be_str() {
+fn native_process_run_arg_must_be_str() {
     entry_rejects(
-        "import std.process\nfn main() {\n    print(process.cmd(5))\n}\n",
-        "argument 1 of 'cmd'",
+        "import std.process\nfn main() {\n    print(process.run(5))\n}\n",
+        "argument 1 of 'run'",
     );
 }
 
@@ -264,6 +264,10 @@ fn removed_std_names_are_rejected() {
         ("std.binary", "hex from_hex"),
         ("std.io", "read_file write_file read_bytes write_bytes"),
         ("std.fs", "append"),
+        ("std.process", "cmd run_bytes run_args_bytes"),
+        ("std.iter", "shuffle choice sample"),
+        ("std.duration", "sleep"),
+        ("std.time", "format"),
     ];
     let mut accepted = Vec::new();
     for (module, names) in removed {
@@ -528,14 +532,13 @@ fn harvest_optional_tail_from_trailing_default() {
     assert_eq!(gs.min_params, 2, "no defaults → min_params == len");
 }
 
-/// PROVENANCE + exact sigs — std.process's 7 public fns + the `ProcResult` StructInfo come from the
+/// PROVENANCE + exact sigs — std.process's 4 public fns + the `ProcResult` StructInfo come from the
 /// file-backed `std/process.chz` (harvested), byte-identical to the deleted hand-built arm.
 #[test]
 fn process_fn_sigs_exact() {
     let sig = native_module_sig_via_graph("process");
     let proc = || Ty::Struct("ProcResult".to_string(), vec![]);
     let expected: Vec<(&str, Vec<Ty>, Ty, usize)> = vec![
-        ("cmd", vec![Ty::Str], Ty::result(Ty::Str), 1),
         // S2 — the full one-shot controls (stdin/env/cwd/timeout_ms) are trailing defaults.
         (
             "run",
@@ -588,14 +591,6 @@ fn process_fn_sigs_exact() {
             ],
             Ty::result(Ty::Int),
             1,
-        ),
-        // W6-4 — the byte-exact stdout twins of the two spawn forms.
-        ("run_bytes", vec![Ty::Str], Ty::result(Ty::Bytes), 1),
-        (
-            "run_args_bytes",
-            vec![Ty::Str, Ty::list(Ty::Str)],
-            Ty::result(Ty::Bytes),
-            2,
         ),
     ];
     assert_eq!(sig.fns().count(), expected.len(), "std.process fn count");
@@ -898,7 +893,8 @@ fn math_io_os_rand_fs_representative_sigs_exact() {
     assert_eq!(rand.certain_fn("float").unwrap().ret, Ty::Float);
     assert_eq!(rand.certain_fn("bool").unwrap().ret, Ty::Bool);
     assert_eq!(rand.certain_fn("seed").unwrap().ret, Ty::Nil);
-    assert_eq!(rand.fns().count(), 4);
+    // The 4 scalar fns, and shuffle/choice/sample over them; `_int` is internal.
+    assert_eq!(rand.fns().count(), 7);
 
     let fs = native_module_sig_via_graph("fs");
     // W7-8 — `PathLike` in, `path.Path` out.
@@ -993,7 +989,7 @@ fn math_io_os_rand_fs_runtime_tables_unchanged() {
     // (getpid/platform/hostname/home_dir/temp_dir/environ/setenv/chdir) + S3's 7
     // (cpu_count/which/getppid/unsetenv/uid/gid/username) = 19.
     assert_eq!(crate::native::native_members("std.os").len(), 19);
-    assert_eq!(crate::native::native_members("std.rand").len(), 4);
+    assert_eq!(crate::native::native_members("std.rand").len(), 5);
     // --- fs.stat/fs.walk (gaps §6): 15 original + stat + walk = 17 runtime members; S1 adds 8
     // system natives (remove_dir_all/symlink/readlink/link/make_temp_file/make_temp_dir/truncate/utime) = 25;
     // copy_dir = 26; the 4 whole-file natives of read_file/write_file/read_bytes/write_bytes = 30.
@@ -1768,13 +1764,12 @@ fn time_fn_sigs_exact() {
         ("now_ms", vec![], Ty::Int),
         ("monotonic", vec![], Ty::Float),
         ("sleep_ms", vec![Ty::Int], Ty::Nil),
-        ("format", vec![Ty::Int], Ty::Str),
         ("timer", vec![Ty::Int], Ty::channel(Ty::Nil)),
     ];
     assert_eq!(
         sig.fns().count(),
         expected.len(),
-        "std.time must export exactly its 6 fns"
+        "std.time must export exactly its 5 fns"
     );
     for (name, params, ret) in &expected {
         let fs = sig
@@ -1799,15 +1794,7 @@ fn phase4e_user_file_native_fn_still_rejected() {
 #[test]
 fn native_time_now_is_int_monotonic_is_float() {
     entry_ok(
-        "import std.time\nfn main() {\n    t: int = time.now()\n    m: float = time.monotonic()\n    time.sleep_ms(0)\n    s: str = time.format(t)\n    print(s)\n}\n",
-    );
-}
-
-#[test]
-fn native_time_format_arg_must_be_int() {
-    entry_rejects(
-        "import std.time\nfn main() {\n    print(time.format(\"x\"))\n}\n",
-        "argument 1 of 'format'",
+        "import std.time\nfn main() {\n    t: int = time.now()\n    m: float = time.monotonic()\n    time.sleep_ms(0)\n    print(t)\n}\n",
     );
 }
 

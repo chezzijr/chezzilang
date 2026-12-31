@@ -26,9 +26,6 @@ test "a one shot without stdin reads dev null" {
     line := "test -c /dev/stdin && ! read x && echo null"
     assert process.run(line).unwrap().stdout == b"null\n"
     assert process.run_args("sh", ["-c", line]).unwrap().stdout == b"null\n"
-    assert process.cmd(line).unwrap() == "null\n"
-    assert process.run_bytes(line).unwrap() == b"null\n"
-    assert process.run_args_bytes("sh", ["-c", line]).unwrap() == b"null\n"
 }
 
 test "one shot cwd is the child working directory" {
@@ -304,9 +301,6 @@ test "a fault of a sibling ends each call and its child" {
         "run": fn() { _ := process.run(line) },
         "run with stdin and a timeout": fn() { _ := process.run(line, stdin=b"x", timeout_ms=9000) },
         "run_args": fn() { _ := process.run_args("sh", argv) },
-        "cmd": fn() { _ := process.cmd(line) },
-        "run_bytes": fn() { _ := process.run_bytes(line) },
-        "run_args_bytes": fn() { _ := process.run_args_bytes("sh", argv) },
         "call": fn() { _ := process.call("sh", argv) },
     }
     for name, f in calls {

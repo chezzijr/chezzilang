@@ -1,7 +1,8 @@
 # tests/golden/stdlib/sys.chz — the M8 native trio: std.process (run commands), std.fs (filesystem
-# queries), std.time (clock + date formatting). Only deterministic operations are printed so the
+# queries), std.time (clocks). Only deterministic operations are printed so the
 # golden output is stable (now()/monotonic() are checked as booleans, not values).
 
+import std.datetime
 import std.process
 import std.fs
 import std.path
@@ -18,14 +19,14 @@ fn shown(ps: List[path.Path]) -> str {
     return ",".join(out)
 }
 
-# --- std.process: a command's output comes back as str! (success=stdout, an error=stderr) ---
-match process.cmd("echo hello from the shell") {
-    ?out: print("stdout: " + out.trim())
+# --- std.process: output() is bytes! (success=stdout, an error=stderr) ---
+match process.run("echo hello from the shell").unwrap().output() {
+    ?out: print("stdout: " + out.decode_lossy().trim())
     !e: print("error: " + e.error().trim())
 }
 
-match process.cmd("exit 7") {
-    ?out: print("ok: " + out)
+match process.run("exit 7").unwrap().output() {
+    ?out: print("ok: " + out.decode_lossy())
     !e: print("failed: " + e.error())
 }
 
@@ -50,9 +51,9 @@ match fs.size("tests/golden/stdlib/sysfixture/a.txt") {
     !e: print("error: " + e.error())
 }
 
-# --- std.time: wall clock (non-deterministic → booleans), then deterministic formatting ---
+# --- std.time: wall clock (non-deterministic → booleans), then the text of a fixed epoch ---
 print("now > 0: {time.now() > 0}")
 print("monotonic >= 0: {time.monotonic() >= 0.0}")
 time.sleep_ms(0)
-print("format(0): " + time.format(0))
-print("format(1700000000): " + time.format(1700000000))
+print("format(0): {datetime.from_epoch(0)}")
+print("format(1700000000): {datetime.from_epoch(1700000000)}")

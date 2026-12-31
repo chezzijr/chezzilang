@@ -2061,19 +2061,19 @@ main()
     }
 }
 
-/// D5 owe #1 — a wait for a *subprocess* (`process.cmd`, returns `Result[str]`) parks its fiber, and
+/// D5 owe #1 — a wait for a *subprocess* (`process.run`) parks its fiber, and
 /// the `match` continues correctly past the call. `N` fibers (≫ the core pool) each run a trivial
 /// command and bump a `Shared` on `Ok` — the join sum must be exactly `N`. Watchdog 30 s.
 #[test]
-fn d5_owe1_blocking_process_cmd_offloads_and_resumes_correctly() {
+fn d5_owe1_blocking_process_run_offloads_and_resumes_correctly() {
     let n = 64usize;
     let src = format!(
         "import Shared from std.concurrency\n\
 import std.process
 
 fn checker(sink: Shared[int]) {{
-    match process.cmd(\"true\") {{
-        ?out: sink.update(fn(x): x + 1)
+    match process.run(\"true\").unwrap().output() {{
+        ?_: sink.update(fn(x): x + 1)
         !e: print(e.error())
     }}
 }}
@@ -2091,7 +2091,7 @@ fn main() {{
 main()
 "
     );
-    let entry = write_temp_chz("d5_owe1_cmd", &src);
+    let entry = write_temp_chz("d5_owe1_run", &src);
     let run_entry = entry.clone();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -2104,10 +2104,10 @@ main()
     let _ = std::fs::remove_file(&entry);
     match result {
         Ok((out, _err, res, _code)) => {
-            assert!(res.is_ok(), "process.cmd nursery faulted: {res:?}");
+            assert!(res.is_ok(), "process.run nursery faulted: {res:?}");
             assert_eq!(out, format!("{n}\n"));
         }
-        Err(_) => panic!("hung — D5 owe #1 process.cmd offload/resume regressed"),
+        Err(_) => panic!("hung — D5 owe #1 process.run offload/resume regressed"),
     }
 }
 

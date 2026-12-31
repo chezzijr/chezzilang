@@ -118,7 +118,7 @@ fact appears. A free function comes first; a method needs a `native struct` decl
 | `std.concurrency` | a bare `Lock`/`RwLock` for several values. Open owner question; recommendation: use `Shared` as the mutex, add `Lock` only when a program needs it | P3 |
 | `std.concurrency.collection` | a stack, a deque, a priority queue, a bounded queue that drops | P3 |
 | text | Unicode normalization, grapheme clusters, latin1 and utf16 codecs | P3 |
-| numeric | statistics, decimals, `rand.choice`/`shuffle`/`uniform`/`gauss` | P3 |
+| numeric | statistics, decimals, `rand.uniform`/`gauss` | P3 |
 | `std.collections` | `Matrix[T]` | P4 |
 | terminal | colours, progress bars, TTY width | P4 |
 

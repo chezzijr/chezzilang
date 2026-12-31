@@ -326,9 +326,9 @@ fn json_int_boundary_consistency_parity() {
 }
 
 #[test]
-fn process_cmd_ok_and_err_parity() {
+fn process_output_ok_and_err_parity() {
     let out = golden_entry(
-        "import std.process\nmatch process.cmd(\"printf abc\") {\n    ?s: print(\"ok:\" + s)\n    !e: print(\"err:\" + e)\n}\nmatch process.cmd(\"exit 2\") {\n    ?s: print(\"ok\")\n    !e: print(\"err:\" + e)\n}\n",
+        "import std.process\nmatch process.run(\"printf abc\").unwrap().output() {\n    ?b: print(\"ok:\" + b.decode_lossy())\n    !e: print(\"err:\" + e)\n}\nmatch process.run(\"exit 2\").unwrap().output() {\n    ?_: print(\"ok\")\n    !e: print(\"err:\" + e)\n}\n",
     );
     assert_eq!(out, "ok:abc\nerr:command exited with status 2\n");
 }
@@ -390,9 +390,9 @@ fn fs_stat_walk_fileinfo_parity() {
 }
 
 #[test]
-fn time_format_parity() {
+fn datetime_from_epoch_text_parity() {
     let out = golden_entry(
-        "import std.time\nprint(time.format(0))\nprint(time.format(1700000000))\nprint(time.now() > 0)\n",
+        "import std.datetime\nimport std.time\nprint(datetime.from_epoch(0))\nprint(datetime.from_epoch(1700000000))\nprint(time.now() > 0)\n",
     );
     assert_eq!(out, "1970-01-01 00:00:00\n2023-11-14 22:13:20\ntrue\n");
 }
