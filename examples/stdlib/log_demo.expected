@@ -3,3 +3,6 @@ WARN careful
 ERROR boom
 DEBUG now-visible
 [2020-01-01T00:00:00Z] ERROR stamped
+INFO saved id=42 name="Ann B"
+WARN slow request=r1 ms=900
+{"level":"INFO","msg":"saved","id":42,"name":"Ann B"}

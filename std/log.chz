@@ -6,6 +6,14 @@
 # file, an `io.Buffer` in a test. Each line is one write; a write that fails is ignored. Tasks may
 # share a logger: it writes one line at a time.
 #
+# A line can carry fields, and `log.new(json=true)` writes each line as one JSON object:
+#
+#   lg.info("saved", {"id": 42, "name": "Ann B"})
+#       INFO saved id=42 name="Ann B"
+#       {"level":"INFO","msg":"saved","id":42,"name":"Ann B"}
+#
+# `lg.with_fields({"request": id})` is a logger that adds these fields to each of its lines.
+#
 # Levels, from lowest to highest: `Level.Debug < Level.Info < Level.Warn < Level.Error`, as in
 # `lg.set_level(log.Level.Warn)`. A level prints as its name in capitals ("WARN").
 #
@@ -14,6 +22,7 @@
 # line without any timestamp.
 
 import std.io
+import std.json as std_json
 
 # How serious a message is. Levels compare in the order they are listed.
 enum Level(Comparable, Hashable, Stringable) {
@@ -71,6 +80,9 @@ struct Logger {
     prefix: str
     # Full while a task writes.
     _lock: Channel[bool] = Channel(1)
+    _json: bool = false
+    # What `with_fields` gave.
+    _fields: Map[str, Any] = {}
 
     # Set the minimum level; messages below it are dropped.
     fn set_level(self, level: Level) {
@@ -83,43 +95,120 @@ struct Logger {
         self.prefix = p
     }
 
+    # A logger that adds `fields` to each line, after those that this one adds. It writes to the same
+    # writer; a later `set_level` or `set_prefix` of one does not change the other.
+    fn with_fields(self, fields: Map[str, Any]) -> Logger {
+        return Logger(self.min_level, self.out, self.prefix, self._lock, self._json, self._all(fields))
+    }
+
+    # The fields of this logger, then `fields`. A name that both have gets the value of `fields`.
+    fn _all(self, fields: Map[str, Any]) -> Map[str, Any] {
+        both: Map[str, Any] = {}
+        for k, v in self._fields { both[k] = v }
+        for k, v in fields { both[k] = v }
+        return both
+    }
+
     # Write `msg` at `level` when it is at or above `min_level`, including the prefix if set.
-    fn log_at(self, level: Level, msg: str) {
+    #
+    # `fields` follow the message as `name=value`, in quotes when the value is empty or holds a blank, a `"`,
+    # a `=` or a control character. In JSON they are keys beside `level`, `msg` and `prefix`; a field of one
+    # of these names gets a `_` in front, or more when that name is taken. A value that JSON cannot hold is
+    # written as its text, and one whose `str` panics as `!PANIC: ` and the reason.
+    fn log_at(self, level: Level, msg: str, fields: Map[str, Any] = {}) {
         if level < self.min_level {
             return
         }
-        line := format_line(level, msg)
-        if self.prefix != "" {
-            line = self.prefix + " " + line
-        }
+        all := self._all(fields)
+        line := if self._json: _json_line(level, self.prefix, msg, all) else: _text_line(level, self.prefix, msg, all)
         self._lock.send(true)
         defer self._lock.try_recv()
         _ := self.out.write_bytes((line + "\n").encode())
     }
 
     # Log a debug message.
-    fn debug(self, msg: str) {
-        self.log_at(Level.Debug, msg)
+    fn debug(self, msg: str, fields: Map[str, Any] = {}) {
+        self.log_at(Level.Debug, msg, fields)
     }
 
     # Log an info message.
-    fn info(self, msg: str) {
-        self.log_at(Level.Info, msg)
+    fn info(self, msg: str, fields: Map[str, Any] = {}) {
+        self.log_at(Level.Info, msg, fields)
     }
 
     # Log a warning message.
-    fn warn(self, msg: str) {
-        self.log_at(Level.Warn, msg)
+    fn warn(self, msg: str, fields: Map[str, Any] = {}) {
+        self.log_at(Level.Warn, msg, fields)
     }
 
     # Log an error message.
-    fn error(self, msg: str) {
-        self.log_at(Level.Error, msg)
+    fn error(self, msg: str, fields: Map[str, Any] = {}) {
+        self.log_at(Level.Error, msg, fields)
+    }
+}
+
+fn _text_line(level: Level, prefix: str, msg: str, fields: Map[str, Any]) -> str {
+    line := format_line(level, msg)
+    if prefix != "" { line = prefix + " " + line }
+    for k, v in fields { line += " " + _word(k) + "=" + _word(_shown(v)) }
+    return line
+}
+
+# The text of `v`. A `str` method that panics must not stop the program that logs (Go `slog`).
+fn _shown(v: Any) -> str {
+    out := ""
+    r := recover { out = "{v}" }
+    match r {
+        ?_ { return out }
+        !e { return "!PANIC: " + e.error() }
+    }
+}
+
+# `s`, or `s` in quotes with its control characters escaped when a reader could split it.
+fn _word(s: str) -> str {
+    plain := s != ""
+    out := ""
+    for c in s {
+        n := ord(c)
+        if n > 126 and (n < 160 or c.is_space()) {
+            # JSON leaves these as they are.
+            out += "\\u{n:04x}"
+            plain = false
+        } else {
+            quoted := std_json.escape(c)
+            out += quoted[1..quoted.len() - 1]
+            if n < 33 or c == "\"" or c == "=" { plain = false }
+        }
+    }
+    return if plain: s else: "\"" + out + "\""
+}
+
+fn _json_line(level: Level, prefix: str, msg: str, fields: Map[str, Any]) -> str {
+    parts := ["\"level\":\"{level}\""]
+    if prefix != "" { parts.push("\"prefix\":" + std_json.escape(prefix)) }
+    parts.push("\"msg\":" + std_json.escape(msg))
+    for k, v in fields {
+        name := k
+        if k in ["level", "prefix", "msg"] {
+            name = "_" + k
+            while name in fields { name = "_" + name }
+        }
+        parts.push(std_json.escape(name) + ":" + _json_value(v))
+    }
+    return "{{" + ",".join(parts) + "}}"
+}
+
+fn _json_value(v: Any) -> str {
+    out := ""
+    r := recover { out = std_json.encode(v) }
+    match r {
+        ?_ { return out }
+        !_ { return std_json.escape(_shown(v)) }
     }
 }
 
 # Construct a Logger with minimum level `min_level` (default `Level.Info`), output to `out` (default
-# stderr) and no prefix.
-fn new(min_level: Level = Level.Info, out: io.Writer = io.stderr()) -> Logger {
-    return Logger(min_level, out, "")
+# stderr) and no prefix. With `json` each line is a JSON object.
+fn new(min_level: Level = Level.Info, out: io.Writer = io.stderr(), json: bool = false) -> Logger {
+    return Logger(min_level, out, "", _json=json)
 }

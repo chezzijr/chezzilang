@@ -27,3 +27,12 @@ print(log.format_line(log.Level.Warn, "pure"))
 # (5) A stdout-target logger (out=io.stdout()) → STDOUT.
 so := log.new(log.Level.Debug, io.stdout())
 so.info("stdout-line")
+
+# (6) Fields after the message, and a child logger that adds the same ones to each of its lines.
+fields := log.new()
+fields.info("saved", {"id": 42, "name": "Ann B"})
+request := fields.with_fields({"request": "r1"})
+request.warn("slow", {"ms": 900})
+
+# (7) Each line as a JSON object.
+log.new(json=true).info("saved", {"id": 42, "name": "Ann B"})

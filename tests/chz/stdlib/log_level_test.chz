@@ -3,7 +3,9 @@
 
 import std.io
 import std.time
+import std.json
 import std.log
+import Stringable from std.string
 
 test "levels sort from debug to error" {
     want := [log.Level.Debug, log.Level.Info, log.Level.Warn, log.Level.Error]
@@ -119,4 +121,134 @@ test "a panic of the writer does not lock the logger" {
     }
     lg.info("b")
     assert w.n == 2
+}
+
+# ----- fields --------------------------------------------------------------------------------
+
+struct Point { x: int }
+
+fn _twice(n: int) -> int { return n * 2 }
+
+# What `f` logs, as text and as JSON.
+fn _both(f: fn(log.Logger)) -> (str, str) {
+    a := io.Buffer()
+    b := io.Buffer()
+    f(log.new(log.Level.Debug, a))
+    f(log.new(log.Level.Debug, b, json=true))
+    return (a.read_text().unwrap(), b.read_text().unwrap())
+}
+
+test "fields follow the message in their order" {
+    text, js := _both(fn (lg: log.Logger): lg.info("saved", {"id": 42, "name": "Ann B"}))
+    assert text == "INFO saved id=42 name=\"Ann B\"\n", text
+    assert js == "{{\"level\":\"INFO\",\"msg\":\"saved\",\"id\":42,\"name\":\"Ann B\"}}\n", js
+}
+
+test "each level takes fields" {
+    text, _ := _both(fn (lg: log.Logger) {
+        lg.debug("a", {"n": 1})
+        lg.warn("b", {"n": 2})
+        lg.error("c", {"n": 3})
+        lg.log_at(log.Level.Info, "d", {"n": 4})
+    })
+    assert text == "DEBUG a n=1\nWARN b n=2\nERROR c n=3\nINFO d n=4\n", text
+}
+
+test "a value of each kind" {
+    text, js := _both(fn (lg: log.Logger): lg.info("m", {
+        "f": 1.5, "b": true, "none": None, "some": ?3, "list": [1, 2], "map": {"k": "v"}, "p": Point(1),
+        "bytes": b"\xff", "nan": 0.0 / 0.0, "fn": _twice,
+    }))
+    assert text.starts_with("INFO m f=1.5 b=true none=None some="), text
+    assert text.contains(" list=\"[1, 2]\" ") and text.contains(" p=\"Point(x=1)\" "), text
+    assert text.count("\n") == 1, text
+    assert js == "{{\"level\":\"INFO\",\"msg\":\"m\",\"f\":1.5,\"b\":true,\"none\":null,\"some\":3,\"list\":[1,2],\"map\":{{\"k\":\"v\"}},\"p\":{{\"x\":1}},\"bytes\":\"b'\\\\xff'\",\"nan\":\"NaN\",\"fn\":\"<fn _twice>\"}}\n", js
+}
+
+# A value that a client sent must not start a line of its own, or add a field.
+test "a value cannot end the line or start a field" {
+    for v in ["a\nERROR fake", "a b=c", "a=b", "say \"hi\"", "", "\t", "\u{1b}[2J"] {
+        text, js := _both(fn (lg: log.Logger): lg.info("m", {"v": v}))
+        assert text == "INFO m v={json.escape(v)}\n", text
+        assert json.parse(js).unwrap()["v"].as_str() == ?v, js
+        key, _ := _both(fn (lg: log.Logger): lg.info("m", {v: 1}))
+        assert key == "INFO m {json.escape(v)}=1\n", key
+    }
+    # JSON leaves these as they are, but a reader or a terminal can take them for a line end or a command.
+    for v, want in {"\u{7f}": "007f", "\u{85}": "0085", "\u{9b}": "009b", "\u{a0}": "00a0", "\u{2028}": "2028", "\u{3000}": "3000"} {
+        text, js := _both(fn (lg: log.Logger): lg.info("m", {"v": "a" + v + "b"}))
+        assert text == "INFO m v=\"a\\u{want}b\"\n", text
+        assert json.parse(js).unwrap()["v"].as_str() == ?("a" + v + "b"), js
+    }
+    # A `\` alone needs no quotes, as in Go.
+    path, _ := _both(fn (lg: log.Logger): lg.info("m", {"v": "C:\\tmp"}))
+    assert path == "INFO m v=C:\\tmp\n", path
+    # Text in another alphabet needs no quotes.
+    text, _ := _both(fn (lg: log.Logger): lg.info("m", {"v": "\u{e9}t\u{e9}"}))
+    assert text == "INFO m v=\u{e9}t\u{e9}\n", text
+}
+
+struct Bad(Stringable) {
+    f: fn(int) -> int = _twice
+    fn str(self) -> str { panic("no text") }
+}
+
+test "a field that has no text does not stop the program" {
+    text, js := _both(fn (lg: log.Logger): lg.info("m", {"v": Bad(), "n": 1}))
+    assert text == "INFO m v=\"!PANIC: no text\" n=1\n", text
+    assert js == "{{\"level\":\"INFO\",\"msg\":\"m\",\"v\":\"!PANIC: no text\",\"n\":1}}\n", js
+}
+
+test "json keeps its own keys" {
+    b := io.Buffer()
+    lg := log.new(out=b, json=true)
+    lg.set_prefix("p\n")
+    lg.info("m\"", {"level": 1, "msg": 2, "prefix": 3})
+    assert b.read_text().unwrap() == "{{\"level\":\"INFO\",\"prefix\":\"p\\n\",\"msg\":\"m\\\"\",\"_level\":1,\"_msg\":2,\"_prefix\":3}}\n"
+    # No key is there twice.
+    _, js := _both(fn (l: log.Logger): l.info("m", {"level": 1, "_level": 2}))
+    assert js == "{{\"level\":\"INFO\",\"msg\":\"m\",\"__level\":1,\"_level\":2}}\n", js
+}
+
+test "a child adds its fields and changes nothing else" {
+    b := io.Buffer()
+    lg := log.new(out=b)
+    given: Map[str, Any] = {"request": "r1", "n": 1}
+    child := lg.with_fields(given)
+    given["late"] = true
+    child.warn("slow", {"n": 2, "ms": 900})
+    child.with_fields({"user": 7}).info("deep")
+    child.info("again")
+    child.set_level(log.Level.Error)
+    child.info("dropped")
+    lg.info("plain")
+    assert b.read_text().unwrap() == "WARN slow request=r1 n=2 ms=900\nINFO deep request=r1 n=1 user=7\nINFO again request=r1 n=1\nINFO plain\n"
+}
+
+struct Counts(Stringable) {
+    n: int = 0
+    fn str(self) -> str {
+        self.n += 1
+        return "x"
+    }
+}
+
+test "a dropped line does not format its fields" {
+    c := Counts()
+    log.new(out=io.Buffer()).debug("m", {"c": c})
+    assert c.n == 0
+}
+
+test "a parent and its child write one at a time" {
+    w := Alone()
+    lg := log.new(out=w)
+    parallel {
+        for t in 0..8 {
+            spawn {
+                mine := if t % 2 == 0: lg else: lg.with_fields({"t": t})
+                for i in 0..5 { mine.info("x", {"i": i}) }
+            }
+        }
+    }
+    assert w.overlaps == 0 and w.n == 40
 }

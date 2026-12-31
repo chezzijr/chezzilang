@@ -109,7 +109,7 @@ fact appears. A free function comes first; a method needs a `native struct` decl
 | `std.json` | a streaming parser, JSON pointer and patch | P2 |
 | checksums | `crc32`, `adler32`, `fnv` | P2 |
 | `std.regex` | a compiled `Regex` handle, named groups | P2 |
-| `std.log` | structured fields, handlers | P2 |
+| `std.log` | handlers | P2 |
 | `std.flag` | subcommands, required flags, a check for a flag declared twice | P2 |
 | `std.collections` | `BitSet`, `RingBuffer[T]` (last N; `Channel(cap)` blocks instead of dropping), `SortedList[T]` | P2 |
 | `std.collections` | `LRU[K, V]` (`memoize` has no limit), `Trie[K, V]`, `UnionFind` | P3 |

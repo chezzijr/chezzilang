@@ -150,6 +150,7 @@ fn std_internal_names_are_hidden_from_user_modules() {
         ("std.flag", "Flag", "_usage"),
         ("std.flag", "FlagSet", "_add"),
         ("std.log", "Level", "_rank"),
+        ("std.log", "Logger", "_all"),
         ("std.concurrency.executor", "Executor", "_worker"),
         ("std.concurrency.broadcast", "Receiver", "_accept"),
         ("std.concurrency.broadcast", "Receiver", "_step"),
@@ -233,6 +234,8 @@ fn std_internal_names_are_hidden_from_user_modules() {
         ("std.io", "Buffer", "_data"),
         ("std.io", "Buffer", "_pos"),
         ("std.log", "Logger", "_lock"),
+        ("std.log", "Logger", "_json"),
+        ("std.log", "Logger", "_fields"),
         ("std.net", "Socket", "_fd"),
         ("std.net", "Socket", "_carry"),
         ("std.net", "Socket", "_limit"),
@@ -307,6 +310,13 @@ fn std_internal_names_are_hidden_from_user_modules() {
         (url, "u", "Url", "_fragment"),
         (url, "q", "Query", "_pairs"),
         ("import std.log\nlg := log.new()\n", "lg", "Logger", "_lock"),
+        ("import std.log\nlg := log.new()\n", "lg", "Logger", "_json"),
+        (
+            "import std.log\nlg := log.new()\n",
+            "lg",
+            "Logger",
+            "_fields",
+        ),
         (child, "c", "Child", "_process"),
         (child, "c", "Child", "_in"),
         (child, "c", "Child", "_out"),
@@ -405,6 +415,10 @@ fn std_internal_names_are_hidden_from_user_modules() {
     entry_rejects(
         "import std.log\nprint(log.Level.Info._rank())\n",
         "'_rank' is private to module 'std.log'",
+    );
+    entry_rejects(
+        "import std.log\nprint(log.new()._all({}))\n",
+        "'_all' is private to module 'std.log'",
     );
     entry_ok("import std.log\nprint(log.Level.Info < log.Level.Warn)\n");
     for (call, name) in [
