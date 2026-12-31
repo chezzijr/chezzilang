@@ -12,7 +12,11 @@ chezzi-syntax = { path = "../chezzi-syntax" }
 # version-pinned with `=`: a `cargo update` must not move them under the RFC-vector tests).
 argon2 = { version = "=0.6.0", default-features = false, features = ["alloc"] }
 chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
+hmac = "=0.13.0"
+md-5 = { version = "=0.11.0", default-features = false }
 pbkdf2 = { version = "=0.13.0", features = ["sha2"] }
+sha1 = { version = "=0.11.0", default-features = false }
+sha2 = { version = "=0.11.3", default-features = false }
 subtle = "=2.6.1"
 # P2 Unit 4 — `std.compression` one-shot gzip/zlib/raw DEFLATE (owner-approved `flate2`, pure-Rust
 # miniz_oxide backend by default).
