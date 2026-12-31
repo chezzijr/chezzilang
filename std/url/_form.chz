@@ -1,0 +1,10 @@
+# std.url._form — the text of a query and of a web form, a part of `std.url`.
+#
+# A file apart, so that `std.request` loads neither `Query` nor the URL parser.
+
+import std.encoding
+
+# `a=1&b=two%20words`: the pairs in order, both sides percent-encoded
+fn encode(pairs: List[(str, str)]) -> str {
+    return "&".join([encoding.url_encode(k) + "=" + encoding.url_encode(v) for k, v in pairs])
+}

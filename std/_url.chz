@@ -1,0 +1,14 @@
+# std._url — the native side of std.url, internal to std: use `std.url`.
+#
+# The URL parser is the `url` crate (`src/native/url.rs`), which `std.request` also uses to follow a
+# redirect: so both read the same host out of a URL.
+#
+# Each function gives the parts of one URL: its text, scheme, user, password, host, port, path, query
+# and fragment.
+
+# The URL `text`, which must have a scheme.
+native fn parse(text: str) -> (str, str, str, str?, str?, int?, str, str?, str?)!
+# The URL that the reference `ref` names on the page `base`.
+native fn join(base: str, ref: str) -> (str, str, str, str?, str?, int?, str, str?, str?)!
+# The URL `text` with another query; `""` leaves it out.
+native fn with_query(text: str, query: str) -> (str, str, str, str?, str?, int?, str, str?, str?)!

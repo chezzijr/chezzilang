@@ -1,0 +1,158 @@
+# tests/chz/stdlib/url_test.chz — `std.url`: the parts of a URL, `join`, `with_query`, and `Query`.
+#
+# The rules are those of the browsers (WHATWG), run on the `url` crate 2.5.8. The host of a URL is
+# security-relevant: a check of it against a list must see the host that a client connects to.
+
+import std.url
+
+fn _u(text: str) -> url.Url { return url.parse(text).unwrap() }
+
+fn _error(r: url.Url!) -> str {
+    match r {
+        ?u { return "no error: {u}" }
+        !e { return e.error() }
+    }
+}
+
+test "the parts of a url" {
+    u := _u("https://ann:pw@api.test:8080/a/b?x=1#frag")
+    assert u.scheme() == "https"
+    assert u.user() == "ann"
+    assert u.password() == ?"pw"
+    assert u.host() == ?"api.test"
+    assert u.port() == ?8080
+    assert u.path() == "/a/b"
+    assert u.query().get("x") == ?"1"
+    assert u.fragment() == ?"frag"
+    assert "{u}" == "https://ann:pw@api.test:8080/a/b?x=1#frag"
+}
+
+test "a missing part is none or empty" {
+    u := _u("https://example.com")
+    assert u.user() == "" and u.password() == None and u.port() == None and u.fragment() == None
+    assert u.path() == "/"
+    assert u.query() == url.Query()
+    m := _u("mailto:x")
+    assert m.scheme() == "mailto" and m.host() == None and m.path() == "x"
+    assert _u("http://h:/p").port() == None
+}
+
+test "the text is normalized" {
+    for given, want in {
+        "https://example.com": "https://example.com/",
+        "HTTPS://EXAMPLE.COM/X": "https://example.com/X",
+        "http://h:80/": "http://h/",
+        "http://h/a/../b": "http://h/b",
+        "http://h/a b?q=a b#c d": "http://h/a%20b?q=a%20b#c%20d",
+        " http://h/x ": "http://h/x",
+        "http://ex\u{e4}mple.com/": "http://xn--exmple-cua.com/",
+        "http://h/%zz": "http://h/%zz",
+    } {
+        assert "{_u(given)}" == want, given
+        assert _u(given) == _u(want), given
+    }
+}
+
+test "the host is the one a client connects to" {
+    for given, want in {
+        "http://example.com:pw@evil.com/x": "evil.com",
+        "http://a@b@c/x": "c",
+        "http://h\\@evil.com/": "h",
+        "http://127.1/": "127.0.0.1",
+        "http://[::1]:8080/a": "[::1]",
+    } {
+        assert _u(given).host() == ?want, given
+    }
+    assert _u("http://[::1]:8080/a").port() == ?8080
+}
+
+test "text that is no url is an error" {
+    for given in ["/local/path?y=2", "//h/p", "", "/p/a://b", "://x", "a//b"] {
+        assert _error(url.parse(given)) == "relative URL without a base", given
+    }
+    assert _error(url.parse("http://")) == "empty host"
+    assert _error(url.parse("http://h:99999/")) == "invalid port number"
+}
+
+test "join follows a link" {
+    base := _u("http://h:81/a/b?x=1#f")
+    for ref, want in {
+        "/c": "http://h:81/c",
+        "c": "http://h:81/a/c",
+        "?y=2": "http://h:81/a/b?y=2",
+        "#g": "http://h:81/a/b?x=1#g",
+        "../../..": "http://h:81/",
+        "//e.com:82/z?x=1#f": "http://e.com:82/z?x=1#f",
+        "//u:pw@e.com/p": "http://u:pw@e.com/p",
+        "https://o/p": "https://o/p",
+        "": "http://h:81/a/b?x=1",
+    } {
+        assert "{base.join(ref).unwrap()}" == want, ref
+    }
+    assert _error(_u("mailto:x").join("y")) == "relative URL with a cannot-be-a-base base"
+    assert _error(base.join("http://h:99999/")) == "invalid port number"
+}
+
+test "with query gives a new url" {
+    u := _u("https://api.test:8080/items?tag=a&tag=b#top")
+    q := u.query()
+    assert q.get("tag") == ?"a" and q.all("tag") == ["a", "b"]
+    q.set("page", "2")
+    assert "{u.with_query(q)}" == "https://api.test:8080/items?tag=a&tag=b&page=2#top"
+    assert "{u}" == "https://api.test:8080/items?tag=a&tag=b#top"
+    assert u.query().get("page") == None
+    assert "{u.with_query(url.Query())}" == "https://api.test:8080/items#top"
+}
+
+test "query text" {
+    assert "{url.Query.of({"q": "a b", "x": "1", "a&b": "c=d"})}" == "q=a%20b&x=1&a%26b=c%3Dd"
+    assert "{url.Query()}" == ""
+    assert "{url.Query.of({"k": ""})}" == "k="
+    assert "{url.Query.of({"name": "John Doe", "lang": "C++"})}" == "name=John%20Doe&lang=C%2B%2B"
+}
+
+test "query parse" {
+    for text, want in {
+        "": [],
+        "flag": [("flag", "")],
+        "q=a+b": [("q", "a b")],
+        "q=a%20b": [("q", "a b")],
+        "a=1&a=2": [("a", "1"), ("a", "2")],
+        "?x=1": [("x", "1")],
+        "??x=1": [("?x", "1")],
+        "k=%2G": [("k", "%2G")],
+        "k=%FF+": [("k", "%FF+")],
+        "&a=1&&b=2&": [("a", "1"), ("b", "2")],
+        "a=b=c": [("a", "b=c")],
+        "=v": [("", "v")],
+    } {
+        assert [p for p in url.Query.parse(text)] == want, text
+    }
+}
+
+# No text in a key or a value can end it, or start another pair or a fragment.
+test "a query reads back what it holds" {
+    odd := ["&", "=", "#", "+", "%", "%26", "?", " ", "\n", "\u{e9}", "a=1&b=2", "", "/"]
+    for k in odd {
+        for v in odd {
+            q := url.Query()
+            q.add(k, v)
+            q.add(k, "second")
+            assert url.Query.parse("?{q}") == q, "{k} {v}"
+            assert _u("http://h/").with_query(q).query() == q, "{k} {v}"
+        }
+    }
+}
+
+test "query set add remove and in" {
+    q := url.Query.parse("a=1&b=2&a=3")
+    q.set("a", "4")
+    assert [p for p in q] == [("b", "2"), ("a", "4")]
+    q.add("b", "5")
+    assert q.all("b") == ["2", "5"] and "b" in q and not ("c" in q)
+    q.remove("b")
+    assert q == url.Query.of({"a": "4"})
+    x := url.Query()
+    x.add("k", "v")
+    assert url.Query() == url.Query.parse("")
+}

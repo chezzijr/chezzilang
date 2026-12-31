@@ -1314,21 +1314,6 @@ fn enc_fn_sigs_exact() {
         ("hex_decode", vec![Ty::Str], Ty::result(Ty::Str)),
         ("url_encode", vec![Ty::Str], Ty::Str),
         ("url_decode", vec![Ty::Str], Ty::result(Ty::Str)),
-        (
-            "query_encode",
-            vec![Ty::Map(Box::new(Ty::Str), Box::new(Ty::Str))],
-            Ty::Str,
-        ),
-        (
-            "query_decode",
-            vec![Ty::Str],
-            Ty::Map(Box::new(Ty::Str), Box::new(Ty::Str)),
-        ),
-        (
-            "url_parse",
-            vec![Ty::Str],
-            Ty::Map(Box::new(Ty::Str), Box::new(Ty::Str)),
-        ),
     ];
     assert_eq!(sig.fns().count(), expected.len(), "std.encoding fn count");
     for (name, params, ret) in &expected {
@@ -2065,6 +2050,15 @@ const STD_ROWS: &[IterRow] = &[
         elem: "int",
         want: "[1, 3, 5]",
         unordered: true,
+    },
+    // Python's `urllib.parse.parse_qsl("b=1&a=2&b=3")`, and the order of the text.
+    IterRow {
+        name: "Query",
+        head: "import Query from std.url\n",
+        make: "v := Query.parse('b=1&a=2&b=3')",
+        elem: "(str, str)",
+        want: "[('b', '1'), ('a', '2'), ('b', '3')]",
+        unordered: false,
     },
     IterRow {
         name: "Range",

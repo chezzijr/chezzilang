@@ -1,0 +1,81 @@
+# std.url — URLs and their queries.
+#
+#   u := url.parse("https://api.test:8080/items?tag=a&tag=b")?
+#   print(u.host(), u.path())           # api.test /items
+#   print(u.query().all("tag"))         # ['a', 'b']
+#   print(u.join("/login")?)            # https://api.test:8080/login
+#
+# A `Url` has a scheme and does not change: `with_query` and `join` give a new one. It follows the rules
+# of the browsers (the WHATWG URL standard), so the text can differ from what was parsed: the scheme
+# and the host are in lower case, an empty path is `/`, `..` is resolved, the default port is left
+# out, and a space is `%20`.
+#
+# The parts of a `Url` keep their percent-encoding; the keys and values of a `Query` are decoded.
+
+import std._url
+import Query from std.url._query
+import Eq from std.cmp
+import Stringable from std.string
+
+# A parsed URL. `print` shows all of it, and so the password when it has one.
+struct Url(Stringable, Eq) {
+    _text: str
+    _scheme: str
+    _user: str
+    _password: str?
+    _host: str?
+    _port: int?
+    _path: str
+    _query: str?
+    _fragment: str?
+
+    # the scheme in lower case, such as `"https"`
+    fn scheme(self) -> str { return self._scheme }
+
+    # the user name before an `@` (`""` when it has none)
+    fn user(self) -> str { return self._user }
+
+    # the password before an `@`
+    fn password(self) -> str? { return self._password }
+
+    # the host in lower case, never with a user name; an IPv6 address keeps its `[]`. `None` for a URL
+    # without one, such as `mailto:x`
+    fn host(self) -> str? { return self._host }
+
+    # the port, when the URL names one that is not the default of its scheme
+    fn port(self) -> int? { return self._port }
+
+    # the path, such as `"/items"`
+    fn path(self) -> str { return self._path }
+
+    # the query (an empty one when the URL has none); a change of it does not change this URL
+    fn query(self) -> Query { return Query.parse(self._query ?? "") }
+
+    # the text after `#`
+    fn fragment(self) -> str? { return self._fragment }
+
+    # this URL with the query `q`; an empty `q` leaves the `?` out
+    fn with_query(self, q: Query) -> Url {
+        return _of(_url.with_query(self._text, q.str()).unwrap())
+    }
+
+    # What the link `ref` means on the page of this URL: another path (`"/login"`, `"../x"`), a query
+    # (`"?page=2"`), another host (`"//cdn.test/a.js"`) or a whole URL.
+    fn join(self, ref: str) -> Url! {
+        return ?_of(_url.join(self._text, ref)?)
+    }
+
+    # the whole URL
+    fn str(self) -> str { return self._text }
+}
+
+fn _of(p: (str, str, str, str?, str?, int?, str, str?, str?)) -> Url {
+    text, scheme, user, password, host, port, path, query, fragment := p
+    return Url(text, scheme, user, password, host, port, path, query, fragment)
+}
+
+# The URL `text`. An error when it has no scheme (`"/items"`; use `join` for those), an empty host or a
+# wrong port.
+fn parse(text: str) -> Url! {
+    return ?_of(_url.parse(text)?)
+}

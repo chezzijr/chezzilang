@@ -1,0 +1,85 @@
+# std.url._query — the query of a URL and the fields of a web form, a part of `std.url`: import `Query`
+# from there.
+
+import std.encoding
+import std.url._form
+import Eq from std.cmp
+import Contains from std.ops
+import Iterable, Iterator from std.iter
+import Stringable from std.string
+
+# The keys and values of a query. A key can have more than one value; the order is kept. `for key, value
+# in q` gives each value, and `"page" in q` looks for a key. `print` shows the encoded text, without a `?`.
+struct Query(Stringable, Contains[str], Iterable[(str, str)], Eq) {
+    _pairs: List[(str, str)] = []
+
+    # The query in `text`, which may start with `?`, as `http.Request.query` or a web form holds it. A `+`
+    # is a space, and a key without `=` has the value `""`. A wrong escape is kept as it is.
+    fn parse(text: str) -> Query {
+        q := Query()
+        body := if text.starts_with("?"): text[1..text.len()] else: text
+        for part in body.split("&") {
+            if part == "" { continue }
+            eq := part.index_of("=")
+            if eq < 0 {
+                q.add(_decode(part), "")
+            } else {
+                q.add(_decode(part[0..eq]), _decode(part[eq + 1..part.len()]))
+            }
+        }
+        return q
+    }
+
+    # The query of a map: `Query.of({"page": "2"})`.
+    fn of(m: Map[str, str]) -> Query {
+        return Query([(k, v) for k, v in m])
+    }
+
+    # the first value of `key` (`None` when it has none)
+    fn get(self, key: str) -> str? {
+        for k, v in self._pairs {
+            if k == key { return ?v }
+        }
+        return None
+    }
+
+    # every value of `key`, in order (`[]` when it has none)
+    fn all(self, key: str) -> List[str] {
+        return [v for k, v in self._pairs if k == key]
+    }
+
+    # does the key `item` have a value?
+    fn contains(self, item: str) -> bool {
+        return self.get(item) != None
+    }
+
+    # give `key` this one value, in place of all it has
+    fn set(self, key: str, value: str) {
+        self.remove(key)
+        self.add(key, value)
+    }
+
+    # give `key` one more value
+    fn add(self, key: str, value: str) {
+        self._pairs.push((key, value))
+    }
+
+    # take away every value of `key`
+    fn remove(self, key: str) {
+        self._pairs = [(k, v) for k, v in self._pairs if k != key]
+    }
+
+    # each `(key, value)`, in order
+    fn iter(self) -> Iterator[(str, str)] {
+        for p in self._pairs { yield p }
+    }
+
+    # `a=1&b=two%20words`
+    fn str(self) -> str {
+        return _form.encode(self._pairs)
+    }
+}
+
+fn _decode(raw: str) -> str {
+    return encoding.url_decode(raw.replace("+", " ")) ?? raw
+}

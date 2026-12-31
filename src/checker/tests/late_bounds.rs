@@ -247,6 +247,16 @@ fn std_internal_names_are_hidden_from_user_modules() {
         ("std.request", "Multipart", "_at"),
         ("std.request", "Multipart", "_ended"),
         ("std.http._headers", "Headers", "_pairs"),
+        ("std.url", "Url", "_text"),
+        ("std.url", "Url", "_scheme"),
+        ("std.url", "Url", "_user"),
+        ("std.url", "Url", "_password"),
+        ("std.url", "Url", "_host"),
+        ("std.url", "Url", "_port"),
+        ("std.url", "Url", "_path"),
+        ("std.url", "Url", "_query"),
+        ("std.url", "Url", "_fragment"),
+        ("std.url._query", "Query", "_pairs"),
     ]
     .iter()
     .map(|(m, o, n)| (m.to_string(), o.to_string(), n.to_string()))
@@ -263,6 +273,7 @@ fn std_internal_names_are_hidden_from_user_modules() {
     let child = "import std.process\nc := process.spawn_child(\"true\") ?? panic(\"spawn\")\n";
     let net = "import std.net\nl := net.listen(\"127.0.0.1:0\").unwrap()\ns := net.connect(l.addr().unwrap()).unwrap()\nu := net.udp_bind(\"127.0.0.1:0\").unwrap()\n";
     let request = "import std.request\nm := request.Multipart()\nh := request.Headers()\nc := request.Client()\nr := request.stream(\"GET\", \"\").unwrap()\n";
+    let url = "import std.url\nu := url.parse(\"http://h\").unwrap()\nq := url.Query()\n";
     for (setup, recv, _ty, name) in [
         (request, "r", "StreamResponse", "_from"),
         (request, "m", "Multipart", "_boundary"),
@@ -270,6 +281,16 @@ fn std_internal_names_are_hidden_from_user_modules() {
         (request, "m", "Multipart", "_at"),
         (request, "m", "Multipart", "_ended"),
         (request, "h", "Headers", "_pairs"),
+        (url, "u", "Url", "_text"),
+        (url, "u", "Url", "_scheme"),
+        (url, "u", "Url", "_user"),
+        (url, "u", "Url", "_password"),
+        (url, "u", "Url", "_host"),
+        (url, "u", "Url", "_port"),
+        (url, "u", "Url", "_path"),
+        (url, "u", "Url", "_query"),
+        (url, "u", "Url", "_fragment"),
+        (url, "q", "Query", "_pairs"),
         ("import std.log\nlg := log.new()\n", "lg", "Logger", "_lock"),
         (child, "c", "Child", "_process"),
         (child, "c", "Child", "_in"),

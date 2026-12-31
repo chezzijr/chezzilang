@@ -76,7 +76,7 @@ it. The 2x rule decides a move too: a row that says "moves" is measured before t
 | `std.crypto` | `token_hex` | moves | `secure_bytes` and a hex text |
 | `std.compression` | `gzip` `gunzip` `zlib` `unzlib` `deflate` `inflate` | measure | a loop over bits; expected to stay |
 | `std.encoding` | `base64_encode` `base64_encode_url` `base64_decode` `base64_decode_url` `base64_encode_bytes` `base64_decode_bytes` `hex_encode` `hex_decode` `url_encode` `url_decode` | measure | a loop over bytes; expected to stay |
-| `std.encoding` | `query_encode` `query_decode` `url_parse` | moves | splits and joins around `url_encode` and `url_decode` |
+| `std._url` | `parse` `join` `with_query` | stays | the `url` crate, which `std._request` uses too; `std.url` is Chezzi over it |
 | `std.regex` | `is_match` `find` `find_all` `find_all_text` `replace_all` `split` | stays | the `regex` crate; the match loop runs per character |
 | `std.math` | `floor` `ceil` `round` `trunc` `sqrt` `cbrt` `hypot` `pow` `exp` `ln` `log2` `log10` `log` `sin` `cos` `tan` `asin` `acos` `atan` `atan2` | stays | the CPU or the C math library gives the exact bits |
 | `std.math` | `abs` `sign` `is_nan` `is_inf` `is_finite` `gcd` `lcm` `factorial` `comb` `perm` `parse_int_base` | measure | plain arithmetic |

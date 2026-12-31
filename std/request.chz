@@ -51,10 +51,10 @@ import std.cmp
 import Eq from std.cmp
 import Stringable from std.string
 import std.crypto
-import std.encoding
 import std.io
 import std.json as std_json
 import std.time
+import std.url._form
 
 # The most bytes of a response body that is held in memory.
 _MAX_BODY: const int = 67108864
@@ -313,7 +313,7 @@ struct Client {
     fn post_form(self, url: str, fields: Map[str, str], headers: Map[str, str] = {},
                  timeout_ms: int = 0) -> ClientResponse! {
         typed := _typed(headers, "application/x-www-form-urlencoded")
-        return self.post(url, encoding.query_encode(fields), typed, timeout_ms)
+        return self.post(url, _form.encode([(k, v) for k, v in fields]), typed, timeout_ms)
     }
 
     # A `POST` of a form with files: `multipart/form-data`. It is streamed, so a 307 or 308 is the

@@ -1,11 +1,11 @@
 # tests/chz/stdlib/request_form_test.chz — `post_form` and `post_multipart`. The bytes of a part's head
 # are those of Go's `mime/multipart` (RUN 2026-12-28, go 1.27.0).
 
-import std.encoding
 import std.http
 import std.io
 import std.net
 import std.request
+import std.url as urls
 
 fn _echo(q: http.Request) -> http.Response {
     r := http.bytes(200, q.body)
@@ -31,7 +31,7 @@ test "a form keeps names and values with special characters" {
         r := request.post_form(url, fields, {"X-A": "1", "Content-Type": "text/plain"}).unwrap()
         assert r.headers.get("seen") == ?"application/x-www-form-urlencoded"
         assert r.headers.get("extra") == ?"1"
-        assert encoding.query_decode(r.text().unwrap()) == fields, "{r.body}"
+        assert urls.Query.parse(r.text().unwrap()) == urls.Query.of(fields), "{r.body}"
         c := request.Client(headers={"x-a": "2"})
         assert c.post_form(url, fields).unwrap().headers.get("extra") == ?"2"
     })

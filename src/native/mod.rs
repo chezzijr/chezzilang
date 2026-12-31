@@ -44,6 +44,7 @@ pub mod socket_fd;
 pub mod std_embed;
 pub mod testing;
 pub mod time;
+pub mod url;
 pub mod uuid;
 
 use std::collections::{BTreeMap, HashMap};
@@ -327,7 +328,7 @@ pub enum NativeRet {
         name: String,
         fields: Vec<(String, NativeRet)>,
     },
-    /// A `{k: v, …}` map, insertion-ordered. Used by e.g. `std.encoding.query_decode`
+    /// A `{k: v, …}` map, insertion-ordered. Used by e.g. `std.os.environ`
     /// (`map[str, str]`). Keys MUST be unique: lowering pushes entries verbatim (it does not dedup),
     /// so the caller is responsible for upholding the language's map unique-key invariant.
     Map(Vec<(NativeRet, NativeRet)>),
@@ -806,6 +807,7 @@ pub const MODULES: &[(&str, &[Member])] = &[
     ("std.time", time::MEMBERS),
     ("std.regex", regex::MEMBERS),
     ("std._request", request::MEMBERS),
+    ("std._url", url::MEMBERS),
     ("std.net", net::MEMBERS),
     ("std.ffi", ffi::MEMBERS),
     ("std.encoding", encoding::MEMBERS),
@@ -1101,9 +1103,6 @@ mod tests {
                 "hex_decode",
                 "url_encode",
                 "url_decode",
-                "query_encode",
-                "query_decode",
-                "url_parse",
             ]
         );
         let cry: Vec<&str> = native_members("std.crypto")
@@ -1268,6 +1267,7 @@ mod tests {
             "std.os",
             "std.ffi",
             "std._signal",
+            "std._url",
         ] {
             for (name, kind) in kinds(module) {
                 // S3 — two `std.os` members make an UNBOUNDED syscall: `_which` runs one `metadata`
