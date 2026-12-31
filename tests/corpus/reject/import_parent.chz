@@ -1,0 +1,3 @@
+# rule: importPath
+# expect: write the path from the project root
+import ..util

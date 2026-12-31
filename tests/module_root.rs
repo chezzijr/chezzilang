@@ -579,3 +579,51 @@ fn the_root_follows_a_symlink_before_a_dotdot() {
         );
     }
 }
+
+/// Without a `chezzi.toml` the root is the directory of the entry file, so the same file works from one
+/// start and not from another. The error says so, and names the directory that would be the right root.
+#[test]
+fn a_missing_module_names_a_root_without_a_manifest() {
+    const WHY: &str =
+        "no chezzi.toml was found, so imports start in the directory of the entry file";
+    const UTIL: &str = "fn sq(x: int) -> int {\n    return x * x\n}\n";
+    // (the import, is there a chezzi.toml, the module that exists, says why, names the directory)
+    let entry = "app/shapes/circle.chz";
+    let util = "app/shapes/util.chz";
+    for (import, toml, file, why, found) in [
+        ("import shapes.util", false, util, true, true),
+        (
+            "import shapes.util",
+            false,
+            "app/shapes/util/mod.chz",
+            true,
+            true,
+        ),
+        ("import shapes.nope", false, util, true, false),
+        ("import shapes.nope", true, util, false, false),
+        ("import .nope", false, util, false, false),
+        ("import std.nope", false, util, false, false),
+    ] {
+        let t = TmpDir::new();
+        t.write(entry, &format!("{import}\n"));
+        t.write(file, UTIL);
+        if toml {
+            t.write("app/chezzi.toml", "[project]\n");
+        }
+        let (_, stderr, ok) = run(&t.0, &["run", entry]);
+        let app = std::fs::canonicalize(t.join("app")).unwrap();
+        let add = format!("add a chezzi.toml in {}", app.display());
+        assert!(
+            !ok && stderr.contains("cannot find module")
+                && stderr.contains(WHY) == why
+                && stderr.contains(&add) == found,
+            "{import}, toml={toml}, {file}:\n{stderr}"
+        );
+        // The advice works.
+        if found {
+            t.write("app/chezzi.toml", "");
+            let (_, stderr, ok) = run(&t.0, &["run", entry]);
+            assert!(ok, "{import}, {file}, after the advice:\n{stderr}");
+        }
+    }
+}

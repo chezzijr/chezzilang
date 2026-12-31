@@ -9,17 +9,16 @@ fn std_module_name(lm: &crate::resolver::LoadedModule) -> Option<String> {
     if !lm.dotted.is_empty() {
         return Some(lm.dotted.join("."));
     }
-    let mut parts: Vec<&str> = lm
+    let parts: Vec<&str> = lm
         .id
         .0
         .components()
         .filter_map(|c| c.as_os_str().to_str())
         .collect();
     let at = parts.iter().rposition(|c| *c == "std")?;
-    let mut out = parts.split_off(at);
-    let last = out.last_mut()?;
-    *last = last.strip_suffix(".chz")?;
-    Some(out.join("."))
+    let rel = parts[at + 1..].join("/");
+    rel.ends_with(".chz")
+        .then(|| format!("std.{}", crate::native::std_embed::module_of(&rel)))
 }
 
 impl Checker {
@@ -196,6 +195,7 @@ impl Checker {
                 c.json_module = Some(lm.id.clone());
             }
         }
+        c.packages = graph.packages.clone();
         c.module_labels = graph.modules.iter().map(|m| m.label()).collect();
         c.range_key = crate::resolver::prelude_type_key(graph, crate::resolver::RANGE_STRUCT);
         // ROOT REDESIGN — module-scoped IDENTITY KEYS: scan every non-native module's struct/enum/alias
@@ -405,7 +405,7 @@ impl Checker {
                 if !lm.imports.is_empty() {
                     c.begin_module(None);
                 }
-                c.publish_imports(&mut sig, &lm.imports);
+                c.publish_imports(&mut sig, lm);
                 sig.seal_private();
                 c.module_sigs.insert(lm.id.clone(), sig);
                 continue;
@@ -443,7 +443,14 @@ impl Checker {
                     .filter(|i| bringers.contains(&i.target))
                     .map(|i| i.span)
                     .collect();
-                for (span, msg) in super::unused::unused_imports(&lm.ast.stmts, words, &used) {
+                let kept: Vec<Span> = lm
+                    .imports
+                    .iter()
+                    .filter(|i| crate::resolver::is_for_importers(&lm.id.0, i))
+                    .map(|i| i.span)
+                    .collect();
+                for (span, msg) in super::unused::unused_imports(&lm.ast.stmts, words, &used, &kept)
+                {
                     c.warn(span, msg);
                 }
             }
@@ -541,16 +548,16 @@ impl Checker {
                     );
                 }
             }
-            c.publish_imports(&mut sig, &lm.imports);
+            c.publish_imports(&mut sig, lm);
             sig.seal_private();
             c.module_sigs.insert(lm.id.clone(), sig);
         }
         c.check_provider_cycles();
     }
 
-    /// Make every name that `imports` binds a member of the module that `sig` describes: the target's
+    /// Make every name that the module `lm` imports a member of it, in its record `sig`: the target's
     /// own export record, under the bound name. A `_` name is sealed with the module's own.
-    fn publish_imports(&self, sig: &mut ModuleSig, imports: &[ResolvedImport]) {
+    fn publish_imports(&self, sig: &mut ModuleSig, lm: &crate::resolver::LoadedModule) {
         fn copy<V: Clone>(
             to: &mut HashMap<String, V>,
             from: &HashMap<String, V>,
@@ -561,7 +568,7 @@ impl Checker {
                 to.insert(bind.to_string(), v.clone());
             }
         }
-        for (member, bind, target) in crate::resolver::from_binds(imports) {
+        for (member, bind, target) in crate::resolver::from_binds(&lm.imports) {
             let Some(from) = self.module_sigs.get(target) else {
                 continue;
             };
@@ -579,11 +586,16 @@ impl Checker {
                 sig.types.insert(bind.to_string());
             }
         }
-        for imp in imports {
+        for imp in &lm.imports {
             if let Import::Module { path, alias, .. } = &imp.import {
                 let bind = alias.as_ref().or(path.last()).cloned().unwrap_or_default();
                 if !is_module_private(&bind) && !crate::ast::is_full_path_bind(&bind) {
-                    sig.modules.insert(bind, path.join("."));
+                    let module = WholeImport {
+                        path: path.clone(),
+                        target: imp.target.clone(),
+                        passed_on: crate::resolver::passed_on(&lm.id.0, imp).is_some(),
+                    };
+                    sig.modules.insert(bind, module);
                 }
             }
         }
@@ -651,8 +663,8 @@ pub(super) struct StdProtocol {
 
 /// The std module that offers the names of an embedded file: `std.ops` for `ops.chz`.
 fn std_module_of(rel: &str) -> String {
-    let path = format!("std.{}", rel.trim_end_matches(".chz").replace('/', "."));
-    crate::native::std_embed::public_home(&path).to_string()
+    use crate::native::std_embed::{module_of, public_home};
+    public_home(&format!("std.{}", module_of(rel))).to_string()
 }
 
 /// Every public type name a std module declares → its modules (`std.regex` for `Match`), read once
@@ -732,7 +744,7 @@ pub fn std_protocol_owner(name: &str) -> Option<&'static str> {
 pub(super) fn attach_native_module_metadata(name: &str, sig: &mut ModuleSig) {
     // Phase 4c-concurrency — two method sigs a plain harvested sig CANNOT express, re-attached here.
     // Both are closure params whose expressible constraint is arity + (for `read`) the box's element
-    // type, but whose RETURN must be `?` (any R) — a shape `std/concurrency.chz` declares as an
+    // type, but whose RETURN must be `?` (any R) — a shape `std/concurrency/mod.chz` declares as an
     // UNANNOTATED param (`Ty::Unknown`) and this step retypes.
     if name == "std.concurrency" {
         // `RwShared[T].read(f)` — `read(fn(T) -> R) -> R` is R-polymorphic: the param is retyped to

@@ -14,7 +14,7 @@
 
 use crate::ast::{
     Block, ClosureBody, DeferTarget, Expr, ExprKind, FnDecl, Import, Param, Pattern, Span,
-    SpawnTarget, Stmt, StmtKind, WaitArmKind,
+    SpawnTarget, Stmt, StmtKind, WaitArmKind, written_path,
 };
 use crate::compiler::chunk_exprs;
 use crate::lexer::IdentWords;
@@ -76,7 +76,8 @@ pub(super) fn unused_locals(stmts: &[Stmt]) -> Vec<(Span, String)> {
 ///
 /// `used` are the import statements that count as used although nothing names them
 /// (`ModuleGraph::default_bringers`). When one name of such a statement is used, the statement stays,
-/// so its other names are judged as usual.
+/// so its other names are judged as usual. `kept` are the statements that never warn: a front file holds
+/// them for its importers (`resolver::is_for_importers`).
 ///
 /// Two spellings say the import is wanted as it is, so they never warn: a name with an alias
 /// (`import f as f from a`, `import f as g from a`) is passed on to the importers of this module, and
@@ -86,6 +87,7 @@ pub(super) fn unused_imports(
     stmts: &[Stmt],
     words: &IdentWords,
     used: &[Span],
+    kept: &[Span],
 ) -> Vec<(Span, String)> {
     // Line 0 is an import that a macro splice added; no one wrote it.
     let imports = || {
@@ -108,7 +110,8 @@ pub(super) fn unused_imports(
     let named = |name: &str| uses.get(name).is_some_and(|&n| n > 0);
     imports()
         .filter(|(span, import)| {
-            !used.contains(span) || bound_names(import).iter().any(|b| named(b.name))
+            !kept.contains(span)
+                && (!used.contains(span) || bound_names(import).iter().any(|b| named(b.name)))
         })
         .flat_map(|(_, import)| bound_names(import))
         .filter(|b| !b.name.starts_with('_') && !b.kept && !named(b.name))
@@ -139,11 +142,12 @@ fn bound_names(import: &Import) -> Vec<ImportedName<'_>> {
     let (path, names, spans) = match import {
         Import::Module {
             path,
+            relative,
             alias,
             name_span,
         } => {
             let name = alias.as_ref().or(path.last()).map_or("", String::as_str);
-            return vec![module(name, *name_span, path.join("."))];
+            return vec![module(name, *name_span, written_path(path, *relative))];
         }
         Import::From {
             path,
@@ -183,13 +187,25 @@ fn bound_names(import: &Import) -> Vec<ImportedName<'_>> {
 }
 
 /// The identifiers an import statement spells that are no use of an imported name. The enum of a
-/// variant import (`import Red from Color`) is a use of `Color`, so it is not here.
+/// variant import (`import Red from Color`) is a use of `Color`, so it is not here. Neither is the
+/// directory of a relative import, which no one wrote.
 fn import_words(import: &Import) -> Vec<&str> {
     let (path, names) = match import {
-        Import::Module { path, alias, .. } => {
+        Import::Module {
+            path,
+            relative,
+            alias,
+            ..
+        } => {
+            let path = &path[relative.unwrap_or(0)..];
             return path.iter().chain(alias).map(String::as_str).collect();
         }
-        Import::From { path, names, .. } => (path.as_slice(), names),
+        Import::From {
+            path,
+            relative,
+            names,
+            ..
+        } => (&path[relative.unwrap_or(0)..], names),
         Import::Variants { names, .. } => (&[][..], names),
     };
     names

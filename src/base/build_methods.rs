@@ -193,15 +193,17 @@ fn defaults_row(
     ))
 }
 
-/// `std/a/b.chz` -> `std.a.b`, the name `native::native_members` takes.
+#[path = "../native/module_of.rs"]
+mod module_of;
+
+/// The std module of a file, by the name that `native::native_members` takes.
 fn module_name(std_dir: &Path, path: &Path) -> String {
     let rel = path.strip_prefix(std_dir).expect("a std file");
-    let stem = rel.with_extension("");
-    let parts: Vec<String> = stem
+    let parts: Vec<_> = rel
         .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .map(|c| c.as_os_str().to_string_lossy())
         .collect();
-    format!("std.{}", parts.join("."))
+    format!("std.{}", module_of::module_of(&parts.join("/")))
 }
 
 /// One `<Owner>Method` enum: a variant per name, with `ALL`, `from_name` and `name`. `what` says what

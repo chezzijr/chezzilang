@@ -100,9 +100,24 @@ impl Checker {
         self.module_sigs.get(self.imported_modules.get(mname)?)
     }
 
-    /// The path of the module that module `mname` imports as `name`, if `name` is one.
+    /// [`Self::whole_import_fix`] for the module that this module imports as `mname`.
     pub(super) fn imported_by(&self, mname: &str, name: &str) -> Option<String> {
-        self.imported_sig(mname)?.modules.get(name).cloned()
+        self.whole_import_fix(self.imported_modules.get(mname)?, name)
+    }
+
+    /// When the module `home` imports a module as `name`: the end of the message that says so, with
+    /// the import that this module writes to get it, if it can.
+    pub(super) fn whole_import_fix(&self, home: &ModuleId, name: &str) -> Option<String> {
+        let import = self.module_sigs.get(home)?.modules.get(name)?;
+        let reader = self.current_module_id.as_ref()?;
+        let path = crate::resolver::path_for(
+            &self.packages,
+            &reader.0,
+            &home.0,
+            &import.path,
+            &import.target.0,
+        );
+        Some(path.map_or(String::new(), |path| format!("; write `import {path}`")))
     }
 
     /// The export record of slot `name` of the module that this module imports as `mname`.
@@ -128,7 +143,7 @@ impl Checker {
         true
     }
 
-    /// Report that `module`, whose export record is `sig`, has no member `name`.
+    /// Report that `module` has no member `name`. `imported` is [`Self::whole_import_fix`].
     pub(super) fn no_member_error(
         &mut self,
         span: Span,
@@ -137,10 +152,9 @@ impl Checker {
         name: &str,
         candidates: &[String],
     ) {
-        if let Some(path) = imported {
-            let message = format!(
-                "'{name}' is a module that '{module}' imports, not a member of it; write `import {path}`"
-            );
+        if let Some(fix) = imported {
+            let message =
+                format!("'{name}' is a module that '{module}' imports, not a member of it{fix}");
             return self.error(span, message);
         }
         self.error_help(
@@ -644,8 +658,12 @@ impl Checker {
         // The candidates: every un-aliased dotted module import, with its last segment.
         let mut bare: Vec<(&String, String, Span)> = Vec::new();
         for imp in imports {
+            // `import .math` has no full path to fall back to, so it always binds its bare name.
             let Import::Module {
-                path, alias: None, ..
+                path,
+                relative: None,
+                alias: None,
+                ..
             } = &imp.import
             else {
                 continue;
@@ -684,6 +702,7 @@ impl Checker {
         match &imp.import {
             Import::Module {
                 path,
+                relative,
                 alias,
                 name_span,
             } => {
@@ -717,8 +736,9 @@ impl Checker {
                 // Record each dotted import for the diagnostics of a full path that does not resolve
                 // (`pkg.deep.X` after `import pkg.deep as d`, or `pkg.other.X` never imported).
                 if !full && path.len() >= 2 {
+                    let binds_full = alias.is_none() && relative.is_none();
                     self.import_paths
-                        .push((path.clone(), name.clone(), alias.is_none()));
+                        .push((path.clone(), name.clone(), binds_full));
                 }
                 if alias.is_none() && path.len() == 1 {
                     self.package_heads.insert(name.clone());
@@ -782,6 +802,7 @@ impl Checker {
                 names,
                 name_spans,
                 member_spans,
+                ..
             } => {
                 let sig = self
                     .module_sigs
@@ -822,7 +843,7 @@ impl Checker {
                         }
                         let candidates = Self::sig_member_names(sig);
                         let module = module_label(&imp.import);
-                        let imported = sig.modules.get(member).cloned();
+                        let imported = this.whole_import_fix(&imp.target, member);
                         this.no_member_error(*name_span, &module, imported, member, &candidates);
                     };
                     if !holds {

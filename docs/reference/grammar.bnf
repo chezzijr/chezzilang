@@ -140,9 +140,11 @@
 # In `import V from X`, a one-segment `X` may name an ENUM of this file (declared or from-imported)
 # when no module `X` resolves: the names are then its variants, bound bare (TICKET-229). The
 # grammar is the same; the loader decides which one it is.
-<importStmt> ::= "IMPORT" <dottedPath> "NEWLINE"
-               | "IMPORT" <dottedPath> "AS" "IDENT" "NEWLINE"
-               | "IMPORT" <importNames> "FROM" <dottedPath> "NEWLINE"
+# `.a.b` is a path from the directory of this file; `import .a.b` binds only `b`. There is no `..`.
+<importStmt> ::= "IMPORT" <importPath> "NEWLINE"
+               | "IMPORT" <importPath> "AS" "IDENT" "NEWLINE"
+               | "IMPORT" <importNames> "FROM" <importPath> "NEWLINE"
+<importPath>  ::= <dottedPath> | "DOT" <dottedPath>
 <importNames> ::= <importName> | <importName> "COMMA" <importNames>
 # `None` is a keyword, not a name: `import None from m` is rejected. `Self` is a keyword too: no declaration
 # takes the name; it reads as the enclosing type inside a method.
@@ -357,7 +359,7 @@
 # its first parameter (mirroring a user-struct method; harvest strips it) — a self-less body `native
 # fn` is a parse error (the form is reserved for a future native static method). A plain `fn`/`test`
 # method (with a body) is a parse error. A method sig may reference the struct's type params
-# (`native fn get(self) -> T`), e.g. `std/concurrency.chz`'s `Shared[T]`. A `native struct` maps
+# (`native fn get(self) -> T`), e.g. `std/concurrency/mod.chz`'s `Shared[T]`. A `native struct` maps
 # ADDITIVELY onto an EXISTING reserved type (its method table only, never a fresh nominal struct): the
 # import-gated opaque handles (`Shared`/`Fd`/…) AND the always-in-scope UNIVERSE containers
 # (`std/prelude.chz`'s `List[T]`/`Map[K: Hashable, V]`/`Set[T: Hashable]`, phase 5a) keep

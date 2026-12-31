@@ -295,6 +295,65 @@ fn unused_import_grid() {
     assert!(bad.is_empty(), "\n{bad}");
 }
 
+/// `(name, shapes/mod.chz, names that warn)`: a front file imports its own directory for its importers.
+const FRONT_CELLS: &[(&str, &str, &[&str])] = &[
+    ("child module", "import .circle\n", &[]),
+    ("child module, from the root", "import shapes.circle\n", &[]),
+    ("child directory", "import .solid\n", &[]),
+    ("child, other alias", "import .circle as c\n", &["c"]),
+    ("deeper module", "import .solid.cube\n", &["cube"]),
+    ("from a child", "import f, g from .circle\n", &[]),
+    (
+        "from a child, from the root",
+        "import f from shapes.circle\n",
+        &[],
+    ),
+    ("from a deeper module", "import c from .solid.cube\n", &[]),
+    ("from another directory", "import f from lib\n", &["f"]),
+    ("module of another directory", "import lib\n", &["lib"]),
+    ("std module", "import std.json\n", &["json"]),
+    ("from std", "import json from std\n", &["json"]),
+];
+
+#[test]
+fn unused_import_in_a_front_file() {
+    let mut bad = String::new();
+    // The same text in a plain file of the directory keeps every warning.
+    for (name, src, warns) in FRONT_CELLS {
+        for (file, main) in [
+            ("shapes/mod.chz", "import shapes as _\n"),
+            ("shapes/plain.chz", "import shapes.plain as _\n"),
+        ] {
+            let t = TmpDir::new();
+            t.write("chezzi.toml", "[project]\n");
+            t.write("lib.chz", LIB);
+            t.write("shapes/circle.chz", LIB);
+            t.write("shapes/solid/mod.chz", "");
+            t.write("shapes/solid/cube.chz", "c := 1\n");
+            t.write(file, src);
+            let main = t.write("main.chz", main);
+            let out = Command::new(env!("CARGO_BIN_EXE_chezzi"))
+                .args(["check", main.to_str().unwrap()])
+                .output()
+                .expect("run chezzi check");
+            let err = String::from_utf8_lossy(&out.stderr);
+            let got = err.matches("unused import '").count();
+            let named = warns
+                .iter()
+                .all(|w| err.contains(&format!("unused import '{w}'")));
+            let want = if file == "shapes/mod.chz" {
+                warns.len()
+            } else {
+                1 + src.matches(',').count()
+            };
+            if !out.status.success() || !named || got != want {
+                bad.push_str(&format!("[{name}, {file}] want {want}: {warns:?}\n{err}\n"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "\n{bad}");
+}
+
 /// The warning stands at the name and says what to write instead.
 #[test]
 fn unused_import_text() {

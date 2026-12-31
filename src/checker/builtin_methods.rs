@@ -51,7 +51,7 @@ pub(super) fn mutates_receiver(recv: &Ty, method: &str) -> bool {
 
 // The bespoke `shared_method_sig` / `rwshared_method_sig` / `atomic_method_sig` / `executor_method_sig`
 // arms are RETIRED (phase 4c-concurrency): every one of their sigs is now declared as a body-less
-// `native fn` method inside a `native struct` in `std/concurrency.chz`, harvested into that type's
+// `native fn` method inside a `native struct` in `std/concurrency/mod.chz`, harvested into that type's
 // method table (re-seeded by `seed_stdlib_structs`) and looked up via `native_handle_method` with the
 // box's element type substituted for `Ty::Param("T")`. The two constraints a plain sig cannot express
 // stay as thin residuals: `RwShared.read`'s closure return R is recovered in the `Ty::RwShared` arm,

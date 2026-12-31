@@ -284,14 +284,8 @@ fn a_prelude_entry_keeps_every_native_body() {
 /// checked as an entry here: every body of every std file passes the checker.
 #[test]
 fn every_std_file_checks_clean_as_the_entry() {
-    let mut files: Vec<_> = std::fs::read_dir(crate::resolver::std_root())
-        .expect("std dir")
-        .map(|e| e.expect("dir entry").path())
-        .filter(|p| p.extension().is_some_and(|x| x == "chz"))
-        .collect();
-    files.sort();
-    assert!(files.len() > 10, "found {} std files", files.len());
-    for path in files {
+    for (rel, _) in crate::native::std_embed::STD_FILES {
+        let path = crate::resolver::std_root().join(rel);
         let graph = crate::resolver::build_graph(&path)
             .unwrap_or_else(|e| panic!("{}: {}", path.display(), e.message));
         let (res, _) = crate::checker::check_graph_diags(&graph, None);

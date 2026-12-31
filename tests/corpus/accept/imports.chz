@@ -1,5 +1,8 @@
-# rule: importStmt, importNames, importName, dottedPath
+# rule: importStmt, importNames, importName, importPath, dottedPath
 import std.io
 import std.io as fs
 import read, write from std.io
 import read as r from std.io
+import .util
+import .a.b as c
+import read from .util

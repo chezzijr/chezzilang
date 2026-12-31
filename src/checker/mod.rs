@@ -769,9 +769,9 @@ struct ModuleSig {
     /// is here; another module's own `struct ptr` is that module's struct.
     /// The value is the type's own name: `a.S` is `Shared` where `a` holds `import Shared as S`.
     builtins: HashMap<String, String>,
-    /// The modules this module imports whole, by bound name, with their dotted paths. A module is
-    /// no member yet, so only the message for a miss reads it.
-    modules: HashMap<String, String>,
+    /// The modules this module imports whole, by bound name. A module is no member: the resolver
+    /// binds one that a front file passes on in each importer, under a dotted name.
+    modules: HashMap<String, WholeImport>,
     /// Resolved struct definitions this module declares (module-scoped types — D? feature). An
     /// importer injects these into its own per-module `structs`/`struct_names` so a `from`-imported
     /// or qualified-access struct resolves with the right field layout.
@@ -794,6 +794,16 @@ struct ModuleSig {
     /// [`ModuleSig::seal_private`]. An importer's miss reads them to say "private to module 'm'"
     /// instead of "has no member", and a macro's hidden import may bind one ([`ModuleSig::seen_by`]).
     private: Option<std::rc::Rc<ModuleSig>>,
+}
+
+/// A module that another one imports whole.
+#[derive(Clone)]
+struct WholeImport {
+    /// As the importing module spells it, from the root of its package.
+    path: Vec<String>,
+    target: ModuleId,
+    /// [`crate::resolver::passed_on`].
+    passed_on: bool,
 }
 
 /// What an importer may know about one exported module slot (TICKET-196). A new fact about an
@@ -1217,8 +1227,9 @@ struct Checker {
     range_key: String,
     /// Every dotted (2+ segment) whole-module import in the current module, as `(path, bound name,
     /// full path bound)` (TICKET-175). The third field is `false` for `import a.b as c`, which binds
-    /// only `c`. Read only by the diagnostics for a full path that does not resolve (`a.b.X` after an
-    /// aliased import, or naming an unimported module); never a binding itself.
+    /// only `c`, and for `import .b`. Read only by the diagnostics for a full path that does not
+    /// resolve (`a.b.X` after an aliased import, or naming an unimported module); never a binding
+    /// itself.
     import_paths: Vec<(Vec<String>, String, bool)>,
     /// The names an un-aliased one-segment `import h` binds in the current module; such a head does not
     /// hide the full path `h.x` (DEC-175).
@@ -1402,6 +1413,8 @@ struct Checker {
     /// The human label of each graph module, indexed like [`Self::graph_module_idx`]. Used only by
     /// the module-privacy diagnostic ("private to module 'lib'").
     module_labels: Vec<String>,
+    /// The packages of the program, for a message that spells an import path.
+    packages: crate::resolver::PackageSet,
     /// The string-interpolation fragment CONTEXT for keyword-call keying: the whole-string span of the
     /// interpolation currently being inferred (or `Span::default()` outside interpolation) paired with
     /// [`Self::kw_frag_ord`], the fragment's 0-based index in that string. A fragment's spans are its

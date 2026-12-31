@@ -706,7 +706,9 @@ fn completion_auto_import() {
     save("util.chz", "fn fresh_name() {}\n");
     assert!(offered("uses_util", "user") && offered("fresh_name", "util"));
     // A module that cannot be imported hides no other one, and a cause outside the project neither.
-    std::fs::create_dir_all(dir.join("std")).unwrap();
+    for sub in ["std", "shapes"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+    }
     for file in [
         "my-tool.chz",
         "01_intro.chz",
@@ -726,14 +728,111 @@ fn completion_auto_import() {
     assert!(offered("late_name", "late") && offered("fresh_name", "util"));
     let odd = completions(&main, "a := odd_one\n", 0, 12).items;
     assert!(odd.is_empty(), "{odd:?}");
+    save("shapes/mod.chz", "fn area() {}\n");
+    save("mod.chz", "fn odd_one() {}\n");
     let paths = completions(&main, "import \n", 0, 7).items;
     let paths = comp_labels(&paths);
-    for bad in ["my-tool", "01_intro", "match", "std"] {
+    assert!(paths.contains(&"shapes"), "a front file is its directory");
+    for bad in [
+        "my-tool",
+        "01_intro",
+        "match",
+        "std",
+        "mod",
+        "shapes.mod",
+        "",
+    ] {
         assert!(!paths.contains(&bad), "{bad} is no import path");
     }
     assert_eq!(paths.iter().filter(|p| **p == "std.math").count(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// `import .` lists the modules in the directory of the file, each with its dot. The whole path is
+/// replaced, and what a relative import binds is known to the member list and to auto-import.
+#[test]
+fn completion_relative_import() {
+    let dir = crate::test_support::TmpDir::new();
+    dir.write("chezzi.toml", "");
+    dir.write("top.chz", "fn at_top() {}\n");
+    dir.write("app/util.chz", "fn helper() {}\n");
+    dir.write("app/shapes/mod.chz", "import area from .circle\n");
+    dir.write("app/shapes/circle.chz", "fn area() {}\n");
+    dir.write("app/user.chz", "import .shapes\nfn uses_shapes() {}\n");
+    let main = dir.write("app/main.chz", "");
+    let all = [".main", ".shapes", ".shapes.circle", ".user", ".util"];
+    for (line, want, range) in [
+        ("import .|", &all[..], (7, 8)),
+        ("import .ut|", &[".util"], (7, 10)),
+        ("import .shapes.|", &[".shapes.circle"], (7, 15)),
+        ("import .|util as u", &all, (7, 12)),
+        ("import helper from .|", &all, (19, 20)),
+        ("import helper from .u|", &[".user", ".util"], (19, 21)),
+        ("import ..|", &[], (0, 0)),
+    ] {
+        let at = line.find('|').unwrap();
+        let src = format!("{}\n", line.replace('|', ""));
+        let items = completions(&main, &src, 0, at as u32).items;
+        assert_eq!(comp_labels(&items), want, "{line}");
+        for item in &items {
+            assert_eq!(item.insert_text.as_ref(), Some(&item.label), "{line}");
+            assert_eq!(item.replace, Some(range), "{line}");
+        }
+    }
+    let labels = |src: &str, line, ch| {
+        let items = completions(&main, src, line, ch).items;
+        items.into_iter().map(|c| c.label).collect::<Vec<_>>()
+    };
+    assert_eq!(labels("import he from .util\n", 0, 9), ["helper"]);
+    assert_eq!(labels("import .shapes\nshapes.\n", 1, 7), ["area"]);
+    // A module is read again when a file that it imports by a relative path changes.
+    let offered = || labels("uses_sh\n", 0, 7).contains(&"uses_shapes".to_string());
+    assert!(offered());
+    let circle = dir.write("app/shapes/circle.chz", "fn area( {\n");
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    let file = std::fs::File::options().write(true).open(circle).unwrap();
+    file.set_modified(later).unwrap();
+    assert!(!offered(), "a file it reaches does not parse");
+}
+
+/// A module that a front file passes on is listed after the dot of the front file, never as a dotted
+/// name, as a name to import from it, or twice.
+#[test]
+fn completion_front_file_modules() {
+    let dir = crate::test_support::TmpDir::new();
+    dir.write("chezzi.toml", "");
+    dir.write("util.chz", "K := 1\n");
+    let front = "import .circle\nimport .solid.cube\nimport util\nfn own() {}\n";
+    dir.write("shapes/mod.chz", front);
+    dir.write("shapes/circle.chz", "fn area() {}\n");
+    dir.write("shapes/solid/cube.chz", "fn volume() {}\n");
+    let main = dir.write("main.chz", "");
+    let list = |src: &str, line, ch| {
+        let items = completions(&main, src, line, ch).items;
+        let items = items.into_iter().map(|c| (c.label, c.kind));
+        items.collect::<Vec<_>>()
+    };
+    let own = ("own".to_string(), CompletionKind::Function);
+    let circle = ("circle".to_string(), CompletionKind::Module);
+    let area = ("area".to_string(), CompletionKind::Function);
+    assert_eq!(
+        list("import shapes\nshapes.\n", 1, 7),
+        [circle, own.clone()]
+    );
+    assert_eq!(
+        list("import shapes as s\ns.circle.\n", 1, 9),
+        std::slice::from_ref(&area)
+    );
+    assert_eq!(list("import  from shapes\n", 0, 7), [own]);
+    let names = list("import shapes\nsha\n", 1, 3);
+    let modules: Vec<_> = names
+        .iter()
+        .filter(|c| c.1 == CompletionKind::Module)
+        .collect();
+    assert_eq!(modules, [&("shapes".to_string(), CompletionKind::Module)]);
+    let found = list("are\n", 0, 3);
+    assert_eq!(found.iter().filter(|c| **c == area).count(), 1, "{found:?}");
 }
 
 /// An unfinished statement above the cursor, in each place it can stand, takes nothing away from the

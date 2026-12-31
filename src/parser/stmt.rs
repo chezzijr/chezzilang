@@ -1021,7 +1021,7 @@ impl Parser {
     fn parse_import(&mut self) -> PResult<Import> {
         self.expect(&Token::Import)?;
         if self.rest_of_line_has(&Token::From) {
-            // `import n1[, n2 as a], … from a.b.c`
+            // `import n1[, n2 as a], … from [.]a.b.c`
             let mut names = Vec::new();
             // BOUND-NAME spans, parallel to `names`: the `as` alias token when present, else the
             // member token. Diagnostic-only (decl-site hover); equality-neutral on `Import`.
@@ -1048,16 +1048,17 @@ impl Parser {
                 }
             }
             self.expect(&Token::From)?;
-            let path = self.parse_dotted_path()?;
+            let (path, relative, _) = self.parse_import_path()?;
             Ok(Import::From {
                 path,
+                relative,
                 names,
                 name_spans,
                 member_spans,
             })
         } else {
-            // `import a.b.c [as alias]`
-            let (path, last_seg_span) = self.parse_dotted_path_spanned()?;
+            // `import [.]a.b.c [as alias]`
+            let (path, relative, last_seg_span) = self.parse_import_path()?;
             let (alias, name_span) = if self.eat(&Token::As) {
                 let alias_span = self.cur_span();
                 (Some(self.expect_ident()?), alias_span)
@@ -1066,24 +1067,33 @@ impl Parser {
             };
             Ok(Import::Module {
                 path,
+                relative,
                 alias,
                 name_span,
             })
         }
     }
 
-    fn parse_dotted_path(&mut self) -> PResult<Vec<String>> {
-        let mut path = vec![self.expect_path_segment()?];
-        while self.eat(&Token::Dot) {
-            path.push(self.expect_path_segment()?);
+    /// The module path of an import, its [`Import::Module::relative`], and the span of its last
+    /// segment (see [`Self::parse_dotted_path`]).
+    fn parse_import_path(&mut self) -> PResult<(Vec<String>, Option<usize>, Span)> {
+        if self.check(&Token::DotDot) || self.check(&Token::DotDotDot) {
+            return Err(ParseError {
+                message: "an import cannot start from a parent directory; write the path from the \
+                          project root"
+                    .to_string(),
+                span: self.cur_span(),
+            });
         }
-        Ok(path)
+        let relative = self.eat(&Token::Dot).then_some(0);
+        let (path, last_span) = self.parse_dotted_path()?;
+        Ok((path, relative, last_span))
     }
 
-    /// Like [`parse_dotted_path`] but also returns the source span of the LAST segment token — the
-    /// bound name of a whole-module import when there is no `as` alias (`math` in `import std.math`).
-    /// Diagnostic-only (the LSP records a decl-site hover there); the span is equality-neutral.
-    fn parse_dotted_path_spanned(&mut self) -> PResult<(Vec<String>, Span)> {
+    /// The path, and the source span of its LAST segment token: the bound name of a whole-module
+    /// import when there is no `as` alias (`math` in `import std.math`). Diagnostic-only (the LSP
+    /// records a decl-site hover there); the span is equality-neutral.
+    fn parse_dotted_path(&mut self) -> PResult<(Vec<String>, Span)> {
         let mut last_span = self.cur_span();
         let mut path = vec![self.expect_path_segment()?];
         while self.eat(&Token::Dot) {

@@ -4,29 +4,14 @@
 
 use super::*;
 
-/// Every `.chz` file under the std root except the prelude, as `(dotted module, source)`.
+/// Every std file except the prelude, as `(dotted module, source)`.
 fn std_module_sources() -> Vec<(String, String)> {
-    fn walk(dir: &std::path::Path, dotted: &str, out: &mut Vec<(String, String)>) {
-        let mut entries: Vec<_> = std::fs::read_dir(dir)
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .collect();
-        entries.sort();
-        for p in entries {
-            let stem = p.file_stem().unwrap().to_string_lossy().to_string();
-            if p.is_dir() {
-                walk(&p, &format!("{dotted}.{stem}"), out);
-            } else if p.extension().is_some_and(|x| x == "chz") && stem != "prelude" {
-                out.push((
-                    format!("{dotted}.{stem}"),
-                    std::fs::read_to_string(&p).unwrap(),
-                ));
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(&crate::resolver::std_root(), "std", &mut out);
-    out
+    use crate::native::std_embed::{STD_FILES, module_of};
+    STD_FILES
+        .iter()
+        .map(|(rel, src)| (format!("std.{}", module_of(rel)), src.to_string()))
+        .filter(|(module, _)| module != "std.prelude")
+        .collect()
 }
 
 /// The identifier a declaration line starts with, after its keyword prefix.

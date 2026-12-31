@@ -65,6 +65,7 @@ impl Completion {
             MemberKind::Value => CompletionKind::Value,
             MemberKind::Const => CompletionKind::Const,
             MemberKind::Type => CompletionKind::Type,
+            MemberKind::Module => CompletionKind::Module,
         };
         Self {
             label: m.name,
@@ -228,7 +229,11 @@ fn import_completions(
     }
     let prefix: String = chars[start..char_col].iter().collect();
     let replace = (utf16_at(&chars, start), utf16_at(&chars, end));
-    let modules = module_index(entry);
+    let modules = if prefix.starts_with('.') {
+        relative_modules(entry)
+    } else {
+        module_index(entry)
+    };
     let mut items: Vec<Completion> = modules
         .iter()
         .map(|m| &m.path)
@@ -332,9 +337,8 @@ pub(super) fn module_index(entry: &Path) -> Vec<ModuleEntry> {
     let mut budget = MAX_INDEX_ENTRIES;
     let std_module = |path| ModuleEntry { path, file: None };
     for (rel, _) in crate::native::std_embed::STD_FILES {
-        if let Some(stem) = rel.strip_suffix(".chz") {
-            out.insert(std_module(format!("std.{}", stem.replace('/', "."))));
-        }
+        let module = crate::native::std_embed::module_of(rel);
+        out.insert(std_module(format!("std.{module}")));
     }
     for (name, _) in crate::native::MODULES {
         out.insert(std_module((*name).to_string()));
@@ -353,6 +357,22 @@ pub(super) fn module_index(entry: &Path) -> Vec<ModuleEntry> {
         _ => collect_modules(&root, "", &mut out, &mut budget),
     }
     out.into_iter().collect()
+}
+
+/// The modules in the directory of `entry` and below it, by their relative path (`.util`).
+fn relative_modules(entry: &Path) -> Vec<ModuleEntry> {
+    let mut out = std::collections::BTreeSet::new();
+    let mut budget = MAX_INDEX_ENTRIES;
+    // The resolver reads the directory of the file itself, not of a link to it.
+    if let Some(dir) = crate::resolver::canonical_or_abs(entry).parent() {
+        collect_modules(dir, "", &mut out, &mut budget);
+    }
+    out.into_iter()
+        .map(|m| ModuleEntry {
+            path: format!(".{}", m.path),
+            ..m
+        })
+        .collect()
 }
 
 /// Add every `.chz` file under `dir` to `out`, dotted and prefixed, until `budget` runs out. Skips
@@ -391,11 +411,14 @@ fn collect_modules(
                 format!("{prefix}.{name}")
             };
             collect_modules(&path, &next, out, budget);
-        } else if let Some(stem) = name.strip_suffix(".chz") {
-            let module = if prefix.is_empty() {
-                stem.to_string()
-            } else {
-                format!("{prefix}.{stem}")
+        } else if name.ends_with(".chz") {
+            let module = crate::native::std_embed::module_of(&name);
+            let module = match (prefix, module.as_str()) {
+                // The front file of the package root has no import path.
+                ("", "") => continue,
+                ("", _) => module,
+                (_, "") => prefix.to_string(),
+                (_, _) => format!("{prefix}.{module}"),
             };
             out.insert(ModuleEntry {
                 path: module,

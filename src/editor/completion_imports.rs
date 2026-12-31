@@ -14,6 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::ast::{Import, StmtKind};
 use crate::checker::{Export, MemberKind, NameList, NamePlace};
 use crate::lexer::{Tok, Token};
+use crate::native::std_embed::module_of;
 use crate::resolver::ModuleGraph;
 
 use super::completion_names::{
@@ -131,7 +132,8 @@ fn matching(entry: &Path, modules: Vec<ModuleEntry>, prefix: &str) -> (Vec<Expor
 /// What is known about the project's files, kept between requests.
 #[derive(Default)]
 struct Project {
-    /// The paths each file imports, and the file time they were read at. `None`: it does not parse.
+    /// The paths each file imports, as it writes them, and the file time they were read at. `None`: it
+    /// does not parse.
     imports: HashMap<PathBuf, (SystemTime, Option<Vec<String>>)>,
     names: HashMap<PathBuf, Names>,
     /// The last request left modules out, because its time was up.
@@ -238,10 +240,23 @@ impl Project {
                     .insert(file.clone(), (time, read_imports(file)));
             }
             times.push((file, time));
+            // The index path of the directory of `file`: a front file is its directory.
+            let front = file.file_name().and_then(|name| name.to_str());
+            let front = front.is_some_and(|name| module_of(name).is_empty());
+            let dir = if front {
+                &*path
+            } else {
+                path.rsplit_once('.').map_or("", |(dir, _)| dir)
+            };
             for import in self.imports[file].1.as_ref()? {
                 // A dependency's module names its own package's modules without the alias.
                 let alias = path.split('.').next().unwrap_or_default();
-                for target in [import.clone(), format!("{alias}.{import}")] {
+                let targets = if import.starts_with('.') {
+                    vec![format!("{dir}{import}").trim_start_matches('.').to_string()]
+                } else {
+                    vec![import.clone(), format!("{alias}.{import}")]
+                };
+                for target in targets {
                     if files.contains_key(&*target) {
                         todo.push(target);
                     }
@@ -255,14 +270,17 @@ impl Project {
     }
 }
 
-/// The module paths that `file` imports, or `None` when it does not parse.
+/// The module paths that `file` imports, as it writes them, or `None` when it does not parse.
 fn read_imports(file: &Path) -> Option<Vec<String>> {
     let source = std::fs::read_to_string(file).ok()?;
     let toks = crate::lexer::tokenize(crate::lexer::strip_bom(&source)).ok()?;
     let module = crate::parser::parse(toks).ok()?;
     let paths = module.stmts.iter().filter_map(|s| {
-        if let StmtKind::Import(Import::Module { path, .. } | Import::From { path, .. }) = &s.kind {
-            Some(path.join("."))
+        if let StmtKind::Import(
+            Import::Module { path, relative, .. } | Import::From { path, relative, .. },
+        ) = &s.kind
+        {
+            Some(crate::ast::written_path(path, *relative))
         } else {
             None
         }

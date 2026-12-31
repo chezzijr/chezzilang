@@ -1247,6 +1247,7 @@ fn all_import_forms() {
         only("import std.io\n"),
         StmtKind::Import(Import::Module {
             path: vec!["std".into(), "io".into()],
+            relative: None,
             alias: None,
             name_span: Span::default(),
         })
@@ -1255,6 +1256,7 @@ fn all_import_forms() {
         only("import std.io as fs\n"),
         StmtKind::Import(Import::Module {
             path: vec!["std".into(), "io".into()],
+            relative: None,
             alias: Some("fs".into()),
             name_span: Span::default(),
         })
@@ -1263,6 +1265,7 @@ fn all_import_forms() {
         only("import read, write from std.io\n"),
         StmtKind::Import(Import::From {
             path: vec!["std".into(), "io".into()],
+            relative: None,
             names: vec![("read".into(), None), ("write".into(), None)],
             name_spans: vec![Span::default(), Span::default()],
             member_spans: vec![Span::default(), Span::default()],
@@ -1272,6 +1275,7 @@ fn all_import_forms() {
         only("import read as r from std.io\n"),
         StmtKind::Import(Import::From {
             path: vec!["std".into(), "io".into()],
+            relative: None,
             names: vec![("read".into(), Some("r".into()))],
             name_spans: vec![Span::default()],
             member_spans: vec![Span::default()],

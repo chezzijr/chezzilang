@@ -4,30 +4,19 @@
 //! with it must run. `std/prelude.chz` declares the two global protocols (`Any`, `Error`); they
 //! need no import and have no cell.
 
-use std::path::Path;
-
 use crate::support::grid_cell;
 use crate::support::grid_cell::{Cell, Expect};
 
-/// `(name, type parameter count, module)` of every `protocol` declaration in `std/*.chz` outside
-/// the prelude. The module is the file stem under `std.`. A `_` protocol is private to its module
+/// `(name, type parameter count, module)` of every `protocol` declaration in the std files outside
+/// the prelude. A `_` protocol is private to its module
 /// and has no import: `std_internal_names_are_hidden_from_user_modules` has its cells.
 fn std_protocols() -> Vec<(String, usize, String)> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
     let mut found = Vec::new();
-    for entry in std::fs::read_dir(dir).expect("read std/") {
-        let path = entry.expect("read a std entry").path();
-        if path.extension().is_none_or(|e| e != "chz") {
+    for (rel, text) in chezzi::native::std_embed::STD_FILES {
+        let module = chezzi::native::std_embed::module_of(rel);
+        if module == "prelude" {
             continue;
         }
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .expect("a utf-8 stem");
-        if stem == "prelude" {
-            continue;
-        }
-        let text = std::fs::read_to_string(&path).expect("read a std file");
         for line in text.lines() {
             let Some(rest) = line.strip_prefix("protocol ") else {
                 continue;
@@ -43,7 +32,7 @@ fn std_protocols() -> Vec<(String, usize, String)> {
             if name.starts_with('_') {
                 continue;
             }
-            found.push((name.to_string(), params, format!("std.{stem}")));
+            found.push((name.to_string(), params, format!("std.{module}")));
         }
     }
     found.sort();

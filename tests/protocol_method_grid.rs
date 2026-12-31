@@ -34,7 +34,7 @@ fn std_decls() -> HashMap<String, Decl> {
     for (rel, src) in chezzi::native::std_embed::STD_FILES {
         let tokens = chezzi::lexer::tokenize(src).expect("a std file lexes");
         let module = chezzi::parser::parse(tokens).expect("a std file parses");
-        let module_name = format!("std.{}", rel.trim_end_matches(".chz").replace('/', "."));
+        let module_name = format!("std.{}", chezzi::native::std_embed::module_of(rel));
         for stmt in &module.stmts {
             if let StmtKind::Protocol { name, methods, .. } = &stmt.kind {
                 // A body-less line is a requirement; a bodied default is not. A

@@ -10,8 +10,11 @@
 //!   2. `std.*` is reserved → its SOURCE comes from [`std_source`]: `$CHEZZI_STD` (dev override,
 //!      exclusive) if set, else the stdlib BAKED INTO the binary ([`std_embed`]). Never the build
 //!      machine's checkout — an installed `chezzi` has no source tree.
-//!   3. `a.b.c` → `<root>/a/b/c.chz`. No `./` relative imports.
-//!   4. Import cycles are a clean error (Go-style), not lazy resolution.
+//!   3. `a.b.c` → `<root>/a/b/c.chz`, or the front file `<root>/a/b/c/mod.chz` of the directory
+//!      (`paths`). Both files are an error.
+//!   4. `.a.b` → `a.b` from the directory of the importing file. `Builder::parse` writes the full path
+//!      into the AST, so every later reader sees a path from the root. No `..`.
+//!   5. Import cycles are a clean error (Go-style), not lazy resolution.
 
 use crate::ast::{Import, Module, Span, StmtKind};
 use crate::base::module_id::{ModuleId, ResolvedImport};
@@ -22,6 +25,9 @@ use std::path::{Path, PathBuf};
 
 pub mod packages;
 pub use packages::{Package, PackageSet};
+
+mod paths;
+pub use paths::{is_for_importers, module_file, passed_on, path_for};
 
 /// Maximum depth of a transitive import chain before the resolver gives up with a clean diagnostic
 /// instead of recursing further. The DFS `Builder::visit` recurses once per import *edge*; a
@@ -238,6 +244,8 @@ pub struct ModuleGraph {
     /// The identifier words of each module's source, keyed by file id: [`unreached_std_fns`] reads
     /// them again when a macro's output names a skipped fn ([`ModuleGraph::note_words`]).
     pub(crate) words: HashMap<u32, Words>,
+    /// The packages of the program: a message reads them to spell an import path ([`path_for`]).
+    pub packages: PackageSet,
 }
 
 /// TICKET-265 — the top-level fns, or the bodied native methods, of one std module that the program
@@ -773,6 +781,7 @@ pub fn prelude_import(prelude: ModuleId) -> ResolvedImport {
         target: prelude,
         import: Import::From {
             path: vec!["std".to_string(), "prelude".to_string()],
+            relative: None,
             names: PRELUDE_TYPES.map(|p| (p.name.to_string(), None)).to_vec(),
             name_spans: vec![Span::NOWHERE; PRELUDE_TYPES.len()],
             member_spans: vec![Span::NOWHERE; PRELUDE_TYPES.len()],
@@ -805,6 +814,7 @@ pub fn standalone_graph(stmts: &[crate::ast::Stmt]) -> ModuleGraph {
         skipped_fns: HashMap::new(),
         spelled_members: None,
         words: HashMap::new(),
+        packages: PackageSet::default(),
         modules: vec![
             prelude.clone(),
             LoadedModule {
@@ -993,6 +1003,8 @@ pub enum StdMiss {
     NotStd,
     /// A `std.*` module that does not exist (in the embedded stdlib).
     NoSuchModule,
+    /// The module has two files; the text names them.
+    TwoFiles(String),
     /// `$CHEZZI_STD` is set and reading the module out of THAT tree failed. Carries the path and the
     /// IO error: the override tree is user-supplied, so it is the likely bug and the only actionable
     /// thing to print. Never collapse this into `NoSuchModule` — the module exists, the override lied.
@@ -1013,7 +1025,7 @@ pub fn std_source(dotted: &[String]) -> Result<String, StdMiss> {
     if dotted.first().map(String::as_str) != Some("std") {
         return Err(StdMiss::NotStd);
     }
-    let rel = format!("{}.chz", dotted[1..].join("/"));
+    let rel = paths::locate_std(&dotted[1..]).map_err(StdMiss::TwoFiles)?;
     match std_override_root() {
         Some(root) => {
             let path = root.join(&rel);
@@ -1037,11 +1049,17 @@ fn std_miss_message(dotted: &[String], miss: &StdMiss) -> String {
             dotted_label(dotted),
             path.display()
         ),
+        StdMiss::TwoFiles(files) => two_files_message(dotted, files),
         StdMiss::NotStd | StdMiss::NoSuchModule => format!(
             "cannot find module '{}' (no such module in the stdlib)",
             dotted_label(dotted)
         ),
     }
+}
+
+/// The diagnostic for a module with two files, which `files` names.
+fn two_files_message(dotted: &[String], files: &str) -> String {
+    format!("import '{}' is ambiguous: {files}", dotted_label(dotted))
 }
 
 /// The one "is this a std file" rule: its dotted path starts with `std`, or its file lives under
@@ -1060,29 +1078,6 @@ fn path_under_std_root(p: &Path) -> bool {
         (Ok(pc), Ok(rc)) => pc.starts_with(&rc),
         _ => false,
     }
-}
-
-/// Map a dotted import path to a filesystem path. `std.*` resolves under `std_root`; everything
-/// else under `project_root`. The file is **not** required to exist (the std case intentionally
-/// resolves to an absent file in M4.5 — content arrives in M6).
-pub fn module_file(path: &[String], project_root: &Path, std_root: &Path) -> PathBuf {
-    let (base, segs): (&Path, &[String]) = if path.first().map(String::as_str) == Some("std") {
-        (std_root, &path[1..])
-    } else {
-        (project_root, path)
-    };
-    module_file_under(base, segs)
-}
-
-/// The dotted path `a.b.c` under `root`: `<root>/a/b/c.chz`. The package-aware caller strips the
-/// dependency alias first, so this is the ONE path join every module load uses.
-pub fn module_file_under(root: &Path, segs: &[String]) -> PathBuf {
-    let mut p = root.to_path_buf();
-    for seg in segs {
-        p.push(seg);
-    }
-    p.set_extension("chz");
-    p
 }
 
 /// Replace each `extern "name"` whose name this package declares in `[libraries]` with the
@@ -1193,10 +1188,9 @@ pub(super) fn resolve_graph(
     // here and it does NOT land last — the entry-last reorder just below `ModuleGraph` construction
     // restores `modules.last() == entry` for that case.
     let prelude_path = ["std".to_string(), "prelude".to_string()];
-    let prelude_file = module_file(&prelude_path, &b.project_root, &b.std_root);
-    let prelude_id = ModuleId(canonical_or_abs(&prelude_file));
-    b.visit(&prelude_id, &prelude_path, Span::RUNTIME)?;
-    b.visit(&entry_id, &[], Span::RUNTIME)?;
+    let prelude_id = b.prelude_id();
+    b.visit(&prelude_id, &prelude_path, None, Span::RUNTIME)?;
+    b.visit(&entry_id, &[], None, Span::RUNTIME)?;
     let mut prelude_used = if entry_id == prelude_id {
         PreludeUse::ALL
     } else {
@@ -1224,6 +1218,7 @@ pub(super) fn resolve_graph(
         skipped_fns,
         spelled_members: Some(spelled_members),
         words,
+        packages: b.packages,
     };
     // ENTRY-LAST BACKSTOP: every positional-entry consumer (compiler `entry_idx = modules.len()-1`,
     // the VM's `entry_home() = modules.last()`) derives the entry as the FINAL module, so the
@@ -1376,36 +1371,53 @@ impl Builder {
     ///
     /// `std.*` is resolved first, from the embedded stdlib, in every package. Otherwise a direct
     /// dependency alias is stripped and the rest resolves under that dependency's root; every other
-    /// import resolves under the importer's own package root. No `./`, no guessing.
-    fn module_file_for(&self, importer: &ModuleId, path: &[String]) -> PathBuf {
+    /// import resolves under the importer's own package root, a `relative` one always. No guessing.
+    /// `Err` names the two files of an ambiguous module.
+    fn module_file_for(
+        &self,
+        importer: &ModuleId,
+        path: &[String],
+        relative: Option<usize>,
+    ) -> Result<PathBuf, String> {
         if path.first().map(String::as_str) == Some("std") {
             return module_file(path, &self.project_root, &self.std_root);
         }
         let pkg = self.package_of(&importer.0);
-        if let Some((head, rest)) = path.split_first()
+        if relative.is_none()
+            && let Some((head, rest)) = path.split_first()
             && let Some(dep_root) = pkg.dep(head)
         {
-            // The alias alone (`import tool`) names the module `tool.chz` at the dependency root,
-            // the same bare-name rule a package uses for `import hello`. Never join an empty tail:
-            // that would resolve to the sibling `<dep-root>.chz`, outside the dependency.
-            let tail = if rest.is_empty() { path } else { rest };
-            return module_file_under(dep_root, tail);
+            return if rest.is_empty() {
+                paths::locate_dependency(dep_root, head)
+            } else {
+                paths::locate(dep_root, rest)
+            };
         }
-        module_file_under(&pkg.root, path)
+        paths::locate(&pkg.root, path)
+    }
+
+    /// The id of `std.prelude`.
+    fn prelude_id(&self) -> ModuleId {
+        ModuleId(canonical_or_abs(&self.std_root.join("prelude.chz")))
     }
 
     /// Whether `name` is a module head in `module_path`'s package: a direct dependency alias, or a
-    /// `<root>/<name>.chz` file. The parser asks this to decide "a module wins over an enum
+    /// module at the package root. The parser asks this to decide "a module wins over an enum
     /// variant" for `import X from name`.
     fn name_is_module_head(&self, module_path: &Path, name: &str) -> bool {
         let pkg = self.package_of(module_path);
-        pkg.dep(name).is_some() || module_file_under(&pkg.root, &[name.to_string()]).exists()
+        pkg.dep(name).is_some() || paths::is_module(&pkg.root, &[name.to_string()])
     }
 
     /// Why a missing module's head is not importable here, when it is another package's alias: a
     /// transitive dependency is not mounted in a consumer.
-    fn transitive_alias_hint(&self, module_path: &Path, path: &[String]) -> String {
-        let Some(head) = path.first() else {
+    fn transitive_alias_hint(
+        &self,
+        module_path: &Path,
+        path: &[String],
+        relative: Option<usize>,
+    ) -> String {
+        let Some(head) = path.first().filter(|_| relative.is_none()) else {
             return String::new();
         };
         let pkg = self.package_of(module_path);
@@ -1433,10 +1445,40 @@ impl Builder {
         }
     }
 
+    /// Why a missing module may be there after all: with no `chezzi.toml` the root is only the directory
+    /// of the entry file, so an import path from a directory above it names nothing.
+    fn missing_root_hint(&self, path: &[String], relative: Option<usize>) -> String {
+        let Some(importer) = self.importer_path().filter(|_| relative.is_none()) else {
+            return String::new();
+        };
+        let root = &self.package_of(&importer).root;
+        if root.join("chezzi.toml").is_file() {
+            return String::new();
+        }
+        let root = canonical_or_abs(root);
+        let above = root
+            .ancestors()
+            .skip(1)
+            .find(|dir| paths::is_module(dir, path));
+        let fix = above.map_or(String::new(), |dir| {
+            format!(
+                "; add a chezzi.toml in {}, which has this module",
+                dir.display()
+            )
+        });
+        format!(
+            "; no chezzi.toml was found, so imports start in the directory of the entry file, {}{fix}",
+            root.display()
+        )
+    }
+
+    /// Load module `id` and what it imports. `dotted`, `relative` and `import_span` are of the import
+    /// that names it.
     fn visit(
         &mut self,
         id: &ModuleId,
         dotted: &[String],
+        relative: Option<usize>,
         import_span: Span,
     ) -> Result<(), ResolveError> {
         if self.enter_module_guard(id, dotted, import_span)? {
@@ -1462,7 +1504,11 @@ impl Builder {
                 // A std module that doesn't resolve. The "looked for <path>" form below would print
                 // the BUILD machine's `<checkout>/std/nope.chz`, which means nothing to the user —
                 // `std_miss_message` prints the $CHEZZI_STD path + IO error when there IS one.
-                Err(miss @ (StdMiss::NoSuchModule | StdMiss::OverrideRead { .. })) => {
+                Err(
+                    miss @ (StdMiss::NoSuchModule
+                    | StdMiss::TwoFiles(_)
+                    | StdMiss::OverrideRead { .. }),
+                ) => {
                     return Err(ResolveError {
                         message: prefix(&importer, std_miss_message(dotted, &miss)),
                         span: import_span,
@@ -1475,10 +1521,11 @@ impl Builder {
                         message: prefix(
                             &importer,
                             format!(
-                                "cannot find module '{}' (looked for {}){}",
+                                "cannot find module '{}' (looked for {}){}{}",
                                 dotted_label(dotted),
                                 id.0.display(),
-                                self.transitive_alias_hint(&id.0, dotted)
+                                self.transitive_alias_hint(&id.0, dotted, relative),
+                                self.missing_root_hint(dotted, relative)
                             ),
                         ),
                         span: import_span,
@@ -1537,7 +1584,16 @@ impl Builder {
                 Import::Module { alias: Some(a), .. } => full_paths.insert(a.clone()),
                 Import::Module { .. } | Import::From { .. } | Import::Variants { .. } => false,
             });
-            let path = import_path(&import);
+            let (path, relative) = import_path(&import);
+            let path_error = |message: String| ResolveError {
+                message: prefix(dotted, message),
+                span,
+                module: Some(dotted_label(&path)),
+                path: Some(id.0.clone()),
+            };
+            if let Some(message) = paths::front_file_error(&path, relative) {
+                return Err(path_error(message));
+            }
             // A native std module (`native::MODULES`) binds to a synthetic, stable id. It declares
             // its native TYPEs + fns in a real `std/<M>.chz` (the checker harvests them as the sig
             // source): load that AST while KEEPING the `native` marker, so its member values come
@@ -1573,11 +1629,7 @@ impl Builder {
                     .map(|(_, d)| d.clone())
                     .unwrap_or_default();
                 return Err(ResolveError {
-                    message: prefix(
-                        &importer,
-                        "'std' is a reserved namespace (import a submodule, e.g. 'std.math')"
-                            .into(),
-                    ),
+                    message: prefix(&importer, STD_RESERVED.into()),
                     span,
                     module: Some(dotted_label(&path)),
                     path: self.importer_path(),
@@ -1587,27 +1639,28 @@ impl Builder {
             // one or the other: adding a local module later must not change what the import meant.
             let pkg = self.package_of(&id.0);
             if let Some((head, _rest)) = path.split_first()
+                && relative.is_none()
                 && path.first().map(String::as_str) != Some("std")
                 && pkg.dep(head).is_some()
+                && (paths::is_module(&pkg.root, &path)
+                    || paths::is_module(&pkg.root, std::slice::from_ref(head)))
             {
-                let local_file = module_file_under(&pkg.root, &path);
-                let local_head = module_file_under(&pkg.root, std::slice::from_ref(head));
-                if local_file.exists() || local_head.exists() {
-                    return Err(ResolveError {
-                        message: format!(
-                            "import '{}' is ambiguous: '{}' is both a dependency and a module in this package",
-                            dotted_label(&path),
-                            head
-                        ),
-                        span,
-                        module: Some(dotted_label(&path)),
-                        path: self.importer_path(),
-                    });
-                }
+                return Err(ResolveError {
+                    message: format!(
+                        "import '{}' is ambiguous: '{}' is both a dependency and a module in this package",
+                        dotted_label(&path),
+                        head
+                    ),
+                    span,
+                    module: Some(dotted_label(&path)),
+                    path: self.importer_path(),
+                });
             }
-            let file = self.module_file_for(id, &path);
+            let file = self
+                .module_file_for(id, &path, relative)
+                .map_err(|files| path_error(two_files_message(&path, &files)))?;
             let target = ModuleId(canonical_or_abs(&file));
-            self.visit(&target, &path, span)?;
+            self.visit(&target, &path, relative, span)?;
             resolved.push(ResolvedImport {
                 target: target.clone(),
                 import,
@@ -1621,18 +1674,88 @@ impl Builder {
                 });
             }
         }
+        self.add_passed_on(&mut resolved);
         // TICKET-253: the [`PRELUDE_TYPES`] (`Range`, `RecvError`, `Location`, `TrySendError`) are types of
         // `std.prelude` that every module sees with no `import` line. The one seam that makes it so:
         // each module but the prelude itself resolves the import `import Range, RecvError, Location,
         // TrySendError from std.prelude`, so the checker, compiler and VM carry the types through the ordinary
         // from-import path. `Span::NOWHERE` marks it as written by no one.
         if dotted != ["std".to_string(), "prelude".to_string()] {
-            let prelude_path = ["std".to_string(), "prelude".to_string()];
-            let file = module_file(&prelude_path, &self.project_root, &self.std_root);
-            resolved.push(prelude_import(ModuleId(canonical_or_abs(&file))));
+            resolved.push(prelude_import(self.prelude_id()));
         }
         self.on_stack.pop();
         Ok(resolved)
+    }
+
+    /// The modules that `front` passes on, by name. None when it is no front file.
+    fn passed_on_by<'a>(
+        &'a self,
+        front: &'a ModuleId,
+    ) -> impl Iterator<Item = (&'a str, &'a ResolvedImport)> {
+        let module = self.order.iter().find(|m| m.id == *front);
+        let imports = module.into_iter().flat_map(|m| &m.imports);
+        imports.filter_map(|import| Some((passed_on(&front.0, import)?, import)))
+    }
+
+    /// Bind the modules that each front file in `imports` passes on ([`passed_on`]) under the name that
+    /// binds the front file: `s.circle` for `import shapes as s`. It takes that name from the full path
+    /// of another module: after `import lib.shapes`, `shapes` is `lib/shapes`.
+    fn add_passed_on(&self, imports: &mut Vec<ResolvedImport>) {
+        let bind = |import: &Import| match import {
+            Import::Module { path, alias, .. } => alias.as_ref().or(path.last()).cloned(),
+            Import::From { .. } | Import::Variants { .. } => None,
+        };
+        // The dotted names that a front file bound under another path than its own takes.
+        let taken: Vec<String> = imports
+            .iter()
+            .filter_map(|i| match &i.import {
+                Import::Module { path, .. } => {
+                    let name = bind(&i.import)?;
+                    if crate::ast::is_full_path_bind(&name) || path[..] == [&*name] {
+                        return None;
+                    }
+                    Some((name, &i.target))
+                }
+                Import::From { .. } | Import::Variants { .. } => None,
+            })
+            .flat_map(|(name, front)| {
+                let children = self.passed_on_by(front);
+                children.map(move |(child, _)| format!("{name}.{child}"))
+            })
+            .collect();
+        imports.retain(|i| {
+            let name = bind(&i.import).unwrap_or_default();
+            let is_below = |taken: &String| {
+                name.strip_prefix(taken)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+            };
+            !taken.iter().any(is_below)
+        });
+        let mut bound: HashSet<String> = imports.iter().filter_map(|i| bind(&i.import)).collect();
+        // An added import can be of a front file too.
+        let mut at = 0;
+        while let Some(front) = imports.get(at).cloned() {
+            at += 1;
+            let (Some(name), Import::Module { path, .. }) = (bind(&front.import), &front.import)
+            else {
+                continue;
+            };
+            for (child, import) in self.passed_on_by(&front.target) {
+                let alias = format!("{name}.{child}");
+                if bound.insert(alias.clone()) {
+                    imports.push(ResolvedImport {
+                        target: import.target.clone(),
+                        import: Import::Module {
+                            path: path.iter().cloned().chain([child.to_string()]).collect(),
+                            relative: None,
+                            alias: Some(alias),
+                            name_span: Span::default(),
+                        },
+                        span: front.span,
+                    });
+                }
+            }
+        }
     }
 
     /// Emit a native std module. It carries the `native` marker (so the engines take its member
@@ -1724,14 +1847,66 @@ impl Builder {
             "too many modules"
         );
         self.file_seq.set(file);
-        let (ast, words) = lex_and_parse(source, dotted, file, &|x: &str| {
+        let (mut ast, words) = lex_and_parse(source, dotted, file, &|x: &str| {
             !std_file && self.name_is_module_head(module_path, x)
         })?;
+        self.resolve_relative_paths(&mut ast, dotted, std_file, module_path)?;
         if dotted != ["std", "prelude"] {
             self.note_prelude_named(PreludeUse::named_in(source, &words));
         }
         self.words.borrow_mut().insert(file, words);
         Ok((ast, file))
+    }
+
+    /// Write the path from the root into each relative import of `ast`, the module at `module_path`.
+    fn resolve_relative_paths(
+        &self,
+        ast: &mut Module,
+        dotted: &[String],
+        std_file: bool,
+        module_path: &Path,
+    ) -> Result<(), ResolveError> {
+        for stmt in &mut ast.stmts {
+            let (StmtKind::Import(Import::Module {
+                path,
+                relative: Some(added),
+                ..
+            })
+            | StmtKind::Import(Import::From {
+                path,
+                relative: Some(added),
+                ..
+            })) = &mut stmt.kind
+            else {
+                continue;
+            };
+            let root = &self.package_of(module_path).root;
+            let message = if std_file {
+                STD_RESERVED.to_string()
+            } else if let Some(dir) = paths::relative_prefix(module_path, root) {
+                *added = dir.len();
+                path.splice(0..0, dir);
+                if path[0] != "std" {
+                    continue;
+                }
+                STD_RESERVED.to_string()
+            } else {
+                format!(
+                    "cannot import '{}': {} is not under the project root {}",
+                    crate::ast::written_path(path, Some(*added)),
+                    module_path.display(),
+                    root.display()
+                )
+            };
+            return Err(ResolveError {
+                message: prefix(dotted, message),
+                span: stmt.span,
+                module: opt_label(dotted),
+                // The caller fills it in, as for a parse error.
+                path: None,
+            });
+        }
+        Ok(())
     }
 
     fn scan_imports(&self, ast: &Module) -> Vec<(Import, Span)> {
@@ -1853,7 +2028,7 @@ fn shared_std_parse(dotted: &[String], source: &str) -> Option<&'static SharedSt
     if dotted.first().map(String::as_str) != Some("std") {
         return None;
     }
-    let rel = format!("{}.chz", dotted[1..].join("/"));
+    let rel = paths::locate_std(&dotted[1..]).ok()?;
     let index = std_embed::STD_FILES.iter().position(|(k, _)| *k == rel)?;
     let embedded = std_embed::STD_FILES[index].1;
     if embedded != source {
@@ -1936,7 +2111,7 @@ fn prelude_native_body_names() -> &'static [String] {
 pub fn std_module_ast(rel: &str) -> Option<&'static Module> {
     let index = std_embed::STD_FILES.iter().position(|(k, _)| *k == rel)?;
     let dotted: Vec<String> = std::iter::once("std".to_string())
-        .chain(rel.trim_end_matches(".chz").split('/').map(str::to_string))
+        .chain(std_embed::module_of(rel).split('.').map(str::to_string))
         .collect();
     shared_std_parse_at(index, &dotted).map(|p| &p.module)
 }
@@ -1962,21 +2137,27 @@ fn native_id(name: &str) -> ModuleId {
 
 /// The synthetic full-path bind for an un-aliased `import a.b[.c]` (TICKET-175): the same module
 /// again under the dotted alias `a.b[.c]`, so `a.b.X` resolves like `b.X`. An alias is an ident in
-/// source, so a dotted one can never collide with a user name. `None` for any other import.
+/// source, so a dotted one can never collide with a user name. `None` for any other import: `import .b`
+/// binds only `b`.
 fn full_path_import(import: &Import) -> Option<Import> {
     match import {
         Import::Module {
             path,
+            relative: None,
             alias: None,
             name_span,
         } if path.len() >= 2 => Some(Import::Module {
             path: path.clone(),
+            relative: None,
             alias: Some(path.join(".")),
             name_span: *name_span,
         }),
         Import::Module { .. } | Import::From { .. } | Import::Variants { .. } => None,
     }
 }
+
+/// The error of an import of `std` itself, and of a relative path that lands in it.
+const STD_RESERVED: &str = "'std' is a reserved namespace (import a submodule, e.g. 'std.math')";
 
 /// Is `path` the `std` of `import n1, n2 from std`? That form names modules, so
 /// [`expand_std_namespace`] turns each name into a module import.
@@ -2017,6 +2198,7 @@ fn expand_std_namespace(imports: Vec<(Import, Span)>) -> Vec<(Import, Span)> {
                     out.push((
                         Import::Module {
                             path: vec!["std".to_string(), member],
+                            relative: None,
                             alias: Some(bound),
                             name_span: name_spans.get(i).copied().unwrap_or_default(),
                         },
@@ -2032,12 +2214,14 @@ fn expand_std_namespace(imports: Vec<(Import, Span)>) -> Vec<(Import, Span)> {
     out
 }
 
-fn import_path(import: &Import) -> Vec<String> {
+/// The path of an import and its [`Import::Module::relative`].
+fn import_path(import: &Import) -> (Vec<String>, Option<usize>) {
     match import {
-        Import::Module { path, .. } => path.clone(),
-        Import::From { path, .. } => path.clone(),
+        Import::Module { path, relative, .. } | Import::From { path, relative, .. } => {
+            (path.clone(), *relative)
+        }
         // A variant import names an enum of the importing file, never a module.
-        Import::Variants { .. } => Vec::new(),
+        Import::Variants { .. } => (Vec::new(), None),
     }
 }
 

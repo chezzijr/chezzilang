@@ -48,6 +48,8 @@ pub fn example_programs(root: &std::path::Path) -> Vec<std::path::PathBuf> {
 // `crates/chezzi-native/build.rs` from `std/`.
 include!(concat!(env!("OUT_DIR"), "/std_files.rs"));
 
+pub use super::module_of::module_of;
+
 /// Is this dotted module path internal to std: `std._signal`, `std.signal._names`? The docs and
 /// completion leave it out.
 pub fn is_internal(path: &str) -> bool {

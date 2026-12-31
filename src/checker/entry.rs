@@ -489,6 +489,7 @@ fn import_bind_span(imp: &crate::ast::Import, name: &str) -> Option<Span> {
             path,
             alias,
             name_span,
+            ..
         } => {
             let bound = alias
                 .as_deref()
@@ -607,6 +608,13 @@ pub fn exports_at(graph: &ModuleGraph) -> Vec<Export> {
             .flat_map(|m| &m.imports)
             // The prelude's import is one nobody wrote.
             .filter(|i| !i.span.is_nowhere())
+            // Nor did anyone write a dotted name: its module is listed under its own path.
+            .filter(|i| match &i.import {
+                Import::Module { alias, .. } => {
+                    !alias.as_deref().is_some_and(crate::ast::is_full_path_bind)
+                }
+                Import::From { .. } | Import::Variants { .. } => true,
+            })
             .filter_map(|i| {
                 let home = c.module_idx_of.get(&i.target)?;
                 Some((

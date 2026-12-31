@@ -1341,10 +1341,10 @@ fn enc_fn_sigs_exact() {
     }
 }
 
-// ===== phase 4c-concurrency: std.concurrency is FILE-BACKED (native struct decls in std/concurrency.chz)
+// ===== phase 4c-concurrency: std.concurrency is FILE-BACKED (native struct decls in std/concurrency/mod.chz)
 
 /// PROVENANCE — the std.concurrency signature (the `Shared`/`RwShared`/`Atomic`/`AtomicInt` native
-/// structs WITH their harvested method tables) comes from parsing `std/concurrency.chz`: a full
+/// structs WITH their harvested method tables) comes from parsing `std/concurrency/mod.chz`: a full
 /// graph check that `import std.concurrency` resolves all four types and their methods.
 #[test]
 fn concurrency_sig_from_file_not_native_module_sig() {

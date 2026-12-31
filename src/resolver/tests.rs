@@ -38,6 +38,17 @@ fn std_source_serves_std_from_embedded() {
     ));
 }
 
+/// `paths::locate_std` (a dotted path to its file) and `std_embed::module_of` (a file to its dotted
+/// path) are the two directions of one rule.
+#[test]
+fn every_std_file_is_the_file_of_its_module() {
+    for (rel, _) in std_embed::STD_FILES {
+        let module = std_embed::module_of(rel);
+        let segs: Vec<String> = module.split('.').map(str::to_string).collect();
+        assert_eq!(paths::locate_std(&segs).as_deref(), Ok(*rel), "{module}");
+    }
+}
+
 // 0-std-override. A FAILED read out of a `$CHEZZI_STD` tree must name that tree + the real IO
 // error — never claim "no such module in the stdlib", which is false (the module IS embedded) and
 // hides the one thing the user can act on: the path they supplied. `std_source` reads the env var,
@@ -193,7 +204,7 @@ fn find_root_falls_back_to_entry_dir() {
 fn resolve_local_dotted_path() {
     let root = PathBuf::from("/proj");
     let std = PathBuf::from("/proj/std");
-    let got = module_file(&["a".into(), "b".into(), "c".into()], &root, &std);
+    let got = module_file(&["a".into(), "b".into(), "c".into()], &root, &std).unwrap();
     assert_eq!(got, PathBuf::from("/proj/a/b/c.chz"));
 }
 
@@ -202,7 +213,7 @@ fn resolve_local_dotted_path() {
 fn resolve_std_path_points_at_std_dir() {
     let root = PathBuf::from("/proj");
     let std = PathBuf::from("/somewhere/std");
-    let got = module_file(&["std".into(), "io".into()], &root, &std);
+    let got = module_file(&["std".into(), "io".into()], &root, &std).unwrap();
     assert_eq!(got, PathBuf::from("/somewhere/std/io.chz"));
 }
 
@@ -318,7 +329,7 @@ fn bare_std_import_keeps_full_paths_unavailable() {
 }
 
 // 8. std.concurrency (phase 4c-concurrency) is FILE-BACKED: it keeps the `native` marker (runtime
-// dispatch stays name-keyed / opcode-backed) but the resolver loads the REAL `std/concurrency.chz`
+// dispatch stays name-keyed / opcode-backed) but the resolver loads the REAL `std/concurrency/mod.chz`
 // AST — its three `native struct` decls (Shared/RwShared/Atomic, WITH harvested method
 // tables) are present, unlike a virtual native module's empty AST. This was the LAST virtual native
 // std module; after its migration EVERY native std module is file-backed.
@@ -337,7 +348,7 @@ fn native_std_module_is_file_backed() {
     assert_eq!(m.native, Some("std.concurrency"));
     assert!(
         !m.ast.stmts.is_empty(),
-        "std.concurrency must load the real std/concurrency.chz AST (native structs)"
+        "std.concurrency must load the real std/concurrency/mod.chz AST (native structs)"
     );
     assert!(
         m.ast.stmts.iter().any(|s| matches!(
@@ -513,7 +524,7 @@ fn entrypoint_imports_are_root_relative() {
 
     // Resolve the entrypoint exactly like bare `chezzi run` will: dotted "src.main" → file.
     let root = t.0.clone();
-    let entry = module_file(&["src".into(), "main".into()], &root, &std_root());
+    let entry = module_file(&["src".into(), "main".into()], &root, &std_root()).unwrap();
     assert_eq!(
         canonical_or_abs(&entry),
         canonical_or_abs(&t.join("src/main.chz"))
@@ -609,7 +620,7 @@ fn deep_chain_guarded_not_crash() {
     let entry_id = ModuleId(canonical_or_abs(&t.join("m0.chz")));
     let mut b = deep_chain_builder(t.0.clone(), 8);
     let err = b
-        .visit(&entry_id, &[], Span::RUNTIME)
+        .visit(&entry_id, &[], None, Span::RUNTIME)
         .expect_err("a 12-deep chain must trip the depth-8 guard");
     assert!(
         err.message.contains("import chain too deep"),
@@ -633,7 +644,7 @@ fn deep_chain_error_attributes_importer() {
     t.write("m11.chz", "fn f(): print(1)\n");
     let entry_id = ModuleId(canonical_or_abs(&t.join("m0.chz")));
     let mut b = deep_chain_builder(t.0.clone(), 8);
-    let err = b.visit(&entry_id, &[], Span::RUNTIME).unwrap_err();
+    let err = b.visit(&entry_id, &[], None, Span::RUNTIME).unwrap_err();
     // The offending import lives inside a non-entry module, so it carries a module prefix and
     // the span of the `import` statement (line 1 of that module), never the entry's synthetic {1,1}.
     assert!(

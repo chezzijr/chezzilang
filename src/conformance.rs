@@ -389,6 +389,7 @@ fn parser_rules_match_fns() {
         ("recvCall", "parse_recv_chan"),
         ("waitStmt", "parse_wait"),
         ("importStmt", "parse_import"),
+        ("importPath", "parse_import_path"),
         ("dottedPath", "parse_dotted_path"),
         ("block", "parse_block"),
         ("braces", "parse_block_rest"),
@@ -456,10 +457,6 @@ fn parser_rules_match_fns() {
         // `parse_with_docs`, variant-import classification) shared by the resolver and the std
         // build script; it maps to no distinct grammar rule.
         "parse_module_source",
-        // `parse_dotted_path_spanned` is the span-tracking sibling of `parse_dotted_path` (same
-        // `dottedPath` grammar; it only also returns the last-segment span for the import bound-name
-        // hover) — a structural helper with no distinct grammar rule.
-        "parse_dotted_path_spanned",
         // `parse_wait_arm_head` parses a wait arm whose head is an expression (a `=` recv arm or a
         // send arm); the `<waitArm>` rule is `parse_wait`'s.
         "parse_wait_arm_head",

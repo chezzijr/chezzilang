@@ -427,7 +427,7 @@ fn is_identifier(s: &str) -> bool {
 /// Validates the path FIRST: an empty / whitespace / leading- or trailing-dot / doubled-dot value
 /// would otherwise feed empty path segments to [`crate::resolver::module_file`], whose `push("")` +
 /// `set_extension` rewrites the project-root dir's own extension and escapes the root (e.g.
-/// `<root>.chz`), producing a baffling "cannot read" error. Pure (no cwd/env) so it is unit-testable.
+/// `<root>.chz`), producing a baffling "cannot read" error.
 pub fn entrypoint_file(
     entrypoint: &str,
     root: &std::path::Path,
@@ -450,11 +450,8 @@ pub fn entrypoint_file(
             "has an invalid [project] entrypoint {entrypoint:?}; expected a dotted module path like \"src.main\""
         ));
     }
-    Ok(crate::resolver::module_file(
-        &segs,
-        root,
-        &crate::resolver::std_root(),
-    ))
+    crate::resolver::module_file(&segs, root, &crate::resolver::std_root())
+        .map_err(|e| format!("has an ambiguous [project] entrypoint {entrypoint:?}: {e}"))
 }
 
 /// M24 — the manifest entry FUNCTION `file` is declared to provide, or `None`.

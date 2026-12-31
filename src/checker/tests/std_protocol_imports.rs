@@ -266,7 +266,7 @@ fn operators_need_no_import() {
 fn std_protocol_decls_equal_a_full_parse() {
     let mut full: Vec<(String, String, crate::ast::Stmt)> = Vec::new();
     for (index, (rel, src)) in crate::native::std_embed::STD_FILES.iter().enumerate() {
-        let module = format!("std.{}", rel.trim_end_matches(".chz").replace('/', "."));
+        let module = format!("std.{}", crate::native::std_embed::module_of(rel));
         let (ast, _) = crate::parser::parse_module_source(src, index as u32 + 1, &|_: &str| false)
             .expect("std parses");
         for s in &ast.stmts {

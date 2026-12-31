@@ -966,7 +966,7 @@ impl Checker {
             }
             Ty::Shared(elem) => {
                 // `get()->T`, `set(T)->nil`, `update(fn(T)->T)->nil` — the same box API as `Ref[T]`,
-                // but reachable across tasks. The sigs are harvested from `std/concurrency.chz` into the
+                // but reachable across tasks. The sigs are harvested from `std/concurrency/mod.chz` into the
                 // `Shared` method table (re-seeded by `seed_stdlib_structs`); the box's element type is
                 // substituted for the sig's `Ty::Param("T")` here.
                 let elem = (**elem).clone();
@@ -1228,7 +1228,7 @@ impl Checker {
             }
             Ty::Atomic(elem) => {
                 // `load()->T`, `store(T)`, `exchange(T)->T`, `cas(T,T)->bool`; `add(T)->T`/`sub(T)->T`
-                // only when `T` is numeric. The sigs are harvested from `std/concurrency.chz`; the
+                // only when `T` is numeric. The sigs are harvested from `std/concurrency/mod.chz`; the
                 // numeric gate on `add`/`sub` is a DISPATCH-TIME constraint a plain sig cannot express,
                 // so it stays a residual here — for a non-numeric element those two are gated out so the
                 // call reports "no method 'add'" (matching the retired `atomic_method_sig`).
@@ -1271,7 +1271,7 @@ impl Checker {
                 // `load()->int`, `store(int)`, `exchange(int)->int`, `cas(int,int)->bool`,
                 // `add(int)->int`, `sub(int)->int`. Monomorphic int — NO element type (`&[]`) and NO
                 // numeric gate (int is ALWAYS numeric — the whole reason for monomorphizing). Sigs are
-                // harvested from `std/concurrency.chz` as concrete int sigs (no generic solving).
+                // harvested from `std/concurrency/mod.chz` as concrete int sigs (no generic solving).
                 match self.resolve_native_handle_method(
                     BuiltinType::AtomicInt.name(),
                     method,

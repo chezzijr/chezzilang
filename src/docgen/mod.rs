@@ -43,8 +43,7 @@ fn page_module(index: usize) -> Option<crate::ast::Module> {
 
 /// `math.chz` → `std.math`, `concurrency/collection.chz` → `std.concurrency.collection`.
 fn qualified_name(rel: &str) -> String {
-    let stem = rel.strip_suffix(".chz").unwrap_or(rel);
-    format!("std.{}", stem.replace('/', "."))
+    format!("std.{}", crate::native::std_embed::module_of(rel))
 }
 
 /// Every generated page name (`std` plus `std.<module>`), in index order.

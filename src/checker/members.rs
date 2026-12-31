@@ -26,6 +26,8 @@ pub enum MemberKind {
     Const,
     /// A type the module declares (struct/enum/protocol/alias).
     Type,
+    /// A module that a front file passes on.
+    Module,
 }
 
 /// The placeholder name the editor's completion probes write at the cursor (see
@@ -124,6 +126,13 @@ impl Checker {
                 let mid = self.imported_modules.get(name);
                 if let Some(sig) = mid.and_then(|id| self.module_sigs.get(id)) {
                     module_members(sig, &mut out);
+                    let passed_on = sig.modules.iter().filter(|(_, m)| m.passed_on);
+                    out.extend(passed_on.map(|(name, _)| Member {
+                        name: name.clone(),
+                        display: String::new(),
+                        kind: MemberKind::Module,
+                        doc: None,
+                    }));
                 }
             }
             Ty::Struct(key, targs) => {

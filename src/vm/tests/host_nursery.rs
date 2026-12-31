@@ -325,7 +325,7 @@ fn list_hof_runs() {
 }
 
 /// Phase 4c-concurrency REGRESSION GUARD: the std.concurrency migration to a file-backed
-/// std/concurrency.chz is CHECKER-ONLY — the ctors still lower to `Op::NewShared`/etc by name and
+/// std/concurrency/mod.chz is CHECKER-ONLY — the ctors still lower to `Op::NewShared`/etc by name and
 /// runtime dispatch is untouched. This drives all four primitives (Shared set/update, RwShared
 /// write/read closure-recovery, Atomic add/cas, Executor submit/shutdown) PLUS a `parallel` nursery
 /// that increments a `Shared` counter, and asserts byte-identical output against a literal golden.

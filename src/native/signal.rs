@@ -5,7 +5,7 @@
 //!
 //! The way of a signal to a channel: the OS runs [`on_signal`] on some thread, which writes the
 //! number to one socket pair; one thread ([`deliver`]) reads it and writes to the socket of each
-//! subscriber; the daemon task in `std/signal.chz` reads that socket through the netpoller and does
+//! subscriber; the daemon task in `std/signal/mod.chz` reads that socket through the netpoller and does
 //! `try_send`. A program that waits for a signal waits on a socket, so the scheduler needs no rule
 //! of its own for it.
 //!

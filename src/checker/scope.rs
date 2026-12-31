@@ -455,20 +455,36 @@ impl Checker {
     /// (`ast::dotted_path`).
     pub(super) fn full_module_path(&self, e: &Expr) -> Option<String> {
         let p = crate::ast::dotted_path(e)?;
-        let head = p.split('.').next().unwrap_or(&p);
-        (self.full_path_head_free(head) && matches!(self.scopes[0].get(&p), Some(Ty::Module(_))))
+        (self.full_path_head_free(&p) && matches!(self.scopes[0].get(&p), Some(Ty::Module(_))))
             .then_some(p)
     }
-    /// Does nothing hide `head` as the first segment of a full module path? A local or a type
-    /// parameter does; so does any module-level name (precomputed, so a declaration below the read
-    /// counts), except the name an un-aliased one-segment `import head` binds (DEC-175).
-    fn full_path_head_free(&self, head: &str) -> bool {
+    /// Does nothing hide the first segment of the full module path `p`? A local or a type parameter
+    /// does; so does any module-level name (precomputed, so a declaration below the read counts), except
+    /// the name an un-aliased one-segment `import head` binds (DEC-175), and a front file that passes on
+    /// the module `p`.
+    fn full_path_head_free(&self, p: &str) -> bool {
+        let head = p.split('.').next().unwrap_or(p);
         match self.head_binding(head) {
             HeadBinding::Local | HeadBinding::TypeParam => false,
             HeadBinding::Module | HeadBinding::Global | HeadBinding::Unbound => {
-                !self.globals.contains_key(head) || self.package_heads.contains(head)
+                !self.globals.contains_key(head)
+                    || self.package_heads.contains(head)
+                    || self.is_passed_on(p)
             }
         }
+    }
+    /// Does the module that the first segment of `p` binds pass on the rest of `p`, front file by front
+    /// file?
+    fn is_passed_on(&self, p: &str) -> bool {
+        let mut segs = p.split('.');
+        let head = segs.next().and_then(|head| self.imported_modules.get(head));
+        head.is_some_and(|head| {
+            segs.try_fold(head, |at, seg| {
+                let module = self.module_sigs.get(at)?.modules.get(seg)?;
+                module.passed_on.then_some(&module.target)
+            })
+            .is_some()
+        })
     }
     /// The spelling the head expression `e` names: an Ident's own name, or the bound name of a full
     /// module path no binding hides. Every head site that read `obj.kind.as_ident()` reads this.

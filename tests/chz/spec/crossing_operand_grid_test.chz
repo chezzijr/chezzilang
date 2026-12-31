@@ -5,7 +5,7 @@
 # literal, .copy(), named, call result, fresh holding a named) x callee body (writes, conditional).
 # Routes: spawn f(), spawn obj.m(), spawn lib.f(), spawn lib.K.f(), spawn value(), a spawn block,
 # Executor submit (dropped or read), Channel receive, Shared/RwShared get, Atomic load, Shared store,
-# module global, closure capture. `Executor.map` does not exist (`std/concurrency.chz`). A hand-off
+# module global, closure capture. `Executor.map` does not exist (`std/concurrency/mod.chz`). A hand-off
 # read (Channel/Shared/RwShared/Atomic) has no fresh-operand axis. Generator rows are in
 # `crossing_generator_route_test.chz` (TICKET-190).
 #

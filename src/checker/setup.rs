@@ -170,6 +170,7 @@ impl Checker {
             entry_fn: None,
             graph_module_idx: 0,
             module_labels: Vec::new(),
+            packages: crate::resolver::PackageSet::default(),
             kw_frag_ctx: Span::default(),
             kw_frag_ord: 0,
             in_extern_sig: false,

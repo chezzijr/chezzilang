@@ -1977,12 +1977,14 @@ fn inject_import(
     let import = match &decl {
         Some(decl) => Import::From {
             path,
+            relative: None,
             names: vec![(decl.clone(), alias)],
             name_spans: vec![span],
             member_spans: vec![span],
         },
         None => Import::Module {
             path,
+            relative: None,
             alias,
             name_span: span,
         },

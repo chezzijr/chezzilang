@@ -5,10 +5,12 @@ import std.io                    # use as  io.read_file(...)
 import std.io as sio             # module alias → sio.read_file(...)
 import read_file, write_file from std.io   # pull names in (no braces)
 import read_file as rf from std.io         # named + alias
-import core.db.pool              # local module → <root>/core/db/pool.chz
+import core.db.pool              # local module → <root>/core/db/pool.chz, or the directory's core/db/pool/mod.chz
 pool.get()                       # by its last segment,
 core.db.pool.get()               # or by its full path (only without `as`)
 import math from std             # a std module by name, like `import std.math`
+import .util                     # the file util.chz beside this one → util.sq(3)
+import sq from .util             # a name from it
 ```
 
 - **Every import starts with `import`.** Python's `from M import X` is `unexpected 'from' in expression`.
@@ -62,7 +64,7 @@ local = { path = "../local" }
 ```
 
 ```chezzi fragment
-import greeter             # <greeter root>/greeter.chz
+import greeter             # <greeter root>/greeter.chz, or <greeter root>/mod.chz
 import greeter.hello       # <greeter root>/hello.chz
 import greeter.hello as h  # the same module, bound as `h`
 ```
@@ -174,12 +176,12 @@ zs: List[str] = geo.empty_list()     # or from the annotation
 reach it by import or by `lib._helper`: `'_helper' is private to module 'lib'`.
 
 **An imported name is a member too**, so a module can pass on what it imports. It stays the same declaration, with its type,
-defaults, keyword names and type parameters. Write `area as area` if the file itself does not use the name, or it is an
-[unused import](#unused-imports-warn). Give it a `_` name to keep it private:
+defaults, keyword names and type parameters. Give it a `_` name to keep it private. A directory passes on its names in its
+front file `mod.chz`:
 
 ```chezzi fragment
-# shapes.chz, the front file of the directory shapes/
-import area as area, Circle as Circle from shapes.circle
+# shapes/mod.chz, the front file of the directory shapes/
+import area, Circle from .circle
 import helper as _helper from util
 
 # main.chz
@@ -190,8 +192,32 @@ shapes._helper()                     # error: '_helper' is private to module 'sh
 ```
 
 - A global is copied at each step: `shapes.COUNT` is the value at the time when `shapes` imported it.
-- A module imported whole is not a member: after `import util` in `shapes.chz`, `shapes.util` is an error that says to write
-  `import util`.
+- In a file that is not a `mod.chz`, write `area as area` if the file itself does not use the name, or it is an
+  [unused import](#unused-imports-warn). The same is true in a `mod.chz` for a name from another directory.
+
+**A front file passes on the modules of its own directory.** After `import .circle` in `shapes/mod.chz`, a file that writes only
+`import shapes` can use `shapes.circle`, and with `import shapes as s` it is `s.circle`:
+
+```chezzi fragment
+# shapes/mod.chz
+import .circle                       # or: import shapes.circle
+
+# main.chz
+import shapes
+print(shapes.circle.area(2.0))       # as after `import shapes.circle`
+c: shapes.circle.Circle = shapes.circle.Circle(1.0)
+```
+
+- `shapes.X` is always the module `shapes/X.chz` or `shapes/X/mod.chz`. So the import must be of a module that is directly in the
+  directory, under its own name: `import .circle as c`, `import .solid.cube` and `import ._hidden` pass nothing on.
+- It goes down: if `shapes/mod.chz` has `import .solid` and `shapes/solid/mod.chz` has `import .cube`, then `shapes.solid.cube`
+  works.
+- **Every other module that is imported whole is not a member**: after `import util` in `shapes/mod.chz`, `shapes.util` is an error
+  that says to write `import util`.
+- `import circle from shapes` is an error too, because `circle` is a module: write `import shapes.circle`.
+- A bound name hides the path of another module: after `import lib.shapes` and `import shapes.circle`, `shapes` is `lib/shapes`, so
+  `shapes.circle` is `lib/shapes/circle.chz`, or an error if `lib/shapes/mod.chz` does not pass it on. Use the bound name `circle`,
+  or an `as`.
 
 **The full path** (`std.concurrency.Shared` after `import std.concurrency`) works wherever the bound name does: expression,
 annotation, constructor, static method, variant, pattern head of an enum, generic bound. The rules are in
@@ -220,6 +246,8 @@ print(f())
 | run the module's top level only | `import lib as _` |
 
 These never warn:
+- in a `mod.chz`: a name from a file in its directory or below it (`import area from .circle`), and a module that it
+  [passes on](#what-an-import-binds) (`import .circle`). `import std.json` and `import .solid.cube` warn there too
 - a name used only in a type, a pattern, a string hole, a macro call, a quote or the output of a macro
 - an import for a std default method that the program calls: `(3).ne(2)` needs `std.cmp`, and `xs.is_empty()` needs
   `std.collections`. `std.cmp` counts when another import brings it in

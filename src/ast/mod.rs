@@ -908,9 +908,19 @@ pub enum LitPattern {
 }
 
 /// Is `name` the bound name of the resolver's synthetic full-path import (TICKET-175)? An un-aliased
-/// `import a.b` also binds the module under the dotted alias `a.b`, which no source alias can spell.
+/// `import a.b` also binds the module under the dotted alias `a.b`, which no source alias can spell. So
+/// does an import of a front file, for each module that file passes on (`resolver::passed_on`).
 pub fn is_full_path_bind(name: &str) -> bool {
     name.contains('.')
+}
+
+/// The path of an import as its statement writes it: `.util` for a relative one, without the
+/// segments that the resolver added (see [`Import::Module::relative`]).
+pub fn written_path(path: &[String], relative: Option<usize>) -> String {
+    match relative {
+        Some(added) => format!(".{}", path[added..].join(".")),
+        None => path.join("."),
+    }
 }
 
 /// The four import forms (syntax.md §12).
@@ -924,6 +934,10 @@ pub enum Import {
     /// `import a.b.c` or `import a.b.c as alias`.
     Module {
         path: Vec<String>,
+        /// `Some(n)` for `import .util`, a path from the directory of the importing file. The resolver
+        /// puts that directory in front of `path` (`n` segments; 0 as parsed), so every reader after
+        /// it sees a path from the root.
+        relative: Option<usize>,
         alias: Option<String>,
         /// Source span of the BOUND-NAME token: the `as` alias token when present, else the last
         /// path segment (`math` in `import std.math`, `m` in `import std.math as m`). Diagnostic-only
@@ -933,6 +947,8 @@ pub enum Import {
     /// `import n1, n2 as a, … from a.b` — each name with an optional alias.
     From {
         path: Vec<String>,
+        /// As [`Import::Module::relative`].
+        relative: Option<usize>,
         names: Vec<(String, Option<String>)>,
         /// Source span of each BOUND-NAME token, parallel to `names` (same order/length): the `as`
         /// alias token when present, else the member token. Diagnostic-only (decl-site hover);
@@ -956,7 +972,8 @@ pub enum Import {
 /// Decide, once per loaded file, which `import V from X` statements import enum VARIANTS. A
 /// top-level one-segment `import … from X` becomes [`Import::Variants`] exactly when no module `X`
 /// resolves (`module_exists`) and `X` is a top-level `enum` / `native enum` of this file or a name
-/// a top-level from-import of this file binds. A module that resolves always wins.
+/// a top-level from-import of this file binds. A module that resolves always wins, and `.X` is
+/// always a module.
 pub fn classify_variant_imports(m: &mut Module, module_exists: &dyn Fn(&str) -> bool) {
     let mut enum_like: std::collections::HashSet<String> = std::collections::HashSet::new();
     for s in &m.stmts {
@@ -1000,6 +1017,7 @@ pub fn classify_variant_imports(m: &mut Module, module_exists: &dyn Fn(&str) -> 
         };
         let Import::From {
             path,
+            relative: None,
             names,
             name_spans,
             ..
@@ -1028,27 +1046,31 @@ impl PartialEq for Import {
             (
                 Import::Module {
                     path: p1,
+                    relative: r1,
                     alias: a1,
                     ..
                 },
                 Import::Module {
                     path: p2,
+                    relative: r2,
                     alias: a2,
                     ..
                 },
-            ) => p1 == p2 && a1 == a2,
+            ) => p1 == p2 && r1 == r2 && a1 == a2,
             (
                 Import::From {
                     path: p1,
+                    relative: r1,
                     names: n1,
                     ..
                 },
                 Import::From {
                     path: p2,
+                    relative: r2,
                     names: n2,
                     ..
                 },
-            ) => p1 == p2 && n1 == n2,
+            ) => p1 == p2 && r1 == r2 && n1 == n2,
             (
                 Import::Variants {
                     enum_name: e1,

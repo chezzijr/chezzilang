@@ -31,6 +31,7 @@ mod file_fd;
 pub mod fs;
 pub mod io;
 pub mod math;
+mod module_of;
 pub mod net;
 pub mod os;
 pub mod process;
@@ -895,8 +896,7 @@ mod tests {
                 .iter()
                 .any(|s| matches!(s.kind, crate::ast::StmtKind::NativeStruct { .. }))
             {
-                let path = format!("std.{}", rel.trim_end_matches(".chz").replace('/', "."));
-                type_decls.push(path);
+                type_decls.push(format!("std.{}", std_embed::module_of(rel)));
             }
         }
         for (module, members) in MODULES {

@@ -11,6 +11,8 @@ mod block_value_position_grid;
 mod brace_position_grid;
 #[path = "../compound_assign_grid.rs"]
 mod compound_assign_grid;
+#[path = "../dir_module_grid.rs"]
+mod dir_module_grid;
 #[path = "../else_guard_grid.rs"]
 mod else_guard_grid;
 #[path = "../inline_if_grid.rs"]
@@ -37,6 +39,8 @@ mod quoted_names_grid;
 mod redeclaration_grid;
 #[path = "../reexport_grid.rs"]
 mod reexport_grid;
+#[path = "../relative_import_grid.rs"]
+mod relative_import_grid;
 #[path = "../removed_names_grid.rs"]
 mod removed_names_grid;
 #[path = "../reserved_fn_names_grid.rs"]
