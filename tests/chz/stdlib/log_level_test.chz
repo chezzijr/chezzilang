@@ -5,6 +5,7 @@ import std.io
 import std.time
 import std.json
 import std.log
+import Schema, Encoder, Decoder from std.codec
 import Stringable from std.string
 
 test "levels sort from debug to error" {
@@ -251,4 +252,27 @@ test "a parent and its child write one at a time" {
         }
     }
     assert w.overlaps == 0 and w.n == 40
+}
+
+struct Token(Stringable) {
+    secret: str
+    fn str(self) -> str { return "<redacted>" }
+}
+
+struct Hidden(Schema) {
+    secret: str
+    fn write(self, encoder: Encoder) { encoder.out.str("<redacted>") }
+}
+
+test "JSON shows the fields of a struct, and its str only when that text is passed" {
+    b := io.Buffer()
+    t := Token("s3cret")
+    log.new(out=b).info("m", {"t": t})
+    js := log.new(out=b, json=true)
+    js.info("m", {"t": t})
+    js.info("m", {"t": "{t}"})
+    js.info("m", {"t": Hidden("s3cret")})
+    hidden := "{{\"level\":\"INFO\",\"msg\":\"m\",\"t\":\"<redacted>\"}}\n"
+    shown := "{{\"level\":\"INFO\",\"msg\":\"m\",\"t\":{{\"secret\":\"s3cret\"}}}}\n"
+    assert b.read_text().unwrap() == "INFO m t=<redacted>\n" + shown + hidden + hidden
 }

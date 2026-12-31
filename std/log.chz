@@ -12,6 +12,16 @@
 #       INFO saved id=42 name="Ann B"
 #       {"level":"INFO","msg":"saved","id":42,"name":"Ann B"}
 #
+# JSON writes a struct by its fields and never calls its `str`, as Go `slog` does. So a `str` that hides a
+# secret hides it in the text form only:
+#
+#   lg.info("login", {"token": t})
+#       INFO login token=<redacted>
+#       {"level":"INFO","msg":"login","token":{"secret":"s3cret"}}
+#
+# Pass the text, `{"token": "{t}"}`, to hide it in both. A type that lists `Schema` (`std.codec`) can also have
+# a `write` of its own, which hides it in JSON; the text form still needs the `str`.
+#
 # `lg.with_fields({"request": id})` is a logger that adds these fields to each of its lines.
 #
 # Levels, from lowest to highest: `Level.Debug < Level.Info < Level.Warn < Level.Error`, as in
