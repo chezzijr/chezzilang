@@ -977,8 +977,7 @@ fn deeply_nested_or_pattern_beyond_max_depth_still_rejected() {
 }
 
 // TICKET-093: `fn`-type params are compared COVARIANTLY (src/checker/proto.rs:1233), so a narrower
-// `fn(Dog) -> Dog` is wrongly accepted where `fn(Any) -> Dog` is declared. Parameters must be
-// contravariant; this must be a type error.
+// `fn(Dog) -> Dog` is wrongly accepted where `fn(Any) -> Dog` is declared. This must be a type error.
 #[test]
 fn fn_type_param_covariance_hole_rejected() {
     rejects(
@@ -1050,14 +1049,95 @@ fn fn_type_param_invariance_reaches_a_nested_type_argument() {
     );
 }
 
-// TICKET-093: contravariance is deliberately refused. The direction table's row 2 — the
-// contravariant-legal case — must keep rejecting under invariance too.
+/// One function that takes `Any` has both types, so `==` and `in` compare fn types by their arity and
+/// return type. A variadic parameter is a list, whose argument fits one type only.
 #[test]
-fn fn_type_param_invariance_still_rejects_a_wide_fn_into_a_narrow_slot() {
-    rejects(
-        "fn wide(a: Any) -> str {\n    return \"w\"\n}\nh: fn(int) -> str = wide\n",
-        "cannot assign fn(Any) -> str to variable of type fn(int) -> str",
-    );
+fn fn_values_of_two_param_types_may_be_equal() {
+    for (a, b, comparable) in [
+        ("fn(int) -> str", "fn(str) -> str", true),
+        ("fn(List[int]) -> str", "fn(List[str]) -> str", true),
+        ("fn(int) -> str", "fn(int) -> int", false),
+        ("fn(int) -> str", "fn(int, int) -> str", false),
+        ("fn(...int) -> str", "fn(...str) -> str", false),
+        ("fn(int, ...int) -> str", "fn(str, ...int) -> str", true),
+    ] {
+        for body in ["print(f == g)", "print(g in [f])"] {
+            let errs = check_entry(&format!(
+                "fn t(f: {a}, g: {b}) {{\n    {body}\n}}\nprint(t)\n"
+            ));
+            assert_eq!(errs.is_empty(), comparable, "{a}, {b}: {body}: {errs:?}");
+        }
+    }
+}
+
+/// A parameter of a fn type goes one way: a function that takes MORE fits a slot that gives LESS. The
+/// other way is the TICKET-093 hole. The inside of a container is invariant, in a parameter too.
+#[test]
+fn fn_type_param_direction_grid() {
+    // (type of the function, type of the slot, fits)
+    let grid = [
+        ("fn(Any) -> str", "fn(int) -> str", true),
+        ("fn(int) -> str", "fn(Any) -> str", false),
+        ("fn(Error) -> str", "fn(str) -> str", true),
+        ("fn(str) -> str", "fn(Error) -> str", false),
+        ("fn(Any?) -> str", "fn(int?) -> str", true),
+        ("fn(int?) -> str", "fn(Any?) -> str", false),
+        ("fn((Any, int)) -> str", "fn((str, int)) -> str", true),
+        ("fn((str, int)) -> str", "fn((Any, int)) -> str", false),
+        // A variadic parameter is a list.
+        ("fn(...Any) -> str", "fn(...int) -> str", false),
+        ("fn(...int) -> str", "fn(...Any) -> str", false),
+        // The return type goes the other way.
+        ("fn(Any) -> str", "fn(int) -> Any", true),
+        ("fn(Any) -> Any", "fn(int) -> str", false),
+        // A callback parameter turns the direction once more.
+        ("fn(fn(int)) -> str", "fn(fn(Any)) -> str", true),
+        ("fn(fn(Any)) -> str", "fn(fn(int)) -> str", false),
+        // `never` fits any return, so a function that calls its callback needs the callback's own type.
+        ("fn(fn() -> int) -> str", "fn(fn() -> never) -> str", true),
+        ("fn(fn() -> never) -> str", "fn(fn() -> int) -> str", false),
+        // A list, a map or a struct can be written through, so its argument must be the same.
+        ("List[int]", "List[Any]", false),
+        ("fn(List[Any]) -> str", "fn(List[int]) -> str", false),
+        ("fn(List[int]) -> str", "fn(List[Any]) -> str", false),
+        (
+            "fn(Map[str, Any]) -> str",
+            "fn(Map[str, int]) -> str",
+            false,
+        ),
+        ("fn(Set[Any]) -> str", "fn(Set[int]) -> str", false),
+        ("fn(Box[Any]) -> str", "fn(Box[int]) -> str", false),
+        ("List[fn(Any) -> str]", "List[fn(int) -> str]", false),
+        (
+            "Map[str, fn(Any) -> str]",
+            "Map[str, fn(int) -> str]",
+            false,
+        ),
+        ("Box[fn(Any) -> str]", "Box[fn(int) -> str]", false),
+    ];
+    let mut wrong = Vec::new();
+    for (from, to, fits) in grid {
+        for (sink, body) in [
+            (
+                "let",
+                format!("fn f(a: {from}) {{\n    b: {to} = a\n    print(b)\n}}\n"),
+            ),
+            (
+                "argument",
+                format!("fn g(b: {to}) {{\n    print(b)\n}}\nfn f(a: {from}) {{\n    g(a)\n}}\n"),
+            ),
+            (
+                "return",
+                format!("fn f(a: {from}) -> {to} {{\n    return a\n}}\n"),
+            ),
+        ] {
+            let errs = check_entry(&format!("struct Box[T] {{\n    v: T\n}}\n{body}print(f)\n"));
+            if errs.is_empty() != fits {
+                wrong.push(format!("{from} into {to}, {sink}: {errs:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 // TICKET-093: the parameter fix must not move the optional-arity rule, protocol conformance for a

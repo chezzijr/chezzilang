@@ -191,10 +191,11 @@ impl Checker {
             // `function 'b' expects 1 argument(s), got 0` at runtime. The reverse
             // (a defaulted fn into a plain `fn(int) -> int`) is strictly more permissive and stays legal.
             //
-            // Parameter TYPES, unlike arity, are strictly INVARIANT (TICKET-093), not covariant: a
-            // covariant `self.assignable(a, b)` accepted `h: fn(Any) -> Dog = idd` over
-            // `fn idd(d: Dog) -> Dog`, so `h(Cat(5))` put a `Cat` value where a `Dog` was promised. The
-            // return type stays covariant.
+            // Parameter TYPES go the other way than the return type: the slot's parameter must fit the
+            // value's, so `fn(Any) -> str` fits `fn(int) -> str` (Python's `Callable`, TypeScript). The
+            // reverse is the TICKET-093 hole: `h: fn(Any) -> Dog = idd` over `fn idd(d: Dog) -> Dog`
+            // let `h(Cat(5))` put a `Cat` where a `Dog` was promised. A container inside a parameter
+            // stays invariant, by the arms above.
             (
                 Func {
                     params: p1,
@@ -213,7 +214,7 @@ impl Checker {
                     && v1 == v2
                     && l1.kw_fits(l2)
                     && l2.min_or(p2.len()) <= l1.min_or(p1.len())
-                    && p1.iter().zip(p2).all(|(a, b)| param_invariant(a, b))
+                    && p1.iter().zip(p2).all(|(a, b)| self.assignable(b, a))
                     && self.assignable(r1, r2)
             }
             _ => compatible(expected, actual),
@@ -297,6 +298,30 @@ impl Checker {
                     && !matches!(other, Protocol(..)) =>
             {
                 self.satisfies_args(other, "Iterator", elem).is_ok()
+            }
+            // One function that takes `Any` has both types, whatever their parameters are. A variadic
+            // parameter is a list, whose argument is invariant.
+            (
+                Func {
+                    params: p1,
+                    ret: r1,
+                    variadic: v1,
+                    ..
+                },
+                Func {
+                    params: p2,
+                    ret: r2,
+                    variadic: v2,
+                    ..
+                },
+            ) => {
+                p1.len() == p2.len()
+                    && (![v1, v2].contains(&&crate::ast::Variadic::Pack)
+                        || p1
+                            .last()
+                            .zip(p2.last())
+                            .is_none_or(|(a, b)| self.may_be_equal(a, b)))
+                    && self.may_be_equal(r1, r2)
             }
             // Two types with one head are inhabited together when their children are. Any other pair
             // is nominal: two values co-inhabit iff the types are structurally the same, which is the

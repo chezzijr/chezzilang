@@ -37,13 +37,21 @@ end](03-operators-and-functions.md#default-and-named-arguments).
 A type shows such a parameter as `int = …`. A function with a default fits a `fn(int) -> int` slot, but a function that
 requires the argument does not fit a `fn(int = …) -> int` binding.
 
-**When one function type fits another.** Parameter types must be the same, and the return type may be narrower:
+**When one function type fits another.** The function may take more than the slot gives, and return less than the slot
+promises:
 
 ```chezzi fragment
 fn idd(d: Dog) -> Dog: d
-h: fn(Dog) -> Any = idd      # ok
-h: fn(Any) -> Dog = idd      # error
+fn wide(a: Any) -> str: "{a}"
+h: fn(Dog) -> Any = idd      # ok: a Dog is an Any
+f: fn(int) -> str = wide     # ok: wide takes any value, also an int
+g: fn(Any) -> Dog = idd      # error: g could get a value that is no Dog
+["a"].map(crypto.sha256)     # ok: sha256 takes text or bytes
 ```
+
+The type inside a container stays the same in both directions, because a function can write into it: `fn(List[Any])` does
+not fit `fn(List[int])`, and `List[fn(Any)]` is no `List[fn(int)]`. A variadic parameter is a list too: `fn(...Any)` does
+not fit `fn(...int)`.
 
 `fn(...T) -> R` is the type of a Chezzi [variadic](03-operators-and-functions.md#variadic-parameters-name-t), and
 `fn(T, ...) -> R` of a C variadic. The variadic part is last. `print` does not fit a `fn(Any)` slot.

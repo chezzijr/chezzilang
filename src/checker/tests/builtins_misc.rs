@@ -1505,7 +1505,6 @@ fn never_does_not_make_a_type_argument_covariant() {
         ("struct of lists", "B[List[{F}]]"),
         ("option of list", "List[{F}]?"),
         ("tuple of list", "(int, List[{F}])"),
-        ("fn param", "fn({F})"),
         ("fn returning a list", "fn() -> List[{F}]"),
     ];
     let head = "import Shared from std.concurrency\nimport RwShared from std.concurrency\nstruct B[T] {\n    v: T\n}\nenum E[T] {\n    A(T)\n}\n";

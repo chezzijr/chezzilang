@@ -1,0 +1,66 @@
+# tests/chz/spec/fn_param_wider_test.chz — a function whose parameter takes more fits a slot that gives less.
+#
+# Run: `cargo run -- test tests/chz/spec/fn_param_wider_test.chz`.
+
+import std.crypto
+import std.encoding
+import Iterator from std.iter
+
+fn wide(x: Any) -> str: "<{x}>"
+
+fn call(f: fn(int) -> str) -> str: f(7)
+
+struct Down(Iterator[int]) {
+    n: int
+
+    fn next(self) -> int? {
+        self.n -= 1
+        if self.n < 0 { return None }
+        return ?self.n
+    }
+}
+
+fn total(it: Iterator[int]) -> int {
+    s := 0
+    for x in it { s += x }
+    return s
+}
+
+struct Tag {
+    n: int
+
+    fn show(self, x: Any) -> str: "{self.n}{x}"
+}
+
+test "a std function over BytesLike is an argument of map" {
+    assert ["a"].map(crypto.md5) == ["0cc175b9c0f1b6a831c399e269772661"]
+    assert ["hi"].map(encoding.hex_encode) == ["6869"]
+    assert [b"\xff"].map(encoding.hex_encode) == ["ff"]
+}
+
+test "a wider function fits each kind of slot" {
+    assert call(wide) == "<7>"
+    f: fn(int) -> str = wide
+    assert f(1) == "<1>"
+    fs: List[fn(int) -> str] = [wide]
+    assert fs[0](2) == "<2>"
+    show: fn(Tag, int) -> str = Tag.show
+    assert show(Tag(1), 5) == "15"
+    assert [1, 2].map(fn(x: Any): "{x}") == ["1", "2"]
+}
+
+test "a parameter of a protocol type gets the methods of the value" {
+    f: fn(Down) -> int = total
+    assert f(Down(4)) == 6
+    assert [Down(3), Down(4)].map(total) == [3, 6]
+    text: fn(str) -> str = fn(e: Error): e.error()
+    assert text("boom") == "boom"
+}
+
+test "one function under two types is equal to itself" {
+    f: fn(int) -> str = wide
+    g: fn(str) -> str = wide
+    other: fn(str) -> str = fn(s: str): s
+    assert f == g and f != other
+    assert g in [f] and not (other in [f])
+}

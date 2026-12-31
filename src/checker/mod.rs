@@ -26,12 +26,12 @@ pub(crate) use builtin_type::BuiltinType;
 pub use from_overload::std_target_keyed_protocols;
 pub use graph_pass::std_protocol_owner;
 pub use ty::Ty;
+use ty::compatible;
 pub use ty::{
     ArgFill, CallPlanTable, CarrierKey, CarrierMode, CarrierTable, FallOff, FallOffTable, FnLabels,
     Resolution, ResolutionTable, RetCoerce, RetCoerceTable, SumSeed, SumSeedTable, WitnessCallee,
     WitnessKey, WitnessSrc, WitnessTable, Wrap, WrapTable, witness_tag, witness_tag_param,
 };
-use ty::{compatible, param_invariant};
 
 /// The fully-resolved C signature of one `extern` fn, computed by the checker in the defining
 /// module's import/alias scope (the single source of truth for every alias spelling). Each param /

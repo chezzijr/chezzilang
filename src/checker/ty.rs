@@ -281,8 +281,8 @@ impl FnLabels {
 
     /// May a value whose keyword-only parameters are `actual` sit in a slot whose keyword-only
     /// parameters are `self`? Each slot parameter must be the value's parameter at the same place,
-    /// with the invariance of `params`. The value may take more: a call through the slot never names
-    /// them, and the fewest-args check (`min_or`) refuses a value whose extra one is required. So
+    /// with the same type (`param_invariant`). The value may take more: a call through the slot never
+    /// names them, and the fewest-args check (`min_or`) refuses a value whose extra one is required. So
     /// `print` fits `fn(...Any)`, and `fn k(...xs: int)` does not fit `fn(...int, str) -> str`.
     pub fn kw_fits(&self, actual: &FnLabels) -> bool {
         self.kw.len() <= actual.kw.len()
@@ -961,11 +961,9 @@ pub fn fn_arity_note(expected: &Ty, actual: &Ty) -> String {
     String::new()
 }
 
-/// A function type's parameters are compared with STRICT INVARIANCE (the Go/Rust rule), never
-/// covariance or contravariance. Covariance was the TICKET-093 unsoundness: it accepted
-/// `h: fn(Any) -> Dog = idd` over `fn idd(d: Dog) -> Dog`, so a `Cat` value reached a `Dog`-typed
-/// slot at run time. Contravariance is refused too — it would accept `h: fn(int) -> str = wide`
-/// over `fn wide(a: Any) -> str`, which this language rejects. The call is two-way because
+/// Are two parameter types of a function type the same? For a function type as the ARGUMENT of a
+/// container or a protocol, where the value can be written through, so no direction is sound; a plain
+/// slot goes by `Checker::assignable`, which lets a function take more. The call is two-way because
 /// `compatible` is symmetric except the `Error`/`Str` intrinsic grant above and a nested function
 /// type's own optional-arity disjunct, and both must cancel for the parameters to be truly invariant.
 pub fn param_invariant(a: &Ty, b: &Ty) -> bool {
