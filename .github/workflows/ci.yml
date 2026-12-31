@@ -14,6 +14,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
+  # Runs the `timing` test program one test at a time.
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/.github/test-runner.sh
 
 jobs:
   # The default feature set includes the JIT (`chezzi`'s `default = ["jit"]`), so this job lints,
