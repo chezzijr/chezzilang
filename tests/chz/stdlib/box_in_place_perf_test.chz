@@ -12,7 +12,14 @@
 # `RwShared.write` has the same row: it runs in place under the write guard.
 
 import RwShared, Shared from std.concurrency
+import std.os
 import std.time
+
+# A seed adds random yields and sleeps when there is more than one worker, so a run with one says nothing
+# about cost: the bounds hold only without it.
+fn seeded() -> bool {
+    return os.env("CHEZZI_SCHED_SEED") != None
+}
 
 struct Table {
     keys: List[int]
@@ -49,7 +56,7 @@ test "shared update on a 100k value does not copy it" {
         i = i + 1
     }
     ms := time.now_ms() - t0
-    assert ms < 1000, "2000 Shared.update calls on a 100k value took {ms} ms; the bound is 1000 ms (a copy out and back measured 6478-7075 us per call)"
+    assert seeded() or ms < 1000, "2000 Shared.update calls on a 100k value took {ms} ms; the bound is 1000 ms (a copy out and back measured 6478-7075 us per call)"
     assert s.read(fn(t): t.hits) == 2000
     assert s.read(fn(t): t.keys.len()) == 100000
 }
@@ -64,7 +71,7 @@ test "shared read on a 100k value copies only its result" {
         i = i + 1
     }
     ms := time.now_ms() - t0
-    assert ms < 1000, "2000 Shared.read calls on a 100k value took {ms} ms; the bound is 1000 ms"
+    assert seeded() or ms < 1000, "2000 Shared.read calls on a 100k value took {ms} ms; the bound is 1000 ms"
     assert total == 14000
 }
 
@@ -83,7 +90,7 @@ test "shared update calling a top level fn pays no snapshot per call" {
         i = i + 1
     }
     ms := time.now_ms() - t0
-    assert ms < 1000, "2000 Shared.update(fn(x): inc(x)) calls with a mutated 100k global took {ms} ms; the bound is 1000 ms (a view per call measured 13507-13816 ms)"
+    assert seeded() or ms < 1000, "2000 Shared.update(fn(x): inc(x)) calls with a mutated 100k global took {ms} ms; the bound is 1000 ms (a view per call measured 13507-13816 ms)"
     assert s.get() == 2000
 }
 
@@ -96,6 +103,6 @@ test "rwshared write on a 100k value does not copy it" {
         i = i + 1
     }
     ms := time.now_ms() - t0
-    assert ms < 1000, "2000 RwShared.write calls on a 100k value took {ms} ms; the bound is 1000 ms (a copy out and back measured 6455-6923 us per call)"
+    assert seeded() or ms < 1000, "2000 RwShared.write calls on a 100k value took {ms} ms; the bound is 1000 ms (a copy out and back measured 6455-6923 us per call)"
     assert w.read(fn(t): t.hits) == 2000
 }
