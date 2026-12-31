@@ -1,0 +1,154 @@
+# std.http._conns — the open connections of one `http.serve`: which are idle, the limit on them, and
+# the end of all of them when the listener closes. Internal to `std.http`.
+#
+# A connection is NEW until its first byte, then BUSY until its answer is sent, then IDLE until the next
+# request. Only an idle one can be closed with no harm: a new one may have a request on its way.
+
+import std.cmp
+import std.net
+import std.time
+
+# How long a new connection may stay silent once the listener is closed, ms.
+_NEW_MS: const int = 500
+
+# What a connection does now.
+enum State(cmp.Eq) {
+    # no byte has come yet
+    New
+    # a request comes in, or its answer is made or sent
+    Busy
+    # it waits for another request
+    Idle
+}
+
+# The connections of one server. The tasks of the connections and the accept loop share it.
+struct Conns {
+    # the most open connections
+    max: int
+    _open: Map[int, (net.Socket, State)] = {}
+    _next: int = 0
+    # The accept loop waits for a free place, or the server ends: a connection closes after its answer.
+    _hurry: bool = false
+    # Full while a task uses the fields above.
+    _lock: Channel[bool] = Channel(1)
+    # Something in `_open` changed.
+    _wake: Channel[bool] = Channel(1)
+
+    # Add a connection, and give its number.
+    fn enter(self, sock: net.Socket) -> int {
+        self._lock.send(true)
+        defer self._lock.try_recv()
+        self._next += 1
+        self._open[self._next] = (sock, State.New)
+        return self._next
+    }
+
+    # The connection `id` has ended.
+    fn leave(self, id: int) {
+        self._lock.send(true)
+        defer self._lock.try_recv()
+        _ := self._open.remove(id)
+        _ := self._wake.try_send(true)
+    }
+
+    # The connection `id` begins to receive a request.
+    fn busy(self, id: int) {
+        self._mark(id, State.Busy)
+    }
+
+    # The connection `id` waits for another request. False: it must end now.
+    fn idle(self, id: int) -> bool {
+        return self._mark(id, State.Idle)
+    }
+
+    # Must a connection end after the answer it is about to send?
+    fn hurry(self) -> bool {
+        self._lock.send(true)
+        defer self._lock.try_recv()
+        return self._hurry
+    }
+
+    fn _mark(self, id: int, state: State) -> bool {
+        self._lock.send(true)
+        defer self._lock.try_recv()
+        match self._open.get(id) {
+            ?entry {
+                sock, _ := entry
+                # The oldest idle one is first: an update keeps the place of a key.
+                _ := self._open.remove(id)
+                self._open[id] = (sock, state)
+            }
+            None {}
+        }
+        return not self._hurry
+    }
+
+    # A new client is here: wait until fewer than `max` connections are open, or `l` is closed.
+    fn room(self, l: net.Listener) {
+        while self._full() and _listening(l) { self.free_one() }
+    }
+
+    # Close the connection that has been idle for the longest time, and wait for one to end, at most 100 ms.
+    fn free_one(self) {
+        self._close(State.Idle, 1)
+        self._wait(100)
+    }
+
+    # Are `max` connections open? Then each one ends after its answer.
+    fn _full(self) -> bool {
+        self._lock.send(true)
+        defer self._lock.try_recv()
+        self._hurry = self._open.len() >= self.max
+        return self._hurry
+    }
+
+    # Close at most `most` connections in `state`, the oldest first. Their tasks then end, and call `leave`.
+    fn _close(self, state: State, most: int) {
+        self._lock.send(true)
+        defer self._lock.try_recv()
+        left := most
+        for _, entry in self._open {
+            sock, now := entry
+            if left > 0 and now == state {
+                sock.close()
+                left -= 1
+            }
+        }
+    }
+
+    # Wait for a connection to end, at most `ms`.
+    fn _wait(self, ms: int) {
+        wait {
+            _ := self._wake.recv() {}
+            _ := time.timer(ms).recv() {}
+        }
+    }
+
+    # End all: close the idle connections, wait at most `ms` for the answers of the busy ones, then close
+    # what is left.
+    fn drain(self, ms: int) {
+        start := time.monotonic()
+        while true {
+            self._lock.send(true)
+            self._hurry = true
+            n := self._open.len()
+            _ := self._lock.try_recv()
+            if n == 0 { return }
+            spent := ((time.monotonic() - start) * 1000.0).to_int() ?? 0
+            self._close(State.Idle, n)
+            if spent >= ms or spent >= _NEW_MS { self._close(State.New, n) }
+            if spent >= ms {
+                self._close(State.Busy, n)
+                return
+            }
+            self._wait(cmp.min(ms - spent, 100))
+        }
+    }
+}
+
+fn _listening(l: net.Listener) -> bool {
+    match l.addr() {
+        ?_ { return true }
+        !_ { return false }
+    }
+}

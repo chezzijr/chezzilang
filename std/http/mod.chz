@@ -1,35 +1,52 @@
-# std.http — a minimal HTTP/1.1 server built on std.net.
-#
-# Serves one request per connection (the Python `http.server` default): each response sends a
-# `Content-Length` and `Connection: close`, and the serve loop accepts until the listener closes.
-# Request bodies are raw `bytes`; decode text explicitly with `.decode()`.
+# std.http — an HTTP/1.1 server built on std.net.
 #
 #   l := net.listen("127.0.0.1:8080")?
-#   http.serve(l, fn (q: http.Request) -> http.Response: http.text(200, "hi"))
+#   http.serve(l, fn (q: http.Request) -> http.Response: http.text(200, "hi"))?
+#
+# Each connection has its own task, and stays open for more requests, unless the client asks for a close.
+# A request body is raw `bytes`; decode text explicitly with `.decode()`. A body that comes in chunks
+# (`Transfer-Encoding: chunked`) is put together before the handler runs.
 #
 # The handler always returns a `Response`: the serve loop runs the call under `recover` and
 # answers a fault with a `500` whose body carries the fault text. A malformed request is a `400`
-# before the handler runs.
+# before the handler runs, and ends the connection.
 #
-# Stopping the loop: a sibling task closes the listener; `accept` then reports "accept on a closed
-# listener" and `serve` returns successfully. Every other accept error returns the error.
+# `stream` answers with an `io.Reader`, of any length: each piece is sent as soon as the reader gives it.
+#
+# Stopping the server: close the listener, in any task. `serve` then takes no new connection, closes
+# the idle ones, waits at most `drain_ms` for the running requests, and returns successfully. When the
+# process can open no more files, `serve` closes an idle connection and tries again; every other accept error
+# returns the error.
+#
+#   ch := signal.notify([signal.TERM])
+#   spawn {
+#       _ := ch.recv()
+#       l.close()
+#   }
 #
 # `read_timeout_ms` (default 30000) is the budget for receiving one request (head and body), so a
 # peer that goes silent or dribbles a byte under the budget is cut with a 408, not extended per
-# byte. Each response write gets the same bound. `0` (or a negative value) disables it.
+# byte. Each response write gets the same bound, and so does the wait for the next request of an open
+# connection, which then ends without an answer. `0` (or a negative value) disables it.
+#
+# `max_connections` (default 1000) limits the open connections. When a new client comes at the limit, the
+# connection that has been idle for the longest time is closed; with none idle, the client waits until one
+# ends.
 #
 # After a 408 or a 400 the server ends its side, and drops what the client sends for up to 500 ms
 # more. So a client that ends in that time gets the answer and no reset.
 #
 # Limits: a head over 64 KiB or a body over 64 MiB is a 400 (the head is still drained to its
 # terminator, up to 1 MiB, so the reply is not lost to a reset); `Content-Length` must be `1*DIGIT`
-# and may not appear with two different values; a header name is an RFC 9110 token with no
-# whitespace before its `:`; any `Transfer-Encoding` but `identity` is a 400; a CR or LF in a
-# handler header value becomes a space (no response splitting).
+# and may not appear with two different values, nor beside a `Transfer-Encoding`; a header name is an RFC
+# 9110 token with no whitespace before its `:`; a CR, LF or NUL inside a header line is a 400; a `Transfer-Encoding` other than one `chunked` or
+# `identity` is a 400; a CR or LF in a handler header value becomes a space (no response splitting).
 
 import std._fdio
 import std.net
 import std.binary as bin
+import std.io
+import std.math
 import std.cmp
 import Eq from std.cmp
 import Stringable from std.string
@@ -37,6 +54,8 @@ import std.time as time
 import std.json as std_json
 import Headers from std.http._headers
 import std.http._status
+import Conns from std.http._conns
+import Query from std.url._query
 
 # The largest request head (request line + headers) this server ACCEPTS; past it the answer is 400.
 # A head is still DRAINED to its `\r\n\r\n` up to HARD_HEAD so the 400 reaches a client that is
@@ -62,17 +81,28 @@ struct Request(Eq, Stringable) {
     headers: Headers
     # raw request body bytes
     body: bytes
+
+    # the keys and values of the query: `q.params().get("page")`
+    fn params(self) -> Query { return Query.parse(self.query) }
 }
 
-# An HTTP response produced by a handler.
+# An HTTP response produced by a handler. Two responses with a `stream` are never equal.
 struct Response(Eq, Stringable) {
     # HTTP status code
     status: int
-    # extra response headers: `Headers.of({"location": "/"})`; `Content-Length` and `Connection` are
-    # set by the server
+    # extra response headers: `Headers.of({"location": "/"})`; `Content-Length` and
+    # `Transfer-Encoding` are set by the server, and a `Connection: close` ends the connection
     headers: Headers
     # raw response body bytes
     body: bytes
+    # the body in place of `body`, see the function `stream`
+    stream: io.Reader? = None
+
+    # the same status, headers and body, and no `stream`
+    fn eq(self, other: Response) -> bool {
+        if self.stream != None or other.stream != None { return false }
+        return self.status == other.status and self.headers == other.headers and self.body == other.body
+    }
 }
 
 # a `Response` with status `status`, a plain-text UTF-8 body, and a matching `content-type`
@@ -88,6 +118,13 @@ fn bytes(status: int, body: bytes) -> Response {
 # a `Response` with status `status`, a JSON body, and `content-type: application/json`
 fn json(status: int, value: std_json.Json) -> Response {
     return Response(status, Headers.of({"content-type": "application/json"}), std_json.stringify(value).encode())
+}
+
+# A `Response` whose body is all that `body` gives: a file (`io.open(p)?`), or a reader of your own that
+# waits for the next event. Each `read_bytes` is sent at once. An error of the reader ends the connection, so
+# the client sees that the body is not complete.
+fn stream(status: int, body: io.Reader) -> Response {
+    return Response(status, Headers(), b"", ?body)
 }
 
 fn _known_method(m: str) -> bool {
@@ -123,8 +160,18 @@ fn _header_name(s: str) -> bool {
     return true
 }
 
+# A header value or a chunk size without the blanks around it: only a space and a tab are blanks here (RFC 9110
+# §5.6.3). A proxy in front that trims less would see another length.
+_BLANKS: const str = " \t"
+
+# Does `text` hold a character that a proxy in front could take for the end of a line?
+fn _breaks(text: str) -> bool {
+    return "\r" in text or "\n" in text or "\u{0}" in text
+}
+
 fn _parse_head(text: str) -> Request! {
     lines := text.split("\r\n")
+    if _breaks("".join(lines)) { return !"a control character in the request head" }
     parts := lines[0].split(" ")
     if parts.len() != 3 {
         return !"malformed request line"
@@ -164,29 +211,28 @@ fn _parse_head(text: str) -> Request! {
         if not _header_name(name) {
             return !"malformed header name"
         }
-        value := line[c + 1..line.len()].trim()
-        # RFC 9112 §6.3: two DIFFERING `Content-Length` or `Transfer-Encoding` fields must be rejected (a
-        # proxy may read one and this server the other). Equal duplicates are one value.
-        if name in ["content-length", "transfer-encoding"] {
+        value := line[c + 1..line.len()].strip(?_BLANKS)
+        # RFC 9112 §6.3: two DIFFERING `Content-Length` fields must be rejected (a proxy may read one
+        # and this server the other). Equal duplicates are one value.
+        if name == "content-length" {
             match headers.get(name) {
-                ?seen {
-                    if seen.lower() != value.lower() {
-                        return !"conflicting {name}"
-                    }
-                }
+                ?seen { if seen != value { return !"conflicting {name}" } }
                 None {}
             }
         }
         headers.add(name, value)
     }
-    # Present-but-empty is not `identity` either: any Transfer-Encoding but identity is rejected.
-    match headers.get("transfer-encoding") {
-        ?te {
-            if te.lower() != "identity" {
-                return !("unsupported transfer-encoding '" + te + "'")
+    # RFC 9112 §6.1: a body with two lengths is how one request hides in another, so nothing is guessed. A
+    # present but empty Transfer-Encoding is no `identity` either.
+    te := headers.all("transfer-encoding")
+    if te.len() > 0 {
+        if te.len() > 1 { return !"conflicting transfer-encoding" }
+        if te[0].lower() != "identity" {
+            if te[0].lower() != "chunked" or version == "HTTP/1.0" {
+                return !("unsupported transfer-encoding '" + te[0] + "'")
             }
+            if "content-length" in headers { return !"content-length beside transfer-encoding" }
         }
-        None {}
     }
     return ?Request(method, path, query, version, headers, b"")
 }
@@ -220,108 +266,208 @@ fn _receive_budget(deadline: int, timeout_ms: int) -> int! {
     return ?left
 }
 
-fn _read_head(sock: net.Socket, timeout_ms: int, deadline: int) -> (bytes, bytes)! {
-    buf := b""
-    # Where the search goes on: the old bytes hold no blank line, but may end in a part of one.
-    seen := 0
-    while true {
-        match bin.find(buf[seen..], b"\r\n\r\n") {
-            ?i {
-                at := seen + i
-                return ?(buf[0..at], buf[at + 4..buf.len()])
-            }
-            None {
-                if buf.len() > HARD_HEAD {
-                    return !"request head too large"
+# One connection: the socket, and the bytes that came but are not used yet, `buf[at..]`. They can
+# hold the start of the next request.
+struct _Conn {
+    sock: net.Socket
+    timeout_ms: int
+    buf: bytes = b""
+    at: int = 0
+
+    # Put what comes next at the end of the buffer. False at the end of the connection.
+    fn more(self, deadline: int) -> bool! {
+        budget := _receive_budget(deadline, self.timeout_ms)?
+        self.sock.set_timeout(_opt_timeout(budget))
+        chunk := self.sock.read_bytes(65536)?
+        self.buf = self.buf[self.at..] + chunk
+        self.at = 0
+        return ?(chunk.len() > 0)
+    }
+
+    # Is there a byte of the next request? Waits for it; false when the client ended.
+    fn begins(self, deadline: int) -> bool! {
+        if self.at < self.buf.len() { return ?true }
+        return self.more(deadline)
+    }
+
+    # The bytes before the next `end`, which is dropped. An error when more than `most` bytes hold none.
+    fn until(self, end: bytes, most: int, deadline: int, what: str) -> bytes! {
+        # Where the search goes on: the old bytes hold no `end`, but may stop in a part of one.
+        seen := 0
+        while true {
+            # A piece at a time: small chunks in a full buffer must not copy all of it each time.
+            size := self.buf.len() - self.at
+            stop := cmp.min(seen + 4096, size)
+            match bin.find(self.buf[self.at + seen..self.at + stop], end) {
+                ?i {
+                    start := self.at
+                    self.at = start + seen + i + end.len()
+                    return ?self.buf[start..start + seen + i]
                 }
-                budget := _receive_budget(deadline, timeout_ms)?
-                sock.set_timeout(_opt_timeout(budget))
-                chunk := sock.read_bytes(4096)?
-                if chunk.len() == 0 {
-                    return !"connection closed before the request head"
-                }
-                seen = cmp.max(buf.len() - 3, 0)
-                buf = buf + chunk
+                None { seen = cmp.max(stop - end.len() + 1, seen) }
             }
+            if stop < size { continue }
+            if size > most { return !"{what} too large" }
+            if not self.more(deadline)? { return !"connection closed before the end of {what}" }
+        }
+        return !"unreachable"
+    }
+
+    # Move the next `n` bytes to `into`.
+    fn take(self, n: int, into: bytearray, deadline: int) -> ! {
+        left := n
+        while left > 0 {
+            if self.at == self.buf.len() and not self.more(deadline)? {
+                return !"connection closed before the request body"
+            }
+            some := cmp.min(left, self.buf.len() - self.at)
+            into.extend(self.buf[self.at..self.at + some])
+            self.at += some
+            left -= some
         }
     }
-    return !"unreachable"
+
+    # A `chunked` body (RFC 9112 §7.1). The extensions of a chunk and the trailers are dropped.
+    fn chunks(self, deadline: int) -> bytes! {
+        body := bytearray()
+        while true {
+            line := self.until(b"\r\n", 4096, deadline, "chunk size")?.decode()?
+            size := _chunk_size(line)?
+            if size > MAX_BODY - body.len() { return !"request body too large" }
+            if size == 0 { break }
+            self.take(size, body, deadline)?
+            after := bytearray()
+            self.take(2, after, deadline)?
+            if bytes.from_iter(after) != b"\r\n" { return !"malformed chunk" }
+        }
+        spent := 0
+        while true {
+            line := self.until(b"\r\n", MAX_HEAD, deadline, "trailer")?
+            if line.len() == 0 { return ?bytes.from_iter(body) }
+            spent += line.len()
+            if spent > MAX_HEAD { return !"trailer too large" }
+        }
+        return !"unreachable"
+    }
+
+    fn request(self, deadline: int) -> Request! {
+        head := self.until(b"\r\n\r\n", HARD_HEAD, deadline, "request head")?
+        if head.len() > MAX_HEAD {
+            return !"request head too large"
+        }
+        req := _parse_head(head.decode()?)?
+        if (req.headers.get("transfer-encoding") ?? "").lower() == "chunked" {
+            req.body = self.chunks(deadline)?
+            return ?req
+        }
+        # Presence, not non-empty text: a bare `Content-Length:` is not `1*DIGIT` and is a 400.
+        match req.headers.get("content-length") {
+            ?cl {
+                # RFC 9110: `Content-Length = 1*DIGIT`; `to_int` alone also takes `_` and a leading `+`.
+                if not _all_digits(cl) {
+                    return !("invalid content-length '" + cl + "'")
+                }
+                n := cl.to_int()?
+                if n > MAX_BODY {
+                    return !"request body too large"
+                }
+                body := bytearray()
+                self.take(n, body, deadline)?
+                req.body = bytes.from_iter(body)
+            }
+            None {}
+        }
+        return ?req
+    }
 }
 
-fn _read_request(sock: net.Socket, timeout_ms: int, deadline: int) -> Request! {
-    head, rest := _read_head(sock, timeout_ms, deadline)?
-    if head.len() > MAX_HEAD {
-        return !"request head too large"
+# The size in the first line of a chunk: `1*HEXDIG`, then maybe an extension after a `;`.
+fn _chunk_size(line: str) -> int! {
+    digits := line.split(";")[0].rstrip(?_BLANKS)
+    if _breaks(line) or digits == "" or digits.len() > 15 { return !"malformed chunk size" }
+    for c in digits {
+        if not "0123456789abcdefABCDEF".contains(c) { return !"malformed chunk size" }
     }
-    req := _parse_head(head.decode()?)?
-    n := 0
-    # Presence, not non-empty text: a bare `Content-Length:` is not `1*DIGIT` and is a 400.
-    match req.headers.get("content-length") {
-        ?cl {
-            # RFC 9110: `Content-Length = 1*DIGIT`; `to_int` alone also takes `_` and a leading `+`.
-            if not _all_digits(cl) {
-                return !("invalid content-length '" + cl + "'")
-            }
-            n = cl.to_int()?
-            if n > MAX_BODY {
-                return !"request body too large"
-            }
-        }
-        None {}
-    }
-    body := rest
-    if body.len() > n {
-        body = body[0..n]
-    }
-    while body.len() < n {
-        budget := _receive_budget(deadline, timeout_ms)?
-        sock.set_timeout(_opt_timeout(budget))
-        chunk := sock.read_bytes(n - body.len())?
-        if chunk.len() == 0 {
-            return !"connection closed before the request body"
-        }
-        body = body + chunk
-    }
-    req.body = body
-    return ?req
+    return math.parse_int_base(digits, 16)
 }
 
-fn _send(sock: net.Socket, resp: Response, head_only: bool, timeout_ms: int) {
-    out := "HTTP/1.1 {resp.status} {_status.reason(resp.status)}\r\n"
+# Does the client want to send another request on this connection (RFC 9112 §9.3)?
+fn _stays(q: Request) -> bool {
+    words := [w.trim().lower() for v in q.headers.all("connection") for w in v.split(",")]
+    if "close" in words { return false }
+    return q.version == "HTTP/1.1" or "keep-alive" in words
+}
+
+# Send `resp`, the answer to a request of `method` in HTTP `version`. True when the connection can take
+# another request, for which `stay` asks.
+fn _send(c: _Conn, resp: Response, method: str, version: str, stay: bool) -> bool {
+    stays := stay and (resp.headers.get("connection") ?? "").lower() != "close"
+    # RFC 9110 §6.4.1: these have no body, and a length would announce one.
+    bare := resp.status < 200 or resp.status == 204 or resp.status == 304
+    streams := resp.stream != None and not bare
+    # HTTP/1.0 has no chunks: the end of the connection is the end of the body.
+    if streams and version == "HTTP/1.0" { stays = false }
+    out := ["HTTP/1.1 {resp.status} {_status.reason(resp.status)}\r\n"]
     for name, v in resp.headers {
-        if name == "content-length" or name == "connection" {
-            continue
-        }
-        if not _header_name(name) {
+        if name in ["content-length", "connection", "transfer-encoding"] or not _header_name(name) {
             continue
         }
         # A handler may echo untrusted text into a header; a CR/LF in it would SPLIT the response
         # (a second header, or a second response). Newlines become spaces, as net/http does.
         safe := v.replace("\r", " ").replace("\n", " ")
-        out = out + name + ": " + safe + "\r\n"
+        out.push("{name}: {safe}\r\n")
     }
-    out = out + "Content-Length: {resp.body.len()}\r\nConnection: close\r\n\r\n"
-    data := out.encode()
-    if not head_only {
-        data = data + resp.body
+    if streams {
+        if version != "HTTP/1.0" { out.push("Transfer-Encoding: chunked\r\n") }
+    } elif not bare {
+        out.push("Content-Length: {resp.body.len()}\r\n")
     }
-    # The client may be gone; a failed write ends this connection, not the serve loop.
+    if not stays {
+        out.push("Connection: close\r\n")
+    } elif version == "HTTP/1.0" {
+        out.push("Connection: keep-alive\r\n")
+    }
+    out.push("\r\n")
+    data := "".join(out).encode()
+    # The client may be gone, or the reader may fail: that ends this connection, not the serve loop.
     r := recover {
-        sock.set_timeout(_opt_timeout(timeout_ms))
-        _ := sock.write_bytes(data)
+        c.sock.set_timeout(_opt_timeout(c.timeout_ms))
+        if method == "HEAD" or bare {
+            c.sock.write_bytes(data)?
+        } else {
+            match resp.stream {
+                None { c.sock.write_bytes(data + resp.body)? }
+                ?body {
+                    c.sock.write_bytes(data)?
+                    _send_stream(c.sock, body, version != "HTTP/1.0")?
+                }
+            }
+        }
     }
     match r {
-        ?_ {}
-        !e {}
+        ?_ { return stays }
+        !_ { return false }
     }
 }
 
-fn _respond(
-    sock: net.Socket,
-    handler: fn(Request) -> Response,
-    req: Request,
-    timeout_ms: int,
-) {
+fn _send_stream(sock: net.Socket, body: io.Reader, chunked: bool) -> ! {
+    while true {
+        piece := body.read_bytes(65536)?
+        if piece.len() == 0 { break }
+        if chunked {
+            data := bytearray()
+            data.extend("{piece.len():x}\r\n".encode())
+            data.extend(piece)
+            data.extend(b"\r\n")
+            sock.write_bytes(bytes.from_iter(data))?
+        } else {
+            sock.write_bytes(piece)?
+        }
+    }
+    if chunked { sock.write_bytes(b"0\r\n\r\n")? }
+}
+
+fn _answer(handler: fn(Request) -> Response, req: Request) -> Response {
     resp := Response(500, Headers(), b"")
     rec := recover {
         resp = handler(req)
@@ -330,29 +476,15 @@ fn _respond(
         ?_ {}
         !e { resp = text(500, "handler failed: " + e.error()) }
     }
-    _send(sock, resp, req.method == "HEAD", timeout_ms)
+    return resp
 }
 
-# One connection, end to end. Its own `!` so `_handle` can put ONE `recover` boundary around
-# the whole request: a fault in reading/parsing answers 400, and a spawned connection task can never
-# take the run down with it (a fault that escapes a daemon ends the program).
-fn _serve_connection(
-    sock: net.Socket,
-    handler: fn(Request) -> Response,
-    timeout_ms: int,
-    deadline: int,
-) -> ! {
-    req := _read_request(sock, timeout_ms, deadline)?
-    _respond(sock, handler, req, timeout_ms)
-    return
-}
-
-# How long a refused client may still send before its connection is closed, ms (Go `rstAvoidanceDelay`).
+# How long such a client may still send before its connection is closed, ms (Go `rstAvoidanceDelay`).
 _LINGER_MS: const int = 500
 
-# End our side after an error answer, and drop what the client still sends until it ends too. A close
-# with its bytes unread, or before they come, resets the connection, and the client can lose the
-# answer (Go `closeWriteAndWait`).
+# End our side after an answer that the client does not expect to be the last, and drop what it still
+# sends until it ends too. A close with its bytes unread, or before they come, resets the connection,
+# and the client can lose the answer (Go `closeWriteAndWait`).
 fn _linger(sock: net.Socket) {
     start := time.monotonic()
     _ := recover {
@@ -366,45 +498,88 @@ fn _linger(sock: net.Socket) {
     }
 }
 
-fn _handle(sock: net.Socket, handler: fn(Request) -> Response, timeout_ms: int) {
-    defer sock.close()
-    deadline := _deadline(timeout_ms)
+# The requests of one connection, one after another.
+fn _serve_connection(c: _Conn, id: int, conns: Conns, handler: fn(Request) -> Response) -> ! {
+    # The budget of the first request starts at the connection; that of a later one at its first byte.
+    deadline := _deadline(c.timeout_ms)
+    first := true
+    while true {
+        if first {
+            if not c.begins(deadline)? { return }
+        } else {
+            # No answer to a client that sends no other request: it can take a 408 for the answer to one
+            # that it is about to send.
+            match c.begins(_deadline(c.timeout_ms)) {
+                ?more { if not more { return } }
+                !_ { return }
+            }
+            deadline = _deadline(c.timeout_ms)
+        }
+        conns.busy(id)
+        req := c.request(deadline)?
+        resp := _answer(handler, req)
+        asks := _stays(req)
+        if not _send(c, resp, req.method, req.version, asks and not conns.hurry()) {
+            # It may have sent its next request already.
+            if asks { _linger(c.sock) }
+            return
+        }
+        if not conns.idle(id) {
+            _linger(c.sock)
+            return
+        }
+        first = false
+    }
+}
+
+# A connection, from its first byte to its end. A fault that escapes a daemon ends the program, so
+# everything runs under `recover`.
+fn _handle(c: _Conn, id: int, conns: Conns, handler: fn(Request) -> Response) {
+    defer conns.leave(id)
+    defer c.sock.close()
     rec := recover {
-        _serve_connection(sock, handler, timeout_ms, deadline)?
+        _serve_connection(c, id, conns, handler)?
     }
     match rec {
         ?_ {}
         !e {
-            if e.error() == "timeout" {
-                _send(sock, text(408, "timeout"), false, timeout_ms)
-            } else {
-                _send(sock, text(400, e.error()), false, timeout_ms)
-            }
-            _linger(sock)
+            resp := if e.error() == "timeout": text(408, "timeout") else: text(400, e.error())
+            _ := _send(c, resp, "", "HTTP/1.1", false)
+            _linger(c.sock)
         }
     }
 }
 
-# Serve `handler` on `l` until the listener closes, spawning a task per connection. Each request
-# gets `read_timeout_ms` milliseconds to arrive; `0` or a negative value disables the timeout.
-# Returns when a sibling closes the listener; any other accept error returns `!e`.
+# Serve `handler` on `l` until the listener closes, with a task per connection. Each request
+# gets `read_timeout_ms` milliseconds to arrive; `0` or a negative value disables the timeout. At most
+# `max_connections` are open at a time.
+# After a close of the listener the running requests get `drain_ms` milliseconds to end, then `serve`
+# returns; any other accept error returns `!e`, except that no more files can be opened.
 fn serve(
     l: net.Listener,
     handler: fn(Request) -> Response,
     read_timeout_ms: int = 30000,
+    max_connections: int = 1000,
+    drain_ms: int = 10000,
 ) -> ! {
+    if max_connections < 1 { return !"max_connections must be at least 1, got {max_connections}" }
+    conns := Conns(max_connections)
     while true {
         match l.accept() {
-            ?c {
+            ?sock {
+                conns.room(l)
+                id := conns.enter(sock)
                 spawn {
-                    _handle(c, handler, read_timeout_ms)
+                    _handle(_Conn(sock, read_timeout_ms), id, conns, handler)
                 }
             }
             !e {
                 if e.error() == "accept on a closed listener" {
+                    conns.drain(drain_ms)
                     return
                 }
-                return !e
+                if not e.error().starts_with("Too many open files") { return !e }
+                conns.free_one()
             }
         }
     }

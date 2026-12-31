@@ -8,6 +8,8 @@ import std.http as http
 import std.binary as bin
 import std.json as json
 import std.time as time
+import std.io
+import Headers from std.http
 
 fn _listen() -> net.Listener {
     match net.listen("127.0.0.1:0") {
@@ -30,10 +32,12 @@ fn _serve_checked(l: net.Listener, h: fn(http.Request) -> http.Response, timeout
     }
 }
 
-# Send `parts` as separate writes, then read the response until the server closes.
+# Send `parts` as separate writes, then read the response until the server closes. A complete request asks
+# for the close.
 fn _send_request(addr: str, parts: List[bytes]) -> bytes! {
     s := net.connect(addr)?
     defer s.close()
+    parts = [bin.replace(p, b" HTTP/1.1\r\n", b" HTTP/1.1\r\nConnection: close\r\n") for p in parts]
     for p in parts {
         _ := s.write_bytes(p)?
     }
@@ -168,7 +172,7 @@ test "a malformed request is 400 before the handler" {
             brew := _roundtrip(addr, [b"BREW /pot HTTP/1.1\r\nHost: x\r\n\r\n"])
             assert bin.starts_with(brew, b"HTTP/1.1 400 "), brew.decode_lossy()
 
-            te := _roundtrip(addr, [b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n"])
+            te := _roundtrip(addr, [b"POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n"])
             assert bin.starts_with(te, b"HTTP/1.1 400 "), te.decode_lossy()
             assert _has(te, b"transfer-encoding"), te.decode_lossy()
 
@@ -420,5 +424,382 @@ test "listen on a bound port is an err" {
     match net.listen(addr) {
         ?_: panic("a second listen on the same port must fail")
         !e { assert e.error() != "", "the bind error must name the cause" }
+    }
+}
+
+# ----- open connections, chunks and streams --------------------------------------------------
+
+# Run `client` against a server of `h`. The nursery ends only when `serve` has returned.
+fn _with(h: fn(http.Request) -> http.Response, client: fn(str, net.Listener), timeout_ms: int = 30000,
+         max: int = 1000, drain_ms: int = 10000) {
+    l := _listen()
+    addr := _addr(l)
+    parallel {
+        spawn { http.serve(l, h, timeout_ms, max, drain_ms).unwrap() }
+        spawn {
+            defer l.close()
+            client(addr, l)
+        }
+    }
+}
+
+# One answer with a `Content-Length`, from a connection that stays open.
+fn _one(s: net.Socket) -> str {
+    got := b""
+    while true {
+        match bin.find(got, b"\r\n\r\n") {
+            ?i {
+                n := _content_length(got[..i])
+                if got.len() >= i + 4 + n { return got.decode().unwrap() }
+            }
+            None {}
+        }
+        some := s.read_bytes(1).unwrap()
+        assert some.len() > 0, "the connection ended after {got}"
+        got = got + some
+    }
+    return ""
+}
+
+fn _path(q: http.Request) -> http.Response {
+    return http.text(200, q.path + "|" + q.body.decode_lossy())
+}
+
+fn _text(head: str, body: str) -> str {
+    return "HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\nContent-Length: {body.len()}\r\n{head}\r\n{body}"
+}
+
+test "a connection takes many requests" {
+    _with(_path, fn (addr: str, _: net.Listener) {
+        s := net.connect(addr).unwrap()
+        for i in 0..3 {
+            _ := s.write("GET /{i} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap()
+            assert _one(s) == _text("", "/{i}|")
+        }
+        _ := s.write("GET /end HTTP/1.1\r\nConnection: x, Close\r\n\r\n").unwrap()
+        assert _read_all(s).decode().unwrap() == _text("Connection: close\r\n", "/end|")
+    })
+}
+
+test "http 1.0 closes unless the client asks" {
+    _with(_path, fn (addr: str, _: net.Listener) {
+        s := net.connect(addr).unwrap()
+        _ := s.write("GET /a HTTP/1.0\r\nConnection: Keep-Alive\r\n\r\n").unwrap()
+        assert _one(s) == _text("Connection: keep-alive\r\n", "/a|")
+        _ := s.write("GET /b HTTP/1.0\r\n\r\n").unwrap()
+        assert _read_all(s).decode().unwrap() == _text("Connection: close\r\n", "/b|")
+    })
+}
+
+# What `text` gets on one connection, sent whole, and then a byte at a time.
+fn _raw(addr: str, text: str) -> str {
+    got: List[str] = []
+    for size in [text.len(), 1] {
+        s := net.connect(addr).unwrap()
+        parallel {
+            spawn {
+                for i in 0..(text.len() + size - 1) / size {
+                    match s.write(text[i * size..(i + 1) * size]) {
+                        ?_ {}
+                        !_ { break }
+                    }
+                }
+            }
+            spawn { got.push(_read_all(s).decode().unwrap()) }
+        }
+        s.close()
+    }
+    assert got[0] == got[1], text
+    return got[0]
+}
+
+test "requests in one write are answered in order" {
+    _with(_path, fn (addr: str, _: net.Listener) {
+        got := _raw(addr, "POST /a HTTP/1.1\r\nContent-Length: 3\r\n\r\nabcPOST /b HTTP/1.1\r\nTransfer-Encoding: Chunked\r\n\r\n2\r\nde\r\n0\r\n\r\nGET /c HTTP/1.1\r\nConnection: close\r\n\r\n")
+        assert got == _text("", "/a|abc") + _text("", "/b|de") + _text("Connection: close\r\n", "/c|"), got
+    })
+}
+
+test "a chunked body is put together" {
+    _with(_path, fn (addr: str, _: net.Listener) {
+        for body, want in {
+            "0\r\n\r\n": "",
+            "1\r\na\r\nA\r\n0123456789\r\n0\r\n\r\n": "a0123456789",
+            "a\r\n0123456789\r\n00\r\n\r\n": "0123456789",
+            "2;x=1;y\r\nab\r\n0;z\r\nX-T: 1\r\nY: 2\r\n\r\n": "ab",
+            "2 \t\r\n\r\n\r\n0\r\n\r\n": "\r\n",
+        } {
+            got := _raw(addr, "POST / HTTP/1.1\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n" + body)
+            assert got == _text("Connection: close\r\n", "/|" + want), body
+        }
+    })
+}
+
+# After a wrong frame the next bytes could be read as a request, so the connection ends.
+test "a wrong body frame is a 400 and a close" {
+    _with(_path, fn (addr: str, _: net.Listener) {
+        te := "Transfer-Encoding: chunked\r\n"
+        for rest, why in {
+            te + "\r\nx\r\n": "malformed chunk size",
+            te + "\r\n\r\n": "malformed chunk size",
+            te + "\r\n-1\r\n": "malformed chunk size",
+            te + "\r\n+1\r\n": "malformed chunk size",
+            te + "\r\n0x1\r\n": "malformed chunk size",
+            te + "\r\n1_0\r\n": "malformed chunk size",
+            te + "\r\nffffffffffffffff\r\n": "malformed chunk size",
+            te + "\r\nfffffffffffffff\r\n": "request body too large",
+            te + "\r\n4000001\r\n": "request body too large",
+            te + "\r\n1\r\nabc\r\n": "malformed chunk",
+            te + "Content-Length: 1\r\n\r\n": "content-length beside transfer-encoding",
+            te + te + "\r\n": "conflicting transfer-encoding",
+            "Transfer-Encoding: gzip, chunked\r\n\r\n": "unsupported transfer-encoding 'gzip, chunked'",
+            "Content-Length: 1\r\nContent-Length: 2\r\n\r\n": "conflicting content-length",
+        } {
+            got := _raw(addr, "POST / HTTP/1.1\r\n" + rest)
+            assert got.starts_with("HTTP/1.1 400 ") and got.ends_with("\r\n\r\n" + why), "{rest}: {got}"
+            assert got.contains("Connection: close\r\n"), got
+        }
+        got := _raw(addr, "POST / HTTP/1.0\r\n" + te + "\r\n0\r\n\r\n")
+        assert got.starts_with("HTTP/1.1 400 "), got
+    })
+}
+
+# A proxy that ends a line at a bare LF, or trims less, would see another request than this server.
+test "a line break or a control character hides no header" {
+    _with(_path, fn (addr: str, _: net.Listener) {
+        te := "Transfer-Encoding: chunked\r\n\r\n"
+        for rest, why in {
+            "X: y\nContent-Length: 3\r\n\r\nabc": "a control character in the request head",
+            "X: y\rz\r\n\r\n": "a control character in the request head",
+            "X: y\u{0}\r\n\r\n": "a control character in the request head",
+            "Transfer-Encoding: \nchunked\r\n\r\n0\r\n\r\n": "a control character in the request head",
+            "Transfer-Encoding: \u{b}chunked\r\n\r\n0\r\n\r\n": "unsupported transfer-encoding '\u{b}chunked'",
+            "Transfer-Encoding: chunked\u{a0}\r\n\r\n0\r\n\r\n": "unsupported transfer-encoding 'chunked\u{a0}'",
+            "Content-Length: 3\u{a0}\r\n\r\nabc": "invalid content-length '3\u{a0}'",
+            te + "1\n\r\na\r\n0\r\n\r\n": "malformed chunk size",
+            te + "1;\nxx\r\na\r\n0\r\n\r\n": "malformed chunk size",
+            te + "1\u{a0}\r\na\r\n0\r\n\r\n": "malformed chunk size",
+        } {
+            got := _roundtrip(addr, [("POST / HTTP/1.1\r\n" + rest).encode()]).decode().unwrap()
+            assert got.starts_with("HTTP/1.1 400 ") and got.ends_with("\r\n\r\n" + why), "{rest}: {got}"
+        }
+        got := _roundtrip(addr, [b"POST / HTTP/1.1\r\nContent-Length:\t 3 \t\r\n\r\nabc"])
+        assert _has(got, b"/|abc"), got.decode_lossy()
+    })
+}
+
+test "a chunk size line and trailers have a limit" {
+    _with(_path, fn (addr: str, _: net.Listener) {
+        head := "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n"
+        long := _roundtrip(addr, [(head + "1;" + "x".repeat(9000)).encode()])
+        assert _has(long, b"chunk size too large"), long.decode_lossy()
+        many := _roundtrip(addr, [(head + "0\r\n" + ("a: " + "b".repeat(996) + "\r\n").repeat(70)).encode()])
+        assert _has(many, b"trailer too large"), many.decode_lossy()
+    })
+}
+
+# Gives its parts, then the end, or a fault.
+struct Parts(io.Reader) {
+    parts: List[str]
+    fails: bool = false
+    fn read_bytes(self, n: int) -> bytes! {
+        if self.parts.len() == 0 { return if self.fails: !"disk gone" else: ?b"" }
+        return ?self.parts.remove(0).encode()
+    }
+}
+
+fn _parts(q: http.Request) -> http.Response {
+    r := http.stream(200, Parts(["ab", "0123456789abcdef"], q.path == "/bad"))
+    r.headers.set("Transfer-Encoding", "gzip")
+    return r
+}
+
+test "a stream is sent in chunks" {
+    _with(_parts, fn (addr: str, _: net.Listener) {
+        chunks := "2\r\nab\r\n10\r\n0123456789abcdef\r\n"
+        ok := "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n"
+        got := _raw(addr, "GET / HTTP/1.1\r\n\r\nGET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+        assert got == ok + "\r\n" + chunks + "0\r\n\r\n" + ok + "Connection: close\r\n\r\n" + chunks + "0\r\n\r\n", got
+        # The end of the connection without the last chunk says that the body is cut.
+        assert _raw(addr, "GET /bad HTTP/1.1\r\n\r\n") == ok + "\r\n" + chunks
+        old := _raw(addr, "GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n")
+        assert old == "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nab0123456789abcdef", old
+        assert _raw(addr, "HEAD / HTTP/1.1\r\nConnection: close\r\n\r\n") == ok + "Connection: close\r\n\r\n"
+    })
+}
+
+fn _bare(q: http.Request) -> http.Response {
+    if q.path == "/close" {
+        r := http.text(200, "bye")
+        r.headers.set("Connection", "close")
+        return r
+    }
+    return http.text(q.path[1..].to_int().unwrap(), "no body here")
+}
+
+test "a status without a body sends none" {
+    _with(_bare, fn (addr: str, _: net.Listener) {
+        got := _raw(addr, "GET /204 HTTP/1.1\r\n\r\nGET /304 HTTP/1.1\r\n\r\nGET /close HTTP/1.1\r\n\r\nGET /200 HTTP/1.1\r\n\r\n")
+        kind := "content-type: text/plain; charset=utf-8\r\n"
+        assert got == "HTTP/1.1 204 No Content\r\n{kind}\r\nHTTP/1.1 304 Not Modified\r\n{kind}\r\n" + _text("Connection: close\r\n", "bye"), got
+    })
+}
+
+test "an idle connection ends without an answer" {
+    _with(_path, fn (addr: str, _: net.Listener) {
+        s := net.connect(addr).unwrap()
+        _ := s.write("GET /a HTTP/1.1\r\n\r\n").unwrap()
+        assert _one(s) == _text("", "/a|")
+        assert _read_all(s) == b""
+    }, timeout_ms=100)
+}
+
+test "params and equal responses" {
+    q := http.Request("GET", "/x", "a=1&a=2&b=c+d", "HTTP/1.1", Headers(), b"")
+    assert q.params().get("a") == ?"1" and q.params().all("a") == ["1", "2"] and q.params().get("b") == ?"c d"
+    assert http.text(200, "a") == http.text(200, "a") and http.text(200, "a") != http.text(200, "b")
+    r := http.stream(200, Parts([]))
+    assert r != r
+}
+
+# ----- the limit and the end -----------------------------------------------------------------
+
+# A handler that says when it runs, and answers when it may.
+struct Gate {
+    here: Channel[str] = Channel(100)
+    go: Channel[bool] = Channel(100)
+    fn handle(self, q: http.Request) -> http.Response {
+        self.here.send(q.path)
+        if q.path.starts_with("/wait") { _ := self.go.recv() }
+        return http.text(200, q.path)
+    }
+}
+
+fn _ask(addr: str, path: str) -> net.Socket {
+    s := net.connect(addr).unwrap()
+    _ := s.write("GET {path} HTTP/1.1\r\n\r\n").unwrap()
+    return s
+}
+
+test "a running request is answered after the close" {
+    g := Gate()
+    _with(fn (q: http.Request) -> http.Response: g.handle(q), fn (addr: str, l: net.Listener) {
+        idle := _ask(addr, "/idle")
+        assert _one(idle).ends_with("/idle")
+        busy := _ask(addr, "/wait")
+        assert g.here.recv() == ?"/idle" and g.here.recv() == ?"/wait"
+        l.close()
+        # The idle one ends now; the busy one gets its answer.
+        assert _read_all(idle) == b""
+        g.go.send(true)
+        got := _read_all(busy).decode().unwrap()
+        assert got.ends_with("\r\n\r\n/wait") and got.contains("Connection: close"), got
+    })
+}
+
+test "a request past the drain time is cut" {
+    g := Gate()
+    _with(fn (q: http.Request) -> http.Response: g.handle(q), fn (addr: str, l: net.Listener) {
+        busy := _ask(addr, "/wait")
+        assert g.here.recv() == ?"/wait"
+        l.close()
+        assert (busy.read_bytes(10) ?? b"") == b""
+    }, drain_ms=50)
+    g.go.send(true)
+}
+
+test "a silent new connection does not hold the end" {
+    _with(_path, fn (addr: str, l: net.Listener) {
+        s := net.connect(addr).unwrap()
+        # Its task is there once a later connection got an answer.
+        assert _one(_ask(addr, "/a")).ends_with("/a|")
+        l.close()
+        assert (s.read_bytes(10) ?? b"") == b""
+    })
+}
+
+test "a handler can stop the server" {
+    l := _listen()
+    addr := _addr(l)
+    parallel {
+        spawn {
+            http.serve(l, fn (q: http.Request) -> http.Response {
+                l.close()
+                return http.text(200, "last")
+            }).unwrap()
+        }
+        spawn { assert _read_all(_ask(addr, "/")).decode().unwrap().ends_with("last") }
+    }
+}
+
+test "at the limit an idle connection makes room" {
+    _with(_path, fn (addr: str, _: net.Listener) {
+        a := _ask(addr, "/a")
+        assert _one(a).ends_with("/a|")
+        b := _ask(addr, "/b")
+        assert _one(b).ends_with("/b|")
+        c := _ask(addr, "/c")
+        assert _one(c).ends_with("/c|")
+        # The first one was idle for the longest time.
+        assert _read_all(a) == b""
+    }, max=2)
+}
+
+test "at the limit connections stay open while no client waits" {
+    _with(_path, fn (addr: str, _: net.Listener) {
+        a := _ask(addr, "/a")
+        assert _one(a) == _text("", "/a|")
+        b := _ask(addr, "/b")
+        assert _one(b) == _text("", "/b|")
+        # A server that closes too early needs some time to do it: ask more than once.
+        for _ in 0..20 {
+            for s in [a, b] {
+                _ := s.write("GET /c HTTP/1.1\r\n\r\n").unwrap()
+                assert _one(s) == _text("", "/c|")
+            }
+        }
+    }, max=2)
+}
+
+test "at the limit a client waits for a busy one" {
+    g := Gate()
+    _with(fn (q: http.Request) -> http.Response: g.handle(q), fn (addr: str, _: net.Listener) {
+        a := _ask(addr, "/wait-a")
+        assert g.here.recv() == ?"/wait-a"
+        b := _ask(addr, "/b")
+        time.sleep_ms(50)
+        assert g.here.try_recv() == None, "/b runs beside /wait-a"
+        g.go.send(true)
+        assert _read_all(a).decode().unwrap().ends_with("/wait-a")
+        assert _one(b).ends_with("/b")
+    }, max=1)
+}
+
+test "a fault and a lost client give their place back" {
+    _with(_explode, fn (addr: str, _: net.Listener) {
+        for _ in 0..5 {
+            net.connect(addr).unwrap().close()
+            assert _has(_roundtrip(addr, [b"GET / HTTP/1.1\r\n\r\n"]), b" 500 ")
+        }
+    }, max=1)
+}
+
+test "the listener closes at the limit" {
+    g := Gate()
+    _with(fn (q: http.Request) -> http.Response: g.handle(q), fn (addr: str, l: net.Listener) {
+        a := _ask(addr, "/wait")
+        assert g.here.recv() == ?"/wait"
+        l.close()
+        g.go.send(true)
+        assert _read_all(a).decode().unwrap().ends_with("/wait")
+    }, max=1)
+}
+
+test "a limit below one is an error" {
+    l := _listen()
+    defer l.close()
+    match http.serve(l, _path, max_connections=0) {
+        ?_ { assert false }
+        !e { assert e.error() == "max_connections must be at least 1, got 0" }
     }
 }

@@ -171,6 +171,10 @@ fn std_internal_names_are_hidden_from_user_modules() {
         ("std.request", "Client", "_limit"),
         ("std.request", "Multipart", "_add"),
         ("std.request", "Multipart", "_text"),
+        ("std.http._conns", "Conns", "_mark"),
+        ("std.http._conns", "Conns", "_full"),
+        ("std.http._conns", "Conns", "_close"),
+        ("std.http._conns", "Conns", "_wait"),
     ]
     .iter()
     .map(|(m, o, n)| (m.to_string(), o.to_string(), n.to_string()))
@@ -247,6 +251,11 @@ fn std_internal_names_are_hidden_from_user_modules() {
         ("std.request", "Multipart", "_at"),
         ("std.request", "Multipart", "_ended"),
         ("std.http._headers", "Headers", "_pairs"),
+        ("std.http._conns", "Conns", "_open"),
+        ("std.http._conns", "Conns", "_next"),
+        ("std.http._conns", "Conns", "_hurry"),
+        ("std.http._conns", "Conns", "_lock"),
+        ("std.http._conns", "Conns", "_wake"),
         ("std.url", "Url", "_text"),
         ("std.url", "Url", "_scheme"),
         ("std.url", "Url", "_user"),
@@ -274,6 +283,7 @@ fn std_internal_names_are_hidden_from_user_modules() {
     let net = "import std.net\nl := net.listen(\"127.0.0.1:0\").unwrap()\ns := net.connect(l.addr().unwrap()).unwrap()\nu := net.udp_bind(\"127.0.0.1:0\").unwrap()\n";
     let request = "import std.request\nm := request.Multipart()\nh := request.Headers()\nc := request.Client()\nr := request.stream(\"GET\", \"\").unwrap()\n";
     let url = "import std.url\nu := url.parse(\"http://h\").unwrap()\nq := url.Query()\n";
+    let conns = "import std.http._conns as conns\nc := conns.Conns(1)\n";
     for (setup, recv, _ty, name) in [
         (request, "r", "StreamResponse", "_from"),
         (request, "m", "Multipart", "_boundary"),
@@ -281,6 +291,11 @@ fn std_internal_names_are_hidden_from_user_modules() {
         (request, "m", "Multipart", "_at"),
         (request, "m", "Multipart", "_ended"),
         (request, "h", "Headers", "_pairs"),
+        (conns, "c", "Conns", "_open"),
+        (conns, "c", "Conns", "_next"),
+        (conns, "c", "Conns", "_hurry"),
+        (conns, "c", "Conns", "_lock"),
+        (conns, "c", "Conns", "_wake"),
         (url, "u", "Url", "_text"),
         (url, "u", "Url", "_scheme"),
         (url, "u", "Url", "_user"),
@@ -420,6 +435,17 @@ fn std_internal_names_are_hidden_from_user_modules() {
         entry_rejects(
             &format!("{request}{call}\n"),
             &format!("'{name}' is private to module 'std.request'"),
+        );
+    }
+    for (call, name) in [
+        ("c._mark(1, conns.State.Idle)", "_mark"),
+        ("c._full()", "_full"),
+        ("c._close(conns.State.Idle, 1)", "_close"),
+        ("c._wait(1)", "_wait"),
+    ] {
+        entry_rejects(
+            &format!("{conns}_ := {call}\n"),
+            &format!("'{name}' is private to module 'std.http._conns'"),
         );
     }
     entry_rejects(

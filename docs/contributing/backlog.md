@@ -32,7 +32,6 @@ comment on generics or carriers are the rules of a finished design: `git log -- 
   builds use the box (0.3 s at 8 workers). The release binary takes 0.17 s beside 20 CPU hogs, and a 4-core `CPUQuota` did not
   stall it, so the trigger is contention on the whole box. Probable cause, not measured: a wait that spins instead of parking.
 - **W8-19 (P2, std):** no `path.abs` and no `path.rel`. Helpers for `T?` are declined.
-- **`std.http` (P2):** `serve` has no limit on open connections.
 - **`CHEZZI_GC_STRESS=1` (tests):** some files of `tests/chz` ran into the time limit in 2026-10. Not re-measured.
 
 From the special-case audit, run again on 2026-12-29 ([rules](special-cases.md)):
@@ -101,7 +100,7 @@ fact appears. A free function comes first; a method needs a `native struct` decl
 | `std.os` | `users`/`groups`, `umask`, `getrlimit` | P1 |
 | `std.os` | raw argv and env bytes (the current map is lossy on purpose) | P2 |
 | `std.net` | reverse DNS | P1 |
-| `std.http` | TLS, keep-alive, chunked bodies; graceful stop of an accept loop, with a signal from a connection's handler to the acceptor | P1 |
+| `std.http` | TLS; a request body given to the handler as a stream; `Expect: 100-continue` | P1 |
 | `std.compression` | zip, tar, streaming gzip | P1 |
 | `std.crypto` | bcrypt, scrypt, HKDF, AES-GCM | P1 |
 | `std.crypto`, `std.encoding` | an `md5` over bytes, URL-safe base64 over bytes; `BytesLike` in place of a function per type, also in `std.compression` | P3 |

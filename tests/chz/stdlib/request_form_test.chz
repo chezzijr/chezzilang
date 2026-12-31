@@ -65,7 +65,7 @@ test "a form with files has the bytes that go writes" {
     assert request.Multipart().read_all().unwrap().decode().unwrap().ends_with("--\r\n")
 }
 
-# `std.http` takes no chunked body, so the server here is a raw one.
+# A raw server, so that the test sees the request as it is sent.
 test "a form is sent once with its content type" {
     l := net.listen("127.0.0.1:0").unwrap()
     defer l.close()
