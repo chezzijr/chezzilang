@@ -137,14 +137,12 @@ impl Checker {
             imported_alias_tys: HashMap::new(),
             imported_alias_ctypes: HashMap::new(),
             extern_sigs: ExternTable::new(),
-            extern_module_idx: None,
             call_plans: CallPlanTable::new(),
             call_ctx: None,
             current_provider: None,
             provider_edges: HashMap::new(),
             module_idx_of_file: HashMap::new(),
             graph_binds: std::rc::Rc::default(),
-            harvest_keywords: false,
             witnesses: crate::checker::WitnessTable::default(),
             carriers: crate::checker::CarrierTable::new(),
             deferred_obligations: None,
@@ -175,7 +173,7 @@ impl Checker {
             kw_frag_ord: 0,
             in_extern_sig: false,
             struct_field_asts: HashMap::new(),
-            struct_ctypes: HashMap::new(),
+            struct_ctypes: Default::default(),
             types_by_name: HashMap::new(),
             imported_values: HashMap::new(),
             builtin_binds: HashMap::new(),
@@ -462,7 +460,7 @@ impl Checker {
         &mut self,
         bind: &str,
         key: &str,
-        info: &StructInfo,
+        info: &Rc<StructInfo>,
         implicit: bool,
     ) {
         // A module's own declaration shadows the import no one wrote (only keywords are reserved):
@@ -676,7 +674,7 @@ impl Checker {
 
     /// A struct's shape looked up by identity key in the OWNING module's `ModuleSig` (miss-only
     /// fallback for [`Checker::struct_shape`]).
-    pub(super) fn owning_struct_def(&self, key: &str) -> Option<&StructInfo> {
+    pub(super) fn owning_struct_def(&self, key: &str) -> Option<&Rc<StructInfo>> {
         self.module_sigs.iter().find_map(|(mid, sig)| {
             sig.struct_defs
                 .iter()
@@ -686,7 +684,7 @@ impl Checker {
 
     /// A struct's shape by its value's identity key: the local per-module table first, else the
     /// owning module's `ModuleSig` (so a named-factory-import result resolves its fields/methods).
-    pub(super) fn struct_shape(&self, key: &str) -> Option<&StructInfo> {
+    pub(super) fn struct_shape(&self, key: &str) -> Option<&Rc<StructInfo>> {
         self.structs
             .get(key)
             .or_else(|| self.owning_struct_def(key))
@@ -804,6 +802,7 @@ impl Checker {
         self.enum_methods
             .get(key)
             .or_else(|| self.owning_enum_def(key).map(|e| &e.methods))
+            .map(Rc::as_ref)
     }
 
     /// An enum's overload sets by identity key: local table first, else the owning `ModuleSig`.

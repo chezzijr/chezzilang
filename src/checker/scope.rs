@@ -78,7 +78,9 @@ impl Checker {
                         let mut info = info.clone();
                         // Carry the decl docstring onto the EXPORTED sig (editor hover) so an
                         // importer's `from M import S` / `x: S` hover surfaces it across the boundary.
-                        info.doc = self.name_docs.get(name).cloned();
+                        if let Some(doc) = self.name_docs.get(name) {
+                            Rc::make_mut(&mut info).doc = Some(doc.clone());
+                        }
                         sig.struct_defs.insert(name.clone(), info);
                     }
                 }

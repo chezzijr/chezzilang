@@ -158,9 +158,7 @@ impl Checker {
                 // A `from`-imported alias: its CType was computed in the DEFINING module's scope.
                 NamedArm::ImportedAlias(_) => self.imported_alias_ctypes.get(n).cloned().flatten(),
                 // A bare-visible struct (local or `from`-imported): a by-value flat-scalar struct.
-                NamedArm::Struct(key) => self
-                    .resolve_struct_ctype(&key)
-                    .or_else(|| self.struct_ctype_from_asts(&key, depth)),
+                NamedArm::Struct(key) => self.struct_ctype(&key),
                 NamedArm::Param
                 | NamedArm::SelfTy(_)
                 | NamedArm::BareBox(_)
@@ -241,56 +239,56 @@ impl Checker {
     }
 
     /// PURE CACHE READ of the by-value `CType::Struct` for the struct under IDENTITY `key`. The CType
-    /// was pre-computed in the struct's OWN DEFINING module's scope (by `populate_struct_ctypes`, run
-    /// after `hoist` in each module's `check_module` — deps-first AND before this module's own extern
-    /// harvest, so a cross-module OR same-module struct is always cached before an extern needs it).
+    /// was computed in the struct's OWN DEFINING module's scope (by `populate_struct_ctypes`, run after
+    /// `hoist` in each module's `check_module`, deps-first), so a cross-module struct is always cached
+    /// before an extern needs it.
     /// This is the SINGLE-RESOLVER invariant that kills the FFI drift: `resolve_struct_ctype` NEVER
     /// re-resolves a struct's fields in the (wrong, importing) current scope — it only reads the cache,
     /// so a field typed via the defining module's local alias keeps its true width.
     pub(super) fn resolve_struct_ctype(&self, key: &str) -> Option<CType> {
-        self.struct_ctypes.get(key).cloned().flatten()
+        self.struct_ctypes.borrow().get(key).cloned().flatten()
     }
 
     /// Cache every struct DECLARED IN THIS MODULE under its identity key, its by-value `CType::Struct`
     /// computed HERE — in this (the DEFINING) module's import/alias scope (extending the
     /// `AliasSig::ctype` precedent to structs). Called once per module from `check_module` after
-    /// `hoist` (so all of this module's aliases/`from`-imports are live) and BEFORE the check_stmt loop
-    /// (so a same-module extern harvested in the loop reads the cache). Modules are checked deps-first,
+    /// `hoist` (so all of this module's aliases/`from`-imports are live). Modules are checked deps-first,
     /// so a downstream importer's extern returning `mod.Struct` reads this cached, defining-scope CType
-    /// verbatim. Gated to the extern-harvesting pass; a lone `check` never builds these.
-    pub(super) fn populate_struct_ctypes(&mut self, stmts: &[Stmt], id: Option<&ModuleId>) {
+    /// verbatim.
+    pub(super) fn populate_struct_ctypes(&self, stmts: &[Stmt], id: Option<&ModuleId>) {
         let Some(mid) = id else { return };
-        let mid = mid.clone();
         for stmt in stmts {
             if let StmtKind::Struct { name, .. } = &stmt.kind {
-                let key = self.type_key(&mid, name);
-                if self.struct_ctypes.contains_key(&key) {
-                    continue; // already cached (a cross-module forward-ref resolved it earlier).
-                }
-                let c = self.struct_ctype_from_asts(&key, 0);
-                self.struct_ctypes.insert(key, c);
+                self.struct_ctype(&self.type_key(mid, name));
             }
         }
     }
 
-    /// Build a by-value `CType::Struct` for the struct under IDENTITY `key` from its raw field ASTs,
-    /// mapping each AST field type to its own width-bearing `CType` (so an `int32` field stays 4 bytes
-    /// — the layout the C ABI expects) IN THE CURRENT SCOPE. `key` is the identity key (the tag a
-    /// returned struct carries, so field lookup hits). `None` if a field isn't a scalar leaf (a
-    /// non-marshallable struct — the marshal gate rejects it). The ONLY field-resolving path — only
-    /// `populate_struct_ctypes` calls it, in the defining scope, so there is exactly one resolver.
-    pub(super) fn struct_ctype_from_asts(&self, key: &str, depth: usize) -> Option<CType> {
-        let fields = self.struct_field_asts.get(key)?;
-        let mut cfields = Vec::with_capacity(fields.len());
-        let mut field_names = Vec::with_capacity(fields.len());
-        for (fname, fty) in fields {
-            cfields.push(self.resolve_ctype_d(fty, depth + 1)?);
-            field_names.push(fname.clone());
+    /// The by-value `CType::Struct` for the struct under IDENTITY `key`, built once from its raw field
+    /// ASTs: each AST field type maps to its own width-bearing `CType` (so an `int32` field stays 4 bytes
+    /// — the layout the C ABI expects) IN THE CURRENT SCOPE, the defining one. `key` is the identity key
+    /// (the tag a returned struct carries, so field lookup hits). `None` if a field isn't a scalar leaf (a
+    /// non-marshallable struct — the marshal gate rejects it). The ONLY field-resolving path. An extern in
+    /// `hoist` can ask before `populate_struct_ctypes` does: every name of the module is bound by then.
+    fn struct_ctype(&self, key: &str) -> Option<CType> {
+        if let Some(known) = self.struct_ctypes.borrow().get(key) {
+            return known.clone();
         }
-        Some(CType::Struct {
+        // The answer while the fields are resolved: a struct that holds itself has no C type.
+        self.struct_ctypes
+            .borrow_mut()
+            .insert(key.to_string(), None);
+        let fields = self.struct_field_asts.get(key)?;
+        let ctypes: Option<Vec<CType>> =
+            fields.iter().map(|(_, t)| self.resolve_ctype(t)).collect();
+        let ctype = Some(CType::Struct {
             name: key.to_string(),
-            field_names,
-            fields: cfields,
-        })
+            field_names: fields.iter().map(|(name, _)| name.clone()).collect(),
+            fields: ctypes?.into(),
+        });
+        self.struct_ctypes
+            .borrow_mut()
+            .insert(key.to_string(), ctype.clone());
+        ctype
     }
 }

@@ -355,12 +355,8 @@ impl Checker {
         sig
     }
 
-    /// Record each overload's internal name under its decl name span, for the compiler (the
-    /// harvest pass only, as every [`WitnessTable`] half).
+    /// Record each overload's internal name under its decl name span, for the compiler.
     pub(super) fn record_overload_names(&mut self, methods: &[FnDecl], overloads: &Overloads) {
-        if !self.harvest_keywords {
-            return;
-        }
         for (name, sigs) in overloads.iter() {
             let Some(slot) = overloads.slots.get(name).map(|r| r.slot) else {
                 continue;
@@ -789,8 +785,7 @@ impl Checker {
     }
 
     /// Record the overload a direct call picked (`sig`, keyed at the type's stored `slot`) under the
-    /// call's [`WitnessKey`], for the compiler's `CallStatic` (the harvest pass only, as every
-    /// [`WitnessTable`] half).
+    /// call's [`WitnessKey`], for the compiler's `CallStatic`.
     pub(super) fn record_overload_call(
         &mut self,
         name: &str,
@@ -799,7 +794,7 @@ impl Checker {
         key_span: Span,
         span: Span,
     ) {
-        if !self.harvest_keywords || self.generic_arg_prepass || self.resolving_returns {
+        if self.generic_arg_prepass || self.resolving_returns {
             return;
         }
         let Some(s) = slot.key(sig) else {

@@ -626,8 +626,7 @@ impl Checker {
         // signature, which computed it once at the hoist ([`Checker::witness_params_of`]), so this
         // arity agrees with every other consumer by construction. Nested fns are never recorded, so a
         // nested fn sharing a top-level fn's name cannot inherit its arity.
-        if self.harvest_keywords
-            && !wparams.is_empty()
+        if !wparams.is_empty()
             && let Some(fname) = witness_fn_name
         {
             self.witnesses.fns.insert(

@@ -2201,3 +2201,45 @@ fn broadcast_is_exported_by_std_concurrency() {
         "import Broadcast from std.concurrency.broadcast\nfn main() {\n    b := Broadcast[int].new(4)\n    rx := b.subscribe()\n    b.send(1)\n    b.close()\n    for v in rx {\n        print(v)\n    }\n}\n",
     );
 }
+
+/// The builtin method tables are shared between the modules of one check: 20 std modules, and a user
+/// module whose own types take the names of builtin ones, change nothing of what a later module sees
+/// of `List`, `Match` and `T?`.
+#[test]
+fn a_module_does_not_change_the_builtin_tables_of_the_next() {
+    const OWN: &str = "struct Match {\n    own: int\n    fn text(self): self.own\n}\nstruct List {\n    own: int\n    fn push(self) -> str: \"mine\"\n}\nenum Option {\n    A\n    fn unwrap(self): 1\n}\nfn own() -> str {\n    return List(Match(1).text()).push() + \"{Option.A.unwrap()}\"\n}\n";
+    const USE: &str = "import own from mine\nimport std.regex\n\nfn seen(xs: List[int], n: int?) -> str {\n    xs.push(1)\n    m := regex.find(\"a\", \"a\").unwrap().unwrap()\n    text: str = m.text\n    return text + \"{n.unwrap() + xs.len()}\"\n}\nprint(seen([1], ?1), own())\n";
+    let std: String = [
+        "binary",
+        "codec",
+        "collections",
+        "compression",
+        "crypto",
+        "csv",
+        "datetime",
+        "duration",
+        "encoding",
+        "flag",
+        "fs",
+        "http",
+        "io",
+        "json",
+        "log",
+        "math",
+        "net",
+        "path",
+        "process",
+        "request",
+    ]
+    .map(|m| format!("import std.{m} as _\n"))
+    .concat();
+    files_ok(&[("mine.chz", OWN), ("main.chz", &format!("{std}{USE}"))]);
+    // The types of `mine.chz` do not reach the builtin ones, and a wrong use still fails.
+    files_reject(
+        &[
+            ("mine.chz", OWN),
+            ("main.chz", &format!("{USE}[1].push(\"a\")\n")),
+        ],
+        "push",
+    );
+}

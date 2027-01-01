@@ -182,10 +182,9 @@ thread_local! {
 /// 570 000. A 50 000-node budget cannot reach either.
 ///
 /// That floor is a floor for EVERY caller because the stack is entered inside the checker, not by
-/// convention at each call site: all five fns that drive `run_graph_pass`
-/// ([`checker::check`](super::check), [`checker::check_graph_with_entry`](super::check_graph_with_entry),
-/// [`checker::hover_type`](super::hover_type), [`checker::resolve_extern_signatures`](super::resolve_extern_signatures)
-/// and [`checker::resolve_call_tables`](super::resolve_call_tables)) wrap themselves in
+/// convention at each call site: every fn that drives `run_graph_pass`
+/// ([`checker::check`](super::check), `checker_pass` behind every check and compile, and the editor probes
+/// such as [`checker::hover_type`](super::hover_type)) wraps itself in
 /// [`crate::on_frontend_stack_scoped`]. `hover_type` was the one exception until an adversarial review
 /// found it — it relied on `editor::hover` wrapping instead, which is precisely the convention that
 /// already failed once when hover ran the checker on a ~2 MiB LSP tokio worker. The only other callers

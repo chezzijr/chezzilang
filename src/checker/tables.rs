@@ -107,6 +107,10 @@ pub type CallTables = (
     DerivedTable,
 );
 
+/// What the compiler reads of one checker pass: the extern C signatures and the [`CallTables`]. They
+/// belong to the graph that was checked: the keys are its module indices and node ids.
+pub type CompileTables = (ExternTable, CallTables);
+
 /// W7-49 — side-table keys asked to hold two different decisions, as `(span, message)`. Empty for
 /// every well-formed program; a non-empty one is a hard compile error, never a warning.
 pub type TableConflicts = Vec<(Span, String)>;

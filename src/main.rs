@@ -408,13 +408,19 @@ fn cmd_run(args: &[String]) -> ExitCode {
         root_override.as_deref(),
         json,
     );
-    let Some((graph, _)) = checked else {
+    let Some((graph, tables, _)) = checked else {
         return ExitCode::FAILURE;
     };
-    run_program(graph, prog_args, entry_fn.as_deref(), "chezzi run")
+    run_program(
+        graph,
+        Some(tables),
+        prog_args,
+        entry_fn.as_deref(),
+        "chezzi run",
+    )
 }
 
-/// The checked program at `path` and its source, for `chezzi run` and `chezzi build` (`cmd`). `None` when it
+/// The checked program at `path`, the tables of its check and its source, for `chezzi run` and `chezzi build` (`cmd`). `None` when it
 /// has an error, which is printed.
 fn checked_program(
     cmd: &str,
@@ -422,7 +428,7 @@ fn checked_program(
     entry_fn: Option<&str>,
     root: Option<&std::path::Path>,
     json: bool,
-) -> Option<(resolver::ModuleGraph, String)> {
+) -> Option<(resolver::ModuleGraph, checker::CompileTables, String)> {
     let source = read_source(path)?;
     // A zero-byte entry is an ERROR, not an empty program — see `## Decisions` in TICKET-001: this is
     // a deliberate divergence from CPython, confined to this CLI layer (never `resolver`/`vm`).
@@ -455,7 +461,8 @@ fn checked_program(
                 chezzi::outln!("{}", diags_json(&warns, &files));
             }
             // `type_check` returns the graph exactly when the outcome is `Ok`.
-            Some((graph.expect("a checked run carries its graph"), source))
+            let (graph, tables) = graph.expect("a checked run carries its graph");
+            Some((graph, tables, source))
         }
         CheckOutcome::Errors(errs) => {
             report_check_errors(&errs, &warns, &files, json, Some((entry_path, &source)));
@@ -479,9 +486,11 @@ fn checked_program(
     }
 }
 
-/// Run the checked `graph` with the arguments `prog_args`. `name` starts the message of a failed write.
+/// Run the checked `graph` with the arguments `prog_args`. `tables` are those of its check, `None` when another
+/// process checked it (`chezzi build`). `name` starts the message of a failed write.
 fn run_program(
     graph: resolver::ModuleGraph,
+    tables: Option<checker::CompileTables>,
     prog_args: Vec<String>,
     entry_fn: Option<&str>,
     name: &str,
@@ -494,7 +503,7 @@ fn run_program(
     let mut cfg = native::HostConfig::from_process(prog_args);
     cfg.stream = true;
     let (errored, exit_code) = {
-        let (_out, _err, result, code) = run::run_graph_with_entry(graph, cfg, entry_fn);
+        let (_out, _err, result, code) = run::run_graph_with_entry(graph, tables, cfg, entry_fn);
         (result.err().map(|e| vm::format_trace(&e)), code)
     };
     // Drain + flush the stream writers before ANY exit path, so a trailing `print(…, end="")`, an
@@ -553,7 +562,13 @@ fn run_built_program(program: Result<resolver::Bundle, String>) -> ExitCode {
     apply_env_sched_seed(None);
     let program = program.install();
     match chezzi::build::graph_of(program) {
-        Ok(graph) => run_program(graph, args.collect(), program.entry_fn.as_deref(), name),
+        Ok(graph) => run_program(
+            graph,
+            None,
+            args.collect(),
+            program.entry_fn.as_deref(),
+            name,
+        ),
         Err(e) => {
             chezzi::errln!("{name}: {e}");
             ExitCode::FAILURE
@@ -618,7 +633,7 @@ fn build_program(args: &[String]) -> Result<Option<String>, String> {
     let out = std::path::Path::new(&out);
     chezzi::build::check_target(out)?;
     let checked = checked_program("build", &path, entry_fn.as_deref(), root.as_deref(), false);
-    let Some((graph, _)) = checked else {
+    let Some((graph, ..)) = checked else {
         return Ok(None);
     };
     let bundle = resolver::Bundle::of(&graph, entry_fn.as_deref())?;
@@ -1490,8 +1505,8 @@ enum CheckOutcome {
 /// Returns the outcome, the pass's non-fatal warnings (empty on a `Fatal`, which never reaches the
 /// checker), and a `Span::file` id → source path table (same shape as `vm::RunError::files`) so a
 /// caller can attribute every diagnostic's `file` key without re-deriving the module graph. The fourth
-/// element is the checked graph, present exactly when the outcome is `Ok` (TICKET-255: `chezzi run`
-/// hands it to the VM instead of building a second one).
+/// element is the checked graph with the tables of its check, present exactly when the outcome is `Ok` (TICKET-255: `chezzi run`
+/// hands both to the VM instead of building and checking again).
 fn type_check(
     path: &str,
     root: Option<&std::path::Path>,
@@ -1605,18 +1620,17 @@ fn type_check_inner(
             );
         }
     };
-    let (res, warns) = checker::check_graph_diags(&graph, entry_fn);
-    let outcome = match res {
-        Ok(()) => CheckOutcome::Ok,
-        Err(errs) => CheckOutcome::Errors(errs),
+    let (res, warns) = checker::check_for_compile(&graph, entry_fn);
+    let (outcome, tables) = match res {
+        Ok(tables) => (CheckOutcome::Ok, Some(tables)),
+        Err(errs) => (CheckOutcome::Errors(errs), None),
     };
     let files: Vec<(u32, std::path::PathBuf)> = graph
         .modules
         .iter()
         .map(|m| (m.file, m.id.0.clone()))
         .collect();
-    let graph = matches!(outcome, CheckOutcome::Ok).then_some(graph);
-    (outcome, warns, files, graph)
+    (outcome, warns, files, tables.map(|tables| (graph, tables)))
 }
 
 /// Pull the file path (first non-flag arg) and `--errors=json` out of a command's args. Returns
@@ -2364,10 +2378,10 @@ mod init_tests {
     }
 }
 
-/// What [`type_check`] returns: outcome, warnings, file-id table, and the checked graph on `Ok`.
+/// What [`type_check`] returns: outcome, warnings, file-id table, and on `Ok` the checked graph with its tables.
 type TypeChecked = (
     CheckOutcome,
     Vec<checker::CheckError>,
     Vec<(u32, std::path::PathBuf)>,
-    Option<chezzi::resolver::ModuleGraph>,
+    Option<(chezzi::resolver::ModuleGraph, checker::CompileTables)>,
 );

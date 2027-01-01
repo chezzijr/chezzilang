@@ -96,18 +96,28 @@ pub fn compile_entry_file(
 }
 
 /// Compile a whole resolved module graph in dependency order.
+///
+/// This runs the checker for its tables. A caller that just checked `graph` holds them already
+/// (`checker::check_for_compile`) and calls [`compile_graph_with`].
 pub fn compile_graph(graph: &ModuleGraph) -> Result<Program, CompileError> {
+    compile_graph_with(graph, crate::checker::resolve_compile_tables(graph))
+}
+
+/// [`compile_graph`] with the `tables` of the check of this same `graph`.
+pub fn compile_graph_with(
+    graph: &ModuleGraph,
+    (externs, tables): crate::checker::CompileTables,
+) -> Result<Program, CompileError> {
     let mut c = Compiler::new();
     c.unused_prelude_types = graph.prelude_used.unused();
     // FFI ROOT FIX (fix4): resolve every extern fn's C signature ONCE in the checker (module-scoped,
     // every alias spelling), then lower each extern from that table — never re-resolving alias names
     // in the backend's flat bare map (the collision whack-a-mole's root). Keyed by graph module idx.
-    let (externs, tables) = crate::checker::resolve_compile_tables(graph);
     c.extern_sigs = externs;
     // Swift-style keyword args through a function VALUE: the checker resolves each value+keyword call
     // to a positional slot permutation (module-scoped, keyed like extern sigs); the value path lowers
     // it to a plain positional `Op::Call`, so the runtime ABI stays positional.
-    // M24 rides the same pass: the witness table says which generic fns take hidden trailing
+    // M24: the witness table says which generic fns take hidden trailing
     // witness params and what fills each witness at each call site. The compiler CONSUMES it — it
     // never re-derives which protocols carry a static requirement (that resolves through
     // imports/aliases/embeds, which is checker work).

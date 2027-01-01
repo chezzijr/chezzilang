@@ -10,7 +10,7 @@ fn checker_for(src: &str) -> Checker {
     let entry = t.write("main.chz", src);
     let graph = crate::resolver::build_graph(&entry).expect("resolve");
     let mut c = Checker::new();
-    c.run_graph_pass(&graph, false);
+    c.run_graph_pass(&graph);
     assert!(c.errors.is_empty(), "graph check errored: {:?}", c.errors);
     c
 }

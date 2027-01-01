@@ -72,7 +72,7 @@ impl Checker {
         let mut transient: Vec<String> = Vec::new();
         // Saved `self.structs` / `self.bare_types` entries so PASS 1's transient overwrites leave NO
         // residue.
-        let mut saved_structs: Vec<(String, Option<StructInfo>)> = Vec::new();
+        let mut saved_structs: Vec<(String, Option<Rc<StructInfo>>)> = Vec::new();
         let mut saved_bare: Vec<(String, Option<String>)> = Vec::new();
         for s in &ast.stmts {
             if let StmtKind::NativeStruct {
@@ -97,7 +97,7 @@ impl Checker {
                     .collect();
                 self.exit_type_params(saved);
                 self.note_field_widths(name, &harvested_fields);
-                let info = StructInfo {
+                let info = Rc::new(StructInfo {
                     type_params: self.resolve_bounds(type_params, *span),
                     fields: harvested_fields,
                     // Methods are harvested in PASS 1b below (after every native struct name is
@@ -112,7 +112,7 @@ impl Checker {
                     listed,
                     module_idx: self.graph_module_idx,
                     private_methods: Default::default(),
-                };
+                });
                 sig.struct_defs.insert(name.clone(), info.clone());
                 sig.types.insert(name.clone());
                 // The native branch's entry `begin_module` cleared `self.structs` and re-seeded the stdlib
@@ -231,7 +231,7 @@ impl Checker {
                 }
                 self.exit_type_params(saved);
                 if let Some(info) = sig.struct_defs.get_mut(name) {
-                    info.methods = table;
+                    Rc::make_mut(info).methods = table;
                 }
             }
         }
@@ -434,7 +434,7 @@ impl Checker {
     pub(super) fn harvest_native_struct_tables(
         &mut self,
         stmts: &[crate::ast::Stmt],
-    ) -> Vec<(String, StructInfo)> {
+    ) -> Vec<(String, Rc<StructInfo>)> {
         let mut out = Vec::new();
         for s in stmts {
             if let StmtKind::NativeStruct {
@@ -475,7 +475,7 @@ impl Checker {
                 let slots = self.decl_slots(bodied_methods, &listed);
                 out.push((
                     name.clone(),
-                    StructInfo {
+                    Rc::new(StructInfo {
                         type_params: self.resolve_bounds(type_params, s.span),
                         fields,
                         methods: table,
@@ -487,7 +487,7 @@ impl Checker {
                         listed,
                         module_idx: self.graph_module_idx,
                         private_methods: Default::default(),
-                    },
+                    }),
                 ));
             }
         }
@@ -527,7 +527,7 @@ impl Checker {
                     name: name.clone(),
                     type_params,
                     variants,
-                    methods: HashMap::new(),
+                    methods: Default::default(),
                 });
             }
         }
@@ -561,6 +561,7 @@ impl Checker {
                 .iter()
                 .map(|m| (m.name.clone(), self.fn_sig(m, m.name_span, Some(&owner))))
                 .collect();
+            let methods = Rc::new(methods);
             self.exit_type_params(saved);
             self.enum_methods.insert(name.clone(), methods.clone());
             if let Some(seed) = self

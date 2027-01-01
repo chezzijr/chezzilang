@@ -2642,7 +2642,7 @@ fn constant_int_overflow_scan_is_linear() {
         let module = parser::parse(tokens).expect("parse should succeed");
         crate::on_frontend_stack_scoped(move || {
             let mut c = Checker::new();
-            c.run_graph_pass(&crate::resolver::standalone_graph(&module.stmts), false);
+            c.run_graph_pass(&crate::resolver::standalone_graph(&module.stmts));
             c.const_scan_visits
         })
     }

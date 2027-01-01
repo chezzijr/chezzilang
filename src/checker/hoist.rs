@@ -348,7 +348,7 @@ impl Checker {
                     let rtps = self.resolve_bounds(type_params, s.span);
                     self.structs.insert(
                         key,
-                        StructInfo {
+                        Rc::new(StructInfo {
                             // TICKET-027 + TICKET-202: each stored bound is keyed and its args
                             // resolved in the declaring scope.
                             type_params: rtps,
@@ -364,7 +364,7 @@ impl Checker {
                             listed,
                             module_idx: self.graph_module_idx,
                             private_methods: Default::default(),
-                        },
+                        }),
                     );
                 }
                 StmtKind::Enum {
@@ -466,7 +466,7 @@ impl Checker {
                     // TICKET-027 + TICKET-202: keyed bounds, args resolved in the declaring scope.
                     let rtps = self.resolve_bounds(type_params, s.span);
                     self.enum_type_params.insert(key.clone(), rtps);
-                    self.enum_methods.insert(key.clone(), method_sigs);
+                    self.enum_methods.insert(key.clone(), Rc::new(method_sigs));
                     self.enum_overloads.insert(key, overloads);
                 }
                 StmtKind::Extern { fns, .. } => {
@@ -569,23 +569,20 @@ impl Checker {
                         // scope `resolve_type` used to accept it). Both backends consume this instead
                         // of re-resolving alias names themselves — closing every spelling at once.
                         // Keyed by `(graph module index, fn name)`, the index both backends derive.
-                        // Only built when `resolve_extern_signatures` drives the pass.
-                        if let Some(midx) = self.extern_module_idx {
-                            let cparams: Vec<Option<CType>> = ef
-                                .params
-                                .iter()
-                                .map(|p| p.ty.as_ref().and_then(|t| self.resolve_ctype(t)))
-                                .collect();
-                            let cret = ef.ret.as_ref().and_then(|t| self.resolve_ctype(t));
-                            self.extern_sigs.insert(
-                                (midx, ef.name.clone()),
-                                ExternCSig {
-                                    params: cparams,
-                                    ret: cret,
-                                    c_variadic: ef.c_variadic,
-                                },
-                            );
-                        }
+                        let cparams: Vec<Option<CType>> = ef
+                            .params
+                            .iter()
+                            .map(|p| p.ty.as_ref().and_then(|t| self.resolve_ctype(t)))
+                            .collect();
+                        let cret = ef.ret.as_ref().and_then(|t| self.resolve_ctype(t));
+                        self.extern_sigs.insert(
+                            (self.graph_module_idx, ef.name.clone()),
+                            ExternCSig {
+                                params: cparams,
+                                ret: cret,
+                                c_variadic: ef.c_variadic,
+                            },
+                        );
                         self.in_extern_sig = false;
                     }
                 }
@@ -875,11 +872,11 @@ impl Checker {
                 let slot = if is_struct {
                     self.structs
                         .get_mut(&key)
-                        .and_then(|s| s.methods.get_mut(&m.name))
+                        .and_then(|s| Rc::make_mut(s).methods.get_mut(&m.name))
                 } else {
                     self.enum_methods
                         .get_mut(&key)
-                        .and_then(|ms| ms.get_mut(&m.name))
+                        .and_then(|ms| Rc::make_mut(ms).get_mut(&m.name))
                 };
                 if let Some(sig) = slot {
                     sig.witness_params = w;
@@ -1059,11 +1056,14 @@ impl Checker {
             let Some(info) = self.structs.get(&key) else {
                 return;
             };
-            (info.listed.clone(), info.methods.clone())
+            (info.listed.clone(), HashMap::clone(&info.methods))
         } else {
             (
                 self.enum_listed.get(&key).cloned().unwrap_or_default(),
-                self.enum_methods.get(&key).cloned().unwrap_or_default(),
+                self.enum_methods
+                    .get(&key)
+                    .map(|m| HashMap::clone(m))
+                    .unwrap_or_default(),
             )
         };
         // The compiler's default-inheritance source: the RESOLVED protocol keys this type lists,
@@ -1186,11 +1186,13 @@ impl Checker {
                     methods.insert(method.name().to_string(), sig.clone());
                     if is_struct {
                         if let Some(info) = self.structs.get_mut(&key) {
-                            info.methods.insert(method.name().to_string(), sig);
+                            Rc::make_mut(info)
+                                .methods
+                                .insert(method.name().to_string(), sig);
                         }
                     } else {
                         let ms = self.enum_methods.entry(key.clone()).or_default();
-                        ms.insert(method.name().to_string(), sig);
+                        Rc::make_mut(ms).insert(method.name().to_string(), sig);
                     }
                 }
                 if ok {
@@ -1298,7 +1300,10 @@ impl Checker {
     /// protocol's names on one path and by the type's on the other.
     fn record_default_overrides(&mut self, s: &Stmt, key: &str, ty: &Ty) {
         let (listed, methods) = if matches!(ty, Ty::Enum(..)) {
-            (self.enum_listed.get(key), self.enum_methods.get(key))
+            (
+                self.enum_listed.get(key),
+                self.enum_methods.get(key).map(Rc::as_ref),
+            )
         } else {
             let info = self.structs.get(key);
             (info.map(|i| &i.listed), info.map(|i| &i.methods))

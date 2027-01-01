@@ -69,7 +69,7 @@ spread is under 10% of the median, but for `poly_method` and `small_fn` with the
 | `live_list` | garbage beside a live 400k list | 64 | 197 | 111 | 0.58 |
 | `virtual_obj` | an option, struct or tuple read at once | 236 | 2751 | 967 | 0.24 |
 | `option_fn` | small functions that return `T?` | 278 | 2492 | 727 | 0.38 |
-| `empty` | startup | 21 | 21 | 17 | 1.24 |
+| `empty` | startup (2027-01-01, load 4) | 6 | 6 | 14 | 0.43 |
 | `closure` | build and call a closure per step | 2765 | 2834 | | |
 | `hof` | `map`, `filter`, `fold` | 290 | 762 | | |
 | `hof_nursery` | the same in a `parallel` block | 307 | 779 | | |

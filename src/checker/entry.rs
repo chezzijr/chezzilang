@@ -40,7 +40,7 @@ pub fn check_counting_fn_body_checks(
 pub fn check_graph_counting_fn_bodies(graph: &ModuleGraph) -> usize {
     crate::on_frontend_stack_scoped(move || {
         let mut c = Checker::new();
-        c.run_graph_pass(graph, false);
+        c.run_graph_pass(graph);
         c.fn_body_checks
     })
 }
@@ -80,7 +80,7 @@ pub fn check_diags_no_memo(
 #[cfg(any(test, feature = "test-api"))]
 pub(super) fn prelude_checker() -> Checker {
     let mut c = Checker::new();
-    c.run_graph_pass(&crate::resolver::standalone_graph(&[]), false);
+    c.run_graph_pass(&crate::resolver::standalone_graph(&[]));
     c
 }
 
@@ -128,7 +128,7 @@ pub fn check_diags_with(
         let mut c = Checker::new();
         c.memo_enabled = memo_enabled;
         // The graph pass over the one-module graph: a lone module is set up as any graph module is.
-        c.run_graph_pass(&crate::resolver::standalone_graph(&module.stmts), false);
+        c.run_graph_pass(&crate::resolver::standalone_graph(&module.stmts));
         let (res, warnings) = c.finish_diags();
         (
             res,
@@ -175,11 +175,38 @@ pub fn check_graph_diags(
     graph: &ModuleGraph,
     entry_fn: Option<&str>,
 ) -> (Result<(), Vec<CheckError>>, Vec<CheckError>) {
+    let (tables, warnings) = check_for_compile(graph, entry_fn);
+    (tables.map(drop), warnings)
+}
+
+/// [`check_graph_diags`] for a caller that compiles the program next: a program without an error also
+/// gives the tables that `compiler::compile_graph_with` reads, so the graph is checked one time.
+pub fn check_for_compile(
+    graph: &ModuleGraph,
+    entry_fn: Option<&str>,
+) -> (Result<CompileTables, Vec<CheckError>>, Vec<CheckError>) {
+    let (tables, res, warnings) = checker_pass(graph, entry_fn, true);
+    (res.map(|()| tables), warnings)
+}
+
+/// The one checker pass over `graph`: its tables, its errors and its warnings. The tables of a program
+/// with an error are not complete.
+///
+/// Runs on [`crate::on_frontend_stack_scoped`]'s dedicated stack: `compiler::compile_graph` calls it from
+/// inside the VM's own `VM_STACK_BYTES` thread (384 MiB), and the `Eq` walk needs the 1 GiB floor that
+/// `EQ_BOUNDS_MAX_IN_PROGRESS` in `checker::eq` is sized for (W7-55 Important-3 follow-up).
+fn checker_pass(
+    graph: &ModuleGraph,
+    entry_fn: Option<&str>,
+    memo_enabled: bool,
+) -> (CompileTables, Result<(), Vec<CheckError>>, Vec<CheckError>) {
     crate::on_frontend_stack_scoped(move || {
         let mut c = Checker::new();
         c.entry_fn = entry_fn.map(str::to_string);
-        c.run_graph_pass(graph, false);
-        c.finish_diags()
+        c.memo_enabled = memo_enabled;
+        c.run_graph_pass(graph);
+        let (res, warnings) = c.finish_diags();
+        (c.take_compile_tables(), res, warnings)
     })
 }
 
@@ -224,7 +251,7 @@ pub fn hover_type(graph: &ModuleGraph, line: u32, col: u32) -> Option<HoverHit> 
         let mut c = Checker::new();
         c.hover_probe = Some((line, col));
         c.hover_entry = Some(graph.entry.clone());
-        c.run_graph_pass(graph, false);
+        c.run_graph_pass(graph);
         // Return the probe hit even when the program has errors: an unrelated error elsewhere in
         // the file must not silence hover on a correct symbol. A symbol that IS the error still
         // has a type where inference got one (`?` otherwise), which is what the cursor shows.
@@ -258,7 +285,7 @@ pub fn definition(graph: &ModuleGraph, line: u32, col: u32) -> Option<Span> {
         let mut c = Checker::new();
         c.definition_probe = Some((line, col));
         c.definition_entry = Some(graph.entry.clone());
-        c.run_graph_pass(graph, false);
+        c.run_graph_pass(graph);
         let hit = c.definition_result.take()?;
         resolve_definition(graph, hit)
     })
@@ -529,7 +556,7 @@ pub fn members_at(graph: &ModuleGraph) -> Option<Vec<Member>> {
     crate::on_frontend_stack_scoped(move || {
         let mut c = Checker::new();
         c.placeholder_probe = true;
-        c.run_graph_pass(graph, false);
+        c.run_graph_pass(graph);
         c.members_result.into_inner()
     })
 }
@@ -565,7 +592,7 @@ pub fn names_at(graph: &ModuleGraph) -> Option<NameList> {
     crate::on_frontend_stack_scoped(move || {
         let mut c = Checker::new();
         c.placeholder_probe = true;
-        c.run_graph_pass(graph, false);
+        c.run_graph_pass(graph);
         let labels = c.labels_result.into_inner();
         let list = c.names_result.into_inner();
         if labels.is_none() && list.is_none() {
@@ -601,7 +628,7 @@ pub struct Export {
 pub fn exports_at(graph: &ModuleGraph) -> Vec<Export> {
     crate::on_frontend_stack_scoped(move || {
         let mut c = Checker::new();
-        c.run_graph_pass(graph, false);
+        c.run_graph_pass(graph);
         let entry = graph.modules.iter().find(|m| m.id == graph.entry);
         entry
             .iter()
@@ -653,7 +680,7 @@ pub fn inlay_hints(graph: &ModuleGraph) -> Vec<ParamHint> {
         let mut c = Checker::new();
         c.inlay_probe = true;
         c.inlay_entry = Some(graph.entry.clone());
-        c.run_graph_pass(graph, false);
+        c.run_graph_pass(graph);
         let mut hits = std::mem::take(&mut c.inlay_result);
         hits.sort_by_key(|h| (h.line, h.col));
         hits.dedup_by_key(|h| (h.line, h.col));
@@ -683,7 +710,7 @@ pub fn references(graph: &ModuleGraph, line: u32, col: u32) -> Option<References
         c.definition_probe = Some((line, col));
         c.definition_entry = Some(graph.entry.clone());
         c.refs_probe = true;
-        c.run_graph_pass(graph, false);
+        c.run_graph_pass(graph);
         // The cursor may sit ON a declaration: no value path exists there, so the definition probe
         // has no hit. The pass recorded every declaration name token it hoisted (or bound) for
         // exactly this case; its identity is its own span.
@@ -720,51 +747,19 @@ pub fn references(graph: &ModuleGraph, line: u32, col: u32) -> Option<References
     })
 }
 
-/// FFI ROOT FIX (fix4): resolve the fully-resolved, width-bearing C signature of every `extern` fn
-/// in the graph, each in its DEFINING module's import/alias scope — the SINGLE resolver both backends
-/// consume so every alias spelling (local chain, named-import hop, qualified hop, mixed) resolves
-/// collision-proof by construction. Runs the SAME module-scoped pass as [`check_graph`] (deps-first,
-/// `begin_module` / `bind_import` / `module_sigs`) but harvests the extern table and ignores type
-/// errors (the error gate is `check_graph`, run separately by the CLI). The returned table is keyed
-/// by `(graph module index, fn name)`.
-///
-/// Runs on [`crate::on_frontend_stack_scoped`]'s dedicated stack — see that fn's doc comment, and
-/// `EQ_BOUNDS_MAX_IN_PROGRESS`'s doc in `checker::eq` for why this one matters: `chezzi run`/
-/// `chezzi test` call this from `compiler::compile_graph`, itself called from INSIDE the VM's own
-/// `VM_STACK_BYTES` thread (384 MiB) — a smaller stack than the checker's other two entry points get,
-/// so the `Eq` walk this pass runs (`run_graph_pass`) needs the same 1 GiB floor they do (W7-55
-/// Important-3 follow-up).
+/// FFI ROOT FIX (fix4): the fully-resolved, width-bearing C signature of every `extern` fn in the
+/// graph, each resolved in its DEFINING module's import/alias scope, so every alias spelling (local
+/// chain, named-import hop, qualified hop, mixed) resolves collision-proof by construction. Keyed by
+/// `(graph module index, fn name)`. The first half of [`resolve_compile_tables`].
 pub fn resolve_extern_signatures(graph: &ModuleGraph) -> ExternTable {
-    crate::on_frontend_stack_scoped(move || {
-        let mut c = Checker::new();
-        c.run_graph_pass(graph, true);
-        std::mem::take(&mut c.extern_sigs)
-    })
+    resolve_compile_tables(graph).0
 }
 
-/// Swift-style keyword arguments through a function VALUE: resolve every value call that carries
-/// labels (`g(name="Bob")`) into a positional slot PERMUTATION, keyed `(graph module index, call
-/// span)`. Runs the SAME deps-first checking pass as [`check_graph`] (full inference — the callee's
-/// labelled `Ty::Func` must be known), but harvests the keyword table and ignores type errors (the
-/// error gate is `check_graph`, run separately). Both backends consume the returned table to lower a
-/// value+keyword call to a plain positional `Op::Call`, so the runtime ABI stays positional.
+/// The [`CallTables`] of `graph`: how the type-blind compiler lowers each call, `?.` carrier, hook and
+/// conversion. The second half of [`resolve_compile_tables`].
 ///
-/// M24 rides the SAME pass and the SAME `harvest_keywords` licence (one extra deps-first check, not
-/// two): the [`WitnessTable`] the static-witness lowering consumes comes back alongside.
-///
-/// W7-43 rides it too, as the third element: the [`CarrierTable`] telling the compiler which
-/// lowering each `?.` carrier takes. Unlike the other two it is recorded UNCONDITIONALLY (not gated
-/// on `harvest_keywords`) — a gate would be a second way for this pass and [`check_graph`] to
-/// disagree about the same program.
-/// TICKET-250 rides it as the last two elements: the [`HookTable`] and the [`HookCallTable`]. A
-/// `.eq(x)` call typed through the `Eq` requirement is a `Hook::Eq` entry of the second, and the
-/// compiler lowers it to `==`.
-/// W7-49 rides it as the last element: the key CONFLICTS this pass refused to overwrite. This pass
-/// discards its type errors, so a conflict cannot travel as one — the compiler turns the first into a
-/// hard `CompileError`. See [`record_call_table_entry`].
-/// Runs on [`crate::on_frontend_stack_scoped`]'s dedicated stack — same reason as
-/// [`resolve_extern_signatures`]: this is the other checker pass `compiler::compile_graph` runs from
-/// inside the VM's 384 MiB thread (W7-55 Important-3 follow-up).
+/// W7-49: one of them holds the key CONFLICTS the pass refused to overwrite. They are no type errors: the
+/// compiler turns the first into a hard `CompileError`. See [`record_call_table_entry`].
 pub fn resolve_call_tables(graph: &ModuleGraph) -> CallTables {
     resolve_call_tables_with(graph, true)
 }
@@ -772,44 +767,37 @@ pub fn resolve_call_tables(graph: &ModuleGraph) -> CallTables {
 /// [`resolve_call_tables`] with the nested-fn return memo (`Checker::ret_memo`) switchable, so a test
 /// can run the SAME graph both ways. Production always passes `true`.
 pub(super) fn resolve_call_tables_with(graph: &ModuleGraph, memo_enabled: bool) -> CallTables {
-    compile_tables_pass(graph, memo_enabled, false).1
+    checker_pass(graph, None, memo_enabled).0.1
 }
 
-/// TICKET-255 — the one checker pass `compile_graph` runs: the extern C signatures and every call table
-/// together, where the compiler once ran two passes over the same graph. Production always passes
-/// `true` for both flags through this entry.
-pub fn resolve_compile_tables(graph: &ModuleGraph) -> (ExternTable, CallTables) {
-    compile_tables_pass(graph, true, true)
+/// The tables of a graph that the caller did not check now (a program from `chezzi build`, a macro
+/// runner after `run_reduce`): a [`checker_pass`] whose errors are dropped. A caller that checks and then
+/// compiles uses [`check_for_compile`].
+pub fn resolve_compile_tables(graph: &ModuleGraph) -> CompileTables {
+    checker_pass(graph, None, true).0
 }
 
-pub(super) fn compile_tables_pass(
-    graph: &ModuleGraph,
-    memo_enabled: bool,
-    harvest_externs: bool,
-) -> (ExternTable, CallTables) {
-    crate::on_frontend_stack_scoped(move || {
-        let mut c = Checker::new();
-        c.memo_enabled = memo_enabled;
-        c.harvest_keywords = true;
-        c.run_graph_pass(graph, harvest_externs);
-        let externs = std::mem::take(&mut c.extern_sigs);
+impl Checker {
+    /// Take out what the compiler reads of the finished pass.
+    fn take_compile_tables(&mut self) -> CompileTables {
+        let externs = std::mem::take(&mut self.extern_sigs);
         let tables = (
-            std::mem::take(&mut c.call_plans),
-            std::mem::take(&mut c.witnesses),
-            std::mem::take(&mut c.carriers),
-            std::mem::take(&mut c.sum_seeds),
-            std::mem::take(&mut c.ret_coerce),
-            std::mem::take(&mut c.table_conflicts),
-            std::mem::take(&mut c.resolutions),
-            std::mem::take(&mut c.fall_off),
-            std::mem::take(&mut c.wraps),
-            std::mem::take(&mut c.hook_table),
-            std::mem::take(&mut c.hook_calls),
-            std::mem::take(&mut c.field_widths),
-            std::mem::take(&mut c.listed_protocols),
-            std::mem::take(&mut c.default_overrides),
-            std::mem::take(&mut c.derived),
+            std::mem::take(&mut self.call_plans),
+            std::mem::take(&mut self.witnesses),
+            std::mem::take(&mut self.carriers),
+            std::mem::take(&mut self.sum_seeds),
+            std::mem::take(&mut self.ret_coerce),
+            std::mem::take(&mut self.table_conflicts),
+            std::mem::take(&mut self.resolutions),
+            std::mem::take(&mut self.fall_off),
+            std::mem::take(&mut self.wraps),
+            std::mem::take(&mut self.hook_table),
+            std::mem::take(&mut self.hook_calls),
+            std::mem::take(&mut self.field_widths),
+            std::mem::take(&mut self.listed_protocols),
+            std::mem::take(&mut self.default_overrides),
+            std::mem::take(&mut self.derived),
         );
         (externs, tables)
-    })
+    }
 }

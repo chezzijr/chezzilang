@@ -143,12 +143,8 @@ impl Checker {
         w.ret
     }
 
-    /// Record the witness slot a `T.m(args)` call reads, for the compiler's `CallStaticDyn` (the
-    /// harvest pass only, as every [`WitnessTable`] half).
+    /// Record the witness slot a `T.m(args)` call reads, for the compiler's `CallStaticDyn`.
     fn record_witness_static(&mut self, tag: &str, key_span: Span, span: Span) {
-        if !self.harvest_keywords {
-            return;
-        }
         crate::checker::record_call_table_entry(
             &mut self.witnesses.statics,
             &mut self.table_conflicts,
@@ -349,21 +345,19 @@ impl Checker {
                 }
             }
         }
-        if self.harvest_keywords {
-            crate::checker::record_call_table_entry(
-                &mut self.witnesses.calls,
-                &mut self.table_conflicts,
-                crate::checker::witness_key(
-                    self.graph_module_idx,
-                    self.kw_frag_ctx,
-                    self.kw_frag_ord,
-                    key_span,
-                ),
-                srcs,
-                "static-witness",
-                span,
-            );
-        }
+        crate::checker::record_call_table_entry(
+            &mut self.witnesses.calls,
+            &mut self.table_conflicts,
+            crate::checker::witness_key(
+                self.graph_module_idx,
+                self.kw_frag_ctx,
+                self.kw_frag_ord,
+                key_span,
+            ),
+            srcs,
+            "static-witness",
+            span,
+        );
     }
 
     /// PROBE for a result-only type parameter that another parameter's protocol bound needs, and

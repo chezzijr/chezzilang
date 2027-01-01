@@ -534,8 +534,6 @@ fn d3_element_int_rejected_at_every_argument_and_return_sink() {
         "struct S {\n    fn m(self, xs: List[float]) {\n        print(xs)\n    }\n}\nfn main() {\n    S().m([1, 2])\n}\n",
         "write 1.0",
     );
-    // keyword calls only desugar under the harvest pass (`harvest_keywords`), which `check_graph`
-    // runs and the bare `check()` `ok()` helper does not — use `entry_rejects`.
     entry_rejects(
         "fn f(xs: List[float], n: int) {\n    print(xs, n)\n}\nfn main() {\n    f(n = 1, xs = [1, 2])\n}\n",
         "write 1.0",

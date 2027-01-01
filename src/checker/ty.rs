@@ -1504,7 +1504,7 @@ pub enum ArgFill {
 
 /// The argument slot plan of every call that `Checker::bind_call` bound, keyed `(graph module
 /// index, call NodeId)` like [`ResolutionTable`]. A trailing run of callee-filled slots is absent
-/// from the plan: the callee's prologue fills it. Written in every main walk: the error-gate pass
+/// from the plan: the callee's prologue fills it. Written in every main walk: the checker
 /// reads it too (layer A's `bound_slots`, TICKET-189).
 pub type CallPlanTable = HashMap<(usize, u32), Vec<ArgFill>>;
 

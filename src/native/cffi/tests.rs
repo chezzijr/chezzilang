@@ -649,7 +649,7 @@ fn struct_return_div_roundtrips() {
     let div_t = CType::Struct {
         name: "DivT".to_string(),
         field_names: vec!["quot".to_string(), "rem".to_string()],
-        fields: vec![CType::Int32, CType::Int32],
+        fields: vec![CType::Int32, CType::Int32].into(),
     };
     let f = Cffi::new(
         "libc.so.6",
@@ -783,7 +783,7 @@ fn vararg_promotion_table_matches_c_default_promotions() {
     let st = CType::Struct {
         name: "S".into(),
         field_names: vec!["a".into()],
-        fields: vec![CType::Int],
+        fields: vec![CType::Int].into(),
     };
     let cb = CType::Callback {
         params: vec![],
@@ -824,7 +824,7 @@ fn nested_struct_offsets_are_parent_plus_inner() {
     let st = |name: &str, names: &[&str], fields: Vec<CType>| CType::Struct {
         name: name.into(),
         field_names: names.iter().map(|n| n.to_string()).collect(),
-        fields,
+        fields: fields.into(),
     };
     let inn = st("In", &["a", "b"], vec![CType::Int32, CType::Int32]);
     let out = st("Out", &["i", "c"], vec![inn, CType::Int32]);

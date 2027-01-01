@@ -55,23 +55,23 @@ Plans live in `~/.claude/plans/<name>/plan.md`, outside the repo.
 1. **Stdin as an `Fd`** (no plan yet), then `std.io`'s own functions. `File`, the sockets and `Child` are Chezzi code
    over `Fd` since 2026-12-27, and `std.ffi` waits for the fd of a C library since 2026-12-28. The rest of `std._fd`
    stays internal (owner, 2026-12-28). The order of all moves: [`runtime-interface.md`](docs/design/runtime-interface.md) §5.
-2. **Startup cost of std imports** (no plan yet). Every struct and protocol default of an imported native std module
-   is checked and compiled, used or not: the skip rule (`resolver::unreached_std_fns`) covers functions of plain
-   std modules only. Instructions of `print(1)` with one import (`perf stat -e instructions:u`, release build):
+2. **Startup cost of std imports.** Since 2027-01-01 `run` and `test` type-check a program once, and the modules share
+   the builtin type tables. Instructions of `print(1)` with one import (`perf stat -e instructions:u`, release build):
 
-   | import | 2026-12-28 | 2027-01-01 |
+   | import | before | 2027-01-01 |
    |---|---:|---:|
-   | none | 45 M | 23 M |
-   | `std.io` | 118 M | 100 M |
-   | `std.log` | - | 132 M |
-   | `std.process` | 176 M | 162 M |
-   | `std.net` | - | 192 M |
-   | `std.request` | 233 M | 229 M |
-   | `std.http` | 266 M | 328 M |
+   | none | 23 M | 15 M |
+   | `std.io` | 100 M | 50 M |
+   | `std.log` | 132 M | 66 M |
+   | `std.process` | 162 M | 78 M |
+   | `std.net` | 192 M | 87 M |
+   | `std.request` | 230 M | 105 M |
+   | `std.http` | 329 M | 145 M |
 
-   `run` type-checks the program twice (`compile_tables_pass`, `src/checker/entry.rs`).
-   First step: let the rule cover structs, protocol defaults and native std modules. After that: cache the
-   check and the compile of std (parsing is already done at build time, `crates/chezzi-native/build.rs`).
+   Next lever: cache the check and the compile of std (parsing is already done at build time,
+   `crates/chezzi-native/build.rs`). Every struct and protocol default of an imported native std module is still checked
+   and compiled, used or not (`resolver::unreached_std_fns` covers functions of plain std modules only), but that is
+   at most about 8 of the 44 ms that one check of `std.http` took before.
 3. **Byte streams, the next parts** ([the standard](docs/contributing/code-conventions.md#the-binary-carrier-standard)): gzip and hash streams, CSV
    rows, tar. HTTP bodies are streams since 2026-12-28 (`request.stream`). Known limits of part 1:
    - `io.read_line()` hands its worker over on each call, 70 us at 28 workers. `io.stdin().lines()` takes a line that is

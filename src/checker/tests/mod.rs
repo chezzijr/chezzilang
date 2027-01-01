@@ -343,7 +343,7 @@ fn prelude_container_checker() -> Checker {
     let entry = t.write("main.chz", "fn main(): print(1)\n");
     let graph = crate::resolver::build_graph(&entry).expect("resolve");
     let mut c = Checker::new();
-    c.run_graph_pass(&graph, false);
+    c.run_graph_pass(&graph);
     assert!(c.errors.is_empty(), "graph check errored: {:?}", c.errors);
     assert!(
         c.container_seeds.contains_key("List")
@@ -373,7 +373,7 @@ fn native_module_sig_via_graph(module: &str) -> ModuleSig {
     );
     let graph = crate::resolver::build_graph(&entry).expect("resolve");
     let mut c = Checker::new();
-    c.run_graph_pass(&graph, false);
+    c.run_graph_pass(&graph);
     assert!(c.errors.is_empty(), "graph check errored: {:?}", c.errors);
     let id = graph
         .modules
@@ -401,7 +401,7 @@ fn eq_obligations_for(src: &str) -> (Vec<CheckError>, u64) {
     crate::on_frontend_stack_scoped(move || {
         Checker::reset_eq_obligation_entries();
         let mut c = Checker::new();
-        c.run_graph_pass(&graph, false);
+        c.run_graph_pass(&graph);
         (c.errors, Checker::eq_obligation_entries())
     })
 }

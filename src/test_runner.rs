@@ -1036,7 +1036,7 @@ fn run_file(
         captured_out: Vec::new(),
         captured_err: Vec::new(),
     })?;
-    let (res, warns) = crate::checker::check_graph_diags(&graph, None);
+    let (res, warns) = crate::checker::check_for_compile(&graph, None);
     // The key is the declaring module's path + span + message, not `Span::file` — that id is a
     // per-graph sequence and so differs between two files' graphs — and not the rendered line alone,
     // since two entry modules can collide on line/col/message.
@@ -1045,25 +1045,23 @@ fn run_file(
         let module = path.map(|p| p.display().to_string()).unwrap_or_default();
         warnings.push((format!("{module}|{w}"), w.render(path)));
     }
-    if let Err(errs) = res {
+    let tables = res.map_err(|errs| {
         // Surface the first type error (matches `chezzi check`'s headline).
         let first = errs
             .first()
             .map(|e| file_error_from_check(e, graph_path(&graph, e.span.file)));
-        return Err(first
-            .unwrap_or(FileError {
-                rendered: "type error".into(),
-                message: "type error".into(),
-                file: None,
-                line: None,
-                col: None,
-                help: None,
-                captured_out: Vec::new(),
-                captured_err: Vec::new(),
-            })
-            .into());
-    }
-    let program = crate::compiler::compile_graph(&graph).map_err(|e| {
+        first.unwrap_or(FileError {
+            rendered: "type error".into(),
+            message: "type error".into(),
+            file: None,
+            line: None,
+            col: None,
+            help: None,
+            captured_out: Vec::new(),
+            captured_err: Vec::new(),
+        })
+    })?;
+    let program = crate::compiler::compile_graph_with(&graph, tables).map_err(|e| {
         let path = graph_path(&graph, e.span.file);
         FileError {
             rendered: e.message.clone(),

@@ -552,7 +552,7 @@ impl Checker {
                         if let Some(ms) = self
                             .structs
                             .get_mut(&key)
-                            .and_then(|s| s.methods.get_mut(&m.name))
+                            .and_then(|s| Rc::make_mut(s).methods.get_mut(&m.name))
                             && ms.ret != ret
                         {
                             ms.ret = ret;
@@ -589,7 +589,7 @@ impl Checker {
                         if let Some(ms) = self
                             .enum_methods
                             .get_mut(&key)
-                            .and_then(|ms| ms.get_mut(&m.name))
+                            .and_then(|ms| Rc::make_mut(ms).get_mut(&m.name))
                             && ms.ret != ret
                         {
                             ms.ret = ret;

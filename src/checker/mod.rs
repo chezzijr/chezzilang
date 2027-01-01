@@ -19,6 +19,7 @@ use crate::native::cffi::CType;
 use crate::resolver::ModuleGraph;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::rc::Rc;
 
 pub(crate) use crate::base::builtin::{Builtin, Lowering};
 pub(crate) use builtin_type::BuiltinType;
@@ -63,7 +64,7 @@ pub(super) struct NativeEnumSeed {
     /// `(variant, payload)` in declaration order.
     variants: Vec<(String, Vec<Ty>)>,
     /// Its bodied methods (`Option.unwrap`), filled by [`Checker::harvest_carrier_methods`].
-    methods: HashMap<String, FnSig>,
+    methods: Rc<HashMap<String, FnSig>>,
 }
 
 /// What the prelude gives every module (`Checker::harvest_native_enums`): its carrier enums and
@@ -775,7 +776,7 @@ struct ModuleSig {
     /// Resolved struct definitions this module declares (module-scoped types — D? feature). An
     /// importer injects these into its own per-module `structs`/`struct_names` so a `from`-imported
     /// or qualified-access struct resolves with the right field layout.
-    struct_defs: HashMap<String, StructInfo>,
+    struct_defs: HashMap<String, Rc<StructInfo>>,
     /// Resolved enum definitions this module declares: variant names (in order), generic type
     /// params, and each variant's payload `VariantInfo`.
     enum_defs: HashMap<String, EnumSigInfo>,
@@ -884,17 +885,20 @@ impl ModuleSig {
     fn seal_methods(&mut self) {
         let k = |n: &String| !is_module_private(n);
         for d in self.struct_defs.values_mut() {
-            for n in d.methods.keys().filter(|n| is_module_private(n)) {
-                d.private_methods.insert(n.clone());
+            // Shared with the tables of the modules: copied only for a struct that has a name to hide.
+            if d.methods.keys().chain(d.overloads.slots.keys()).all(k) {
+                continue;
             }
-            d.methods.retain(|n, _| k(n));
+            let d = Rc::make_mut(d);
+            let hidden = d.methods.extract_if(|n, _| is_module_private(n));
+            d.private_methods.extend(hidden.map(|(n, _)| n));
             d.overloads.slots.retain(|n, _| k(n));
         }
         for d in self.enum_defs.values_mut() {
-            for n in d.methods.keys().filter(|n| is_module_private(n)) {
-                d.private_methods.insert(n.clone());
+            if !d.methods.keys().all(k) {
+                let hidden = Rc::make_mut(&mut d.methods).extract_if(|n, _| is_module_private(n));
+                d.private_methods.extend(hidden.map(|(n, _)| n));
             }
-            d.methods.retain(|n, _| k(n));
             d.overloads.slots.retain(|n, _| k(n));
         }
     }
@@ -985,7 +989,7 @@ struct EnumSigInfo {
     variants: Vec<VariantInfo>,
     /// The enum's methods (`fn area(self) …`), name-keyed like `StructInfo.methods`. Ferried across
     /// the module boundary so an imported enum's methods resolve in the importer.
-    methods: HashMap<String, FnSig>,
+    methods: Rc<HashMap<String, FnSig>>,
     /// The enum's protocol-slot methods, as [`StructInfo`]'s `overloads`. Ferried with `methods`.
     overloads: from_overload::Overloads,
     /// The protocols the enum lists, as [`StructInfo`]'s `listed`. Ferried with `methods`.
@@ -1074,7 +1078,7 @@ struct Checker {
     /// recorded `Resolution`. Cleared per-module
     /// with `functions` (`begin_module`) and populated at the same-module fn-sig registration.
     local_fn_names: std::collections::HashSet<String>,
-    structs: HashMap<String, StructInfo>,
+    structs: HashMap<String, Rc<StructInfo>>,
     /// Structural protocols by name. Program-global (like structs). Pre-seeded with `Comparable`.
     protocols: HashMap<String, ProtocolInfo>,
     /// The std modules loaded in the graph, dotted (`std.cmp`), or `None` when no graph pass ran
@@ -1096,7 +1100,7 @@ struct Checker {
     enum_type_params: HashMap<String, Vec<TyParam>>,
     /// enum name (runtime key) → its methods (`fn area(self) …`), name-keyed exactly like
     /// `StructInfo.methods`. Resolves `enumval.method(args)` and protocol satisfaction for enums.
-    enum_methods: HashMap<String, HashMap<String, FnSig>>,
+    enum_methods: HashMap<String, Rc<HashMap<String, FnSig>>>,
     /// enum name (runtime key) → its overload sets, as [`StructInfo`]'s `overloads`.
     enum_overloads: HashMap<String, from_overload::Overloads>,
     /// Each enum's listed protocols by key, as [`StructInfo`]'s `listed`.
@@ -1261,13 +1265,11 @@ struct Checker {
     /// Per-module: cleared in `begin_module`.
     imported_alias_ctypes: HashMap<String, Option<CType>>,
     /// Extern-fn resolved C signatures harvested during checking, keyed by `(graph module index, fn
-    /// name)`. Only populated when [`resolve_extern_signatures`] drives the pass (the error-gate
-    /// `check_graph` leaves it empty). The current module's graph index is set per `check_module`.
+    /// name)`. See [`Self::graph_module_idx`].
     extern_sigs: ExternTable,
     /// AST field types of every user struct in the graph, keyed by IDENTITY KEY, gathered once for
     /// [`resolve_ctype`]: a by-value extern struct's `CType::Struct` is built from these (preserving
-    /// each field's real C width, which `StructInfo`'s `Ty` fields collapse to `Ty::Int`). Only
-    /// populated when [`resolve_extern_signatures`] drives the pass.
+    /// each field's real C width, which `StructInfo`'s `Ty` fields collapse to `Ty::Int`).
     struct_field_asts: HashMap<String, Vec<(String, Type)>>,
     /// The FULLY-RESOLVED, width-bearing by-value [`CType::Struct`] of every user struct in the graph,
     /// keyed by IDENTITY KEY, each computed ONCE in the struct's OWN DEFINING module's import/alias
@@ -1277,15 +1279,10 @@ struct Checker {
     /// int32`) keeps its true width — the importer's scope (where `Half` is invisible / colliding) is
     /// never consulted. `None` entry = a field is not a scalar leaf (non-marshallable; the marshal
     /// gate is the actual error). Populated deps-first, so a cross-module / qualified / nested struct
-    /// is always cached before an importer needs it. NOT cleared per-module (graph-wide). Only built
-    /// when [`resolve_extern_signatures`] drives the pass.
-    struct_ctypes: HashMap<String, Option<CType>>,
-    /// The CURRENT module's graph index (set in `check_module` when harvesting extern sigs), so each
-    /// extern fn's resolved C signature is keyed under the SAME index the backends derive. `None`
-    /// for a lone `check`.
-    extern_module_idx: Option<usize>,
+    /// is always cached before an importer needs it. NOT cleared per-module (graph-wide).
+    struct_ctypes: std::cell::RefCell<HashMap<String, Option<CType>>>,
     /// The argument slot plan of every call [`Self::bind_call`] bound, keyed `(module idx, call
-    /// NodeId)`. Recorded in every main walk (TICKET-189: the error-gate pass reads it through
+    /// NodeId)`. Recorded in every main walk (TICKET-189: the checker reads it through
     /// `bound_slots`) and consumed by the compiler's `compile_plan_args`. Produced by
     /// [`resolve_call_tables`].
     call_plans: CallPlanTable,
@@ -1300,19 +1297,11 @@ struct Checker {
     provider_edges: HashMap<String, (Vec<String>, Span)>,
     /// Graph module index by module file id, so an inline default fill names its declaring module.
     module_idx_of_file: HashMap<u32, usize>,
-    /// True only while [`resolve_call_tables`] drives the pass, licensing `infer_call` to record
-    /// into [`Self::witnesses`]. Off during the normal error-gate check
-    /// (which discards both tables).
-    harvest_keywords: bool,
     /// M24 — both halves of the static-witness contract (which fns need hidden witness params, and
-    /// what fills each witness at each call site). Recorded only while [`Self::harvest_keywords`] is
-    /// set; consumed verbatim by the compiler. See [`WitnessTable`].
+    /// what fills each witness at each call site). Consumed verbatim by the compiler. See [`WitnessTable`].
     witnesses: WitnessTable,
     /// W7-43 — which lowering each `?.` carrier takes, keyed by [`carrier_key`] and consumed
     /// verbatim by the compiler (which cannot re-derive it: the decision is the operand's TYPE).
-    /// Recorded UNCONDITIONALLY — not gated on [`Self::harvest_keywords`], because a gate is a
-    /// second way for the harvest pass and `check_graph` to disagree. Produced by
-    /// [`resolve_call_tables`].
     carriers: CarrierTable,
     /// TICKET-250 (D4) — `Some` while `hoist` runs: each deferred [`Obligation`] with the
     /// type-parameter scope it was asked in. `None` outside `hoist`: an obligation is discharged
@@ -1517,7 +1506,7 @@ struct Checker {
     /// (`child.kill()`) resolve with no import. Bare-name annotation stays import-gated: no
     /// `struct_names`/`bare_types` entry is added, and a handle name resolves to its RESERVED `Ty`
     /// (`Ty::Fd`) through `resolve_type`'s builtin arm.
-    native_struct_seeds: HashMap<String, StructInfo>,
+    native_struct_seeds: HashMap<String, Rc<StructInfo>>,
     /// Phase 5a-containers — the harvested `StructInfo` (method table) for each of the three RESERVED
     /// UNIVERSE container types (`List`/`Map`/`Set`), keyed by bare name, captured from the always-linked
     /// `std/prelude.chz`'s `native struct` decls the first time the prelude module is checked in the graph
@@ -1529,7 +1518,7 @@ struct Checker {
     /// syntax + turbofish ctor stay compiler-wired (`resolve_type`/`builtin_container_sig`). Unlike the
     /// import-gated seeds, these are UNIVERSE (always in scope) — no licensing set gates them. Empty until
     /// harvested.
-    container_seeds: HashMap<String, StructInfo>,
+    container_seeds: HashMap<String, Rc<StructInfo>>,
     /// The prelude's `native enum` decls, registered as ordinary enums in every module by
     /// `seed_carrier_enums`. Harvested before the prelude itself is checked.
     carrier_seeds: CarrierSeeds,

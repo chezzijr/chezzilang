@@ -152,7 +152,7 @@ impl Checker {
     /// read the method tables just harvested into `container_seeds`: the tables are lent to
     /// `structs` for the check and taken back, so no table is copied.
     fn check_prelude_native_bodies(&mut self, stmts: &[Stmt]) {
-        let lent: Vec<(String, Option<StructInfo>)> = std::mem::take(&mut self.container_seeds)
+        let lent: Vec<(String, Option<Rc<StructInfo>>)> = std::mem::take(&mut self.container_seeds)
             .into_iter()
             .map(|(name, info)| {
                 let prev = self.structs.insert(name.clone(), info);
@@ -171,11 +171,9 @@ impl Checker {
         }
     }
 
-    /// The shared deps-first module-checking pass behind both [`check_graph`] and
-    /// [`resolve_extern_signatures`]. When `harvest_externs` is set, gathers every struct's AST field
-    /// types up front and stamps each module's graph index so the extern loop records resolved C
-    /// signatures into `self.extern_sigs`.
-    pub(super) fn run_graph_pass(&mut self, graph: &ModuleGraph, harvest_externs: bool) {
+    /// The one deps-first module-checking pass. It records its diagnostics and every table the
+    /// compiler reads ([`CompileTables`]); each caller takes what it needs.
+    pub(super) fn run_graph_pass(&mut self, graph: &ModuleGraph) {
         let c = self;
         // The std modules the graph loads. A seeded std protocol's defaults exist only for these:
         // the compiler compiles a default from its declaring module (see `seed_std_protocols`).
@@ -216,32 +214,30 @@ impl Checker {
                 );
             }
         }
-        // FFI ROOT FIX (fix4): when harvesting extern signatures, gather every user struct's AST field
+        // FFI ROOT FIX (fix4): gather every user struct's AST field
         // types up front, keyed by IDENTITY KEY (`<module-key>::Name`, the SAME derivation), so
         // `resolve_ctype` can build a by-value extern struct's `CType::Struct` with each field's real C
         // width — even when the struct is declared after the extern block, or in another module.
-        if harvest_externs {
-            let mkeys = crate::resolver::module_keys(graph);
-            for (idx, lm) in graph.modules.iter().enumerate() {
-                if lm.native.is_some() {
-                    continue;
-                }
-                let is_std = lm.is_std();
-                for s in &lm.ast.stmts {
-                    if let StmtKind::Struct { name, fields, .. } = &s.kind {
-                        let key = if is_std {
-                            name.clone()
-                        } else {
-                            format!("{}::{name}", mkeys[idx])
-                        };
-                        c.struct_field_asts.insert(
-                            key,
-                            fields
-                                .iter()
-                                .map(|f| (f.name.clone(), f.ty.clone()))
-                                .collect(),
-                        );
-                    }
+        let mkeys = crate::resolver::module_keys(graph);
+        for (idx, lm) in graph.modules.iter().enumerate() {
+            if lm.native.is_some() {
+                continue;
+            }
+            let is_std = lm.is_std();
+            for s in &lm.ast.stmts {
+                if let StmtKind::Struct { name, fields, .. } = &s.kind {
+                    let key = if is_std {
+                        name.clone()
+                    } else {
+                        format!("{}::{name}", mkeys[idx])
+                    };
+                    c.struct_field_asts.insert(
+                        key,
+                        fields
+                            .iter()
+                            .map(|f| (f.name.clone(), f.ty.clone()))
+                            .collect(),
+                    );
                 }
             }
         }
@@ -425,11 +421,7 @@ impl Checker {
             // only through `T?` / `T!E`).
             c.current_module_is_stdlib = lm.is_std();
             c.begin_module(label);
-            // Stamp the current module's graph index so the extern loop keys its resolved C signatures
-            // the SAME way both backends look them up. `None` outside the harvesting pass.
-            c.extern_module_idx = if harvest_externs { Some(idx) } else { None };
-            // Maintained on every graph pass (cheap) so a recorded value+keyword call is keyed under
-            // the SAME module index the backends derive — mirrors the extern-sig keying.
+            // Every table this module records is keyed under the SAME module index the backends derive.
             c.graph_module_idx = idx;
             let mut sig = c.check_module(&lm.ast.stmts, Some(&lm.id), &lm.imports, &binds[idx]);
             // The builtin types this std module owns (`std.iter`'s `Iterator`): a qualified
@@ -753,7 +745,7 @@ pub(super) fn attach_native_module_metadata(name: &str, sig: &mut ModuleSig) {
         // seeded table; the dispatch arm substitutes the concrete element type).
         // TICKET-246: `Shared[T].read(f)` has the same shape, so both boxes take one retype.
         for owner in ["RwShared", "Shared"] {
-            let Some(rw) = sig.struct_defs.get_mut(owner) else {
+            let Some(rw) = sig.struct_defs.get_mut(owner).map(Rc::make_mut) else {
                 continue;
             };
             let t = rw

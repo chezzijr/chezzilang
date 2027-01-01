@@ -1,6 +1,7 @@
 //! run: the CLI's run drivers — resolve and compile with the front end, then run on the VM. They sit
 //! above both layers, so the VM does not depend on the checker or the compiler.
 
+use crate::checker::CompileTables;
 use crate::native::HostConfig;
 use crate::resolver::ModuleGraph;
 use crate::vm::{RunOutput, RunOutputRaw, on_vm_stack, run_built, to_str_output};
@@ -48,15 +49,21 @@ pub fn run_file_bytes(
 /// TICKET-255 — run a graph the CLI already built and checked. `chezzi run` builds the graph one time
 /// for its pre-run check and hands it here, so the prelude and every import parse once. The entry
 /// source the CLI read from a one-shot fd (a pipe, `/dev/stdin`) is already inside the graph.
+/// `tables` are those of that check ([`crate::checker::check_for_compile`]); `None` for a graph that this
+/// process did not check (a built program): `compile_graph` then runs the pass itself.
 pub fn run_graph_with_entry(
     graph: ModuleGraph,
+    tables: Option<CompileTables>,
     cfg: HostConfig,
     entry_fn: Option<&str>,
 ) -> RunOutput {
     let entry_fn = entry_fn.map(str::to_string);
     to_str_output(on_vm_stack(move || {
         run_built(
-            || crate::compiler::compile_graph(&graph),
+            || match tables {
+                Some(tables) => crate::compiler::compile_graph_with(&graph, tables),
+                None => crate::compiler::compile_graph(&graph),
+            },
             cfg,
             entry_fn.as_deref(),
             false,

@@ -665,6 +665,39 @@ mod resolve_extern_ctype {
             .expect("entry module has an extern fn signature")
     }
 
+    /// A struct with two fields of one struct type: the two fields share one C type at each level, in
+    /// every declaration order, so the table of the pass is not a tree of 2^n nodes.
+    #[test]
+    fn two_fields_of_one_struct_share_its_ctype() {
+        // The marshal gate still walks each field of an extern's struct, so few levels here.
+        let of = |i: usize| match i {
+            0 => "struct B0 {\n    x: int\n}\n".to_string(),
+            _ => format!("struct B{i} {{\n    a: B{0}\n    b: B{0}\n}}\n", i - 1),
+        };
+        let extern_fn = "extern \"c\" {\n    fn f(x: int) -> B8\n}\n".to_string();
+        let up: Vec<String> = (0..=8).map(of).chain([extern_fn]).collect();
+        let down: Vec<String> = up.iter().rev().cloned().collect();
+        for src in [up.concat(), down.concat()] {
+            let mut ctype = entry_sig(&[("main.chz", &src)])
+                .ret
+                .expect("a struct return");
+            for _ in 0..8 {
+                let CType::Struct { fields, .. } = &ctype else {
+                    panic!("a struct");
+                };
+                let [
+                    CType::Struct { fields: a, .. },
+                    CType::Struct { fields: b, .. },
+                ] = &fields[..]
+                else {
+                    panic!("two struct fields");
+                };
+                assert!(std::sync::Arc::ptr_eq(a, b), "{src}");
+                ctype = fields[0].clone();
+            }
+        }
+    }
+
     #[test]
     fn single_hop_width_alias_resolves_to_width() {
         // `type Len = int32` (same file) → int32, not collapsed to Int.
@@ -718,7 +751,7 @@ mod resolve_extern_ctype {
             }) => {
                 assert!(name.ends_with("::DivT"), "identity key, got {name}");
                 assert_eq!(field_names, vec!["quot".to_string(), "rem".to_string()]);
-                assert_eq!(fields, vec![CType::Int32, CType::Int32]);
+                assert_eq!(fields[..], [CType::Int32, CType::Int32]);
             }
             other => panic!("expected a struct return, got {other:?}"),
         }
@@ -750,7 +783,7 @@ mod resolve_extern_ctype {
             }) => {
                 assert!(name.ends_with("::DivT"), "identity key, got {name}");
                 assert_eq!(field_names, vec!["quot".to_string(), "rem".to_string()]);
-                assert_eq!(fields, vec![CType::Int32, CType::Int32]);
+                assert_eq!(fields[..], [CType::Int32, CType::Int32]);
             }
             other => panic!("expected a struct return, got {other:?}"),
         }
@@ -805,7 +838,7 @@ mod resolve_extern_ctype {
                             inner.ends_with("::Inner"),
                             "nested identity key, got {inner}"
                         );
-                        assert_eq!(ifields, &vec![CType::Int8], "nested Inner.b -> int8");
+                        assert_eq!(ifields[..], [CType::Int8], "nested Inner.b -> int8");
                     }
                     other => panic!("expected nested struct field, got {other:?}"),
                 }

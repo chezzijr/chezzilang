@@ -49,7 +49,7 @@
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_void};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use libffi::middle::{Cif, CodePtr, Type, arg};
 use libloading::Library;
@@ -90,7 +90,9 @@ pub enum CType {
     Struct {
         name: String,
         field_names: Vec<String>,
-        fields: Vec<CType>,
+        /// Shared, so a copy of a nested struct costs one pointer: a struct with two fields of one struct
+        /// type would double the tree at each level.
+        fields: Arc<[CType]>,
     },
     /// A RETURN-ONLY `char*` whose ownership transfers to Chezzi (surface type name `owned_str`).
     /// The returned pointer is copied into a Chezzi `str` and then **freed** with the loaded libc's

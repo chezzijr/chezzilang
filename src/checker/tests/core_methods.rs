@@ -1035,7 +1035,7 @@ fn stack_probe_frontend_walker_depth() {
                 let module = prepared.expect("prepared");
                 let mut c = Checker::new();
                 let graph = crate::resolver::standalone_graph(&module.stmts);
-                c.run_graph_pass(&graph, false);
+                c.run_graph_pass(&graph);
                 let errs = c.errors.len();
                 std::mem::forget(graph);
                 std::mem::forget(module);

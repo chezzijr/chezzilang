@@ -419,14 +419,11 @@ impl Checker {
         self.bind_variant_imports(stmts);
         // SINGLE-RESOLVER FFI fix: cache every struct declared in THIS module under its identity key,
         // its by-value `CType::Struct` computed HERE — in this (the DEFINING) module's import/alias
-        // scope (extends the `AliasSig::ctype` precedent to structs). Done only when harvesting
-        // externs, after `hoist` (all of this module's aliases/`from`-imports are live) and BEFORE the
-        // check_stmt loop (so a same-module extern harvested in the loop reads the cache). Modules are
+        // scope (extends the `AliasSig::ctype` precedent to structs). An
+        // extern of this module asked for its own structs in `hoist`; the rest are done here. Modules are
         // checked deps-first, so a downstream importer's extern returning `mod.Struct` reads this
         // cached, defining-scope CType verbatim — its own (colliding/invisible) scope is never used.
-        if self.extern_module_idx.is_some() {
-            self.populate_struct_ctypes(stmts, id);
-        }
+        self.populate_struct_ctypes(stmts, id);
         self.infer_returns(stmts);
         self.check_protocol_default_bodies(stmts);
         self.record_hook_table(stmts);
