@@ -1,5 +1,6 @@
 //! Checker: protocol-slot overloads (Rust's several `impl From<S>` / `impl Parse<S>`): the slot of
-//! a method decided once at its declaration, the one fit relation, overlap and the pick.
+//! a method decided once at its declaration, the one fit relation, overlap and the pick; and the
+//! conversion a target-keyed call derives from its target (`a.into[B]()` is `B.from(a)`).
 //! `super::*` is the parent module.
 
 use super::setup::{TypeHead, TypeHeadKind};
@@ -44,6 +45,9 @@ pub(super) struct OverloadReq {
     pub(super) name: String,
     pub(super) protocol: String,
     pub(super) slot: OverloadSlot,
+    /// Where the type declares the name, in order: what a conflict with another type names. Empty
+    /// in the requirement itself ([`slot_reqs`]).
+    at: Vec<Span>,
 }
 
 /// One type body's protocol-slot methods, decided at its declaration and carried with the type
@@ -126,7 +130,9 @@ impl Checker {
                 );
                 continue;
             }
-            slots.insert(m.name.clone(), first.clone());
+            let mut req = (**first).clone();
+            req.at = decls().map(|x| x.name_span).collect();
+            slots.insert(m.name.clone(), Arc::new(req));
         }
         slots
     }
@@ -208,6 +214,7 @@ impl Checker {
         own_type_params: &[TypeParam],
         self_ty: &Ty,
     ) {
+        self.check_conversion_owners(overloads, own_type_params, self_ty);
         for (name, sigs) in overloads.iter() {
             let Some(r) = overloads.slots.get(name) else {
                 continue;
@@ -800,19 +807,8 @@ impl Checker {
         let Some(s) = slot.key(sig) else {
             return;
         };
-        crate::checker::record_call_table_entry(
-            &mut self.witnesses.overload_calls,
-            &mut self.table_conflicts,
-            crate::checker::witness_key(
-                self.graph_module_idx,
-                self.kw_frag_ctx,
-                self.kw_frag_ord,
-                key_span,
-            ),
-            internal_name(name, s),
-            "from overload",
-            span,
-        );
+        let picked = internal_name(name, s);
+        self.record_witness(WitnessEntry::OverloadCall(picked), key_span, span);
     }
 }
 
@@ -822,10 +818,13 @@ impl Checker {
     /// overload [`Self::pick_slot`] picks (by `[T]`, else by the annotation `hint`), and the call
     /// is that overload's return. A lone decl is a plain method: a `[T]` on it is checked by the
     /// same pick against its return (the receiver's type args substituted), then `type_args` is
-    /// cleared for the ordinary call. `None` when the ordinary method call runs.
-    #[allow(clippy::too_many_arguments)] // receiver type + method + args + targs + hint + spans
+    /// cleared for the ordinary call. A target that the receiver's type does not convert to itself is
+    /// the target's own static conversion ([`Self::infer_derived_call`]). `None` when the ordinary
+    /// method call runs.
+    #[allow(clippy::too_many_arguments)] // receiver expr + type + method + args + targs + hint + spans
     pub(super) fn infer_target_call(
         &mut self,
+        obj: &Expr,
         obj_ty: &Ty,
         method: &str,
         args: &[Expr],
@@ -834,6 +833,12 @@ impl Checker {
         name_span: Span,
         span: Span,
     ) -> Option<Ty> {
+        let targs = *type_args;
+        if let Some(ty) =
+            self.infer_derived_call(obj, obj_ty, method, args, targs, hint, name_span, span)
+        {
+            return Some(ty);
+        }
         let slot = self.slot_of(obj_ty, method)?.slot;
         if slot != OverloadSlot::Ret {
             return None;
@@ -905,9 +910,9 @@ impl Checker {
             ([], OverloadSlot::Param(_)) => {
                 return self.pick_overload(set, slot, tname, name, args, span);
             }
-            ([], OverloadSlot::Ret) => self.hint_target(set, hint).ok_or_else(|| {
-                format!("{name} on {tname} needs a target type: write `.{name}[T]()`")
-            }),
+            ([], OverloadSlot::Ret) => self
+                .hint_target(set, hint)
+                .ok_or_else(|| needs_target(name, tname)),
             ([..], _) => {
                 let n = targs.len();
                 let what = match slot {
@@ -965,9 +970,9 @@ impl Checker {
             && !matches!(t, Ty::Param(n) if !self.rigid_param(n, &[]))
     }
 
-    /// The one method `name` of `ty` (a struct, an enum or a builtin scalar's native struct), as a
-    /// set of one, with the receiver's type args substituted (`Box[int]`'s `into(self) -> T`
-    /// returns `int`).
+    /// The sigs of the method `name` of `ty` (a struct, an enum or a builtin scalar's native
+    /// struct), its overload set or its one decl, with the type args of `ty` substituted
+    /// (`Box[int]`'s `into(self) -> T` returns `int`).
     fn conversion_sigs(&self, ty: &Ty, name: &str) -> Vec<FnSig> {
         let (table, map) = if let Ty::Enum(k, targs) = ty {
             (self.enum_methods_of(k), self.enum_param_map(k, targs))
@@ -979,12 +984,572 @@ impl Checker {
             let info = Self::native_witness_key(ty).and_then(|k| self.struct_shape(k));
             (info.map(|i| &i.methods), HashMap::new())
         };
-        table
-            .and_then(|t| t.get(name))
+        let set = self.nominal_overloads(ty).and_then(|o| o.get(name));
+        let one = || table.and_then(|t| t.get(name)).map(std::slice::from_ref);
+        set.map(Vec::as_slice)
+            .or_else(one)
+            .unwrap_or_default()
+            .iter()
             .map(|sig| instantiate_method(sig, &map))
-            .into_iter()
             .collect()
     }
+}
+
+/// A conversion that the std protocols declare from both sides: on the source, keyed by its target
+/// (`Into[T]`'s `into`), and on the target, keyed by its source (`From[S]`'s `from`).
+pub(crate) struct ConversionPair {
+    module: &'static str,
+    fallible: bool,
+    /// The protocol and its method on the source: `Into`, `into`.
+    source: (&'static str, &'static str),
+    /// The protocol and its method on the target: `From`, `from`.
+    target: (&'static str, &'static str),
+}
+
+/// THE pairing of `into` with `from` and of `try_into` with `try_from`, read off the std protocol
+/// shapes: a receiver-only method that returns the protocol's type param pairs with the static of the
+/// same module that takes one and returns `Self`, when both or neither return a `!`.
+fn conversion_pairs() -> &'static [ConversionPair] {
+    static PAIRS: std::sync::OnceLock<Vec<ConversionPair>> = std::sync::OnceLock::new();
+    PAIRS.get_or_init(|| {
+        let sides: Vec<_> = super::graph_pass::std_protocol_decls()
+            .iter()
+            .filter_map(|d| Some((d.module.as_str(), conversion_side(&d.stmt.kind)?)))
+            .collect();
+        let mut pairs = Vec::new();
+        for (module, (on_source, fallible, source)) in &sides {
+            if !on_source {
+                continue;
+            }
+            let target = sides
+                .iter()
+                .find(|(m, (s, f, _))| !s && m == module && f == fallible);
+            if let Some((_, (_, _, target))) = target {
+                pairs.push(ConversionPair {
+                    module,
+                    fallible: *fallible,
+                    source: *source,
+                    target: *target,
+                });
+            }
+        }
+        pairs
+    })
+}
+
+/// The side of a conversion that the protocol `decl` declares: whether on the source, whether it can
+/// fail, and its (protocol, method). `None` for any other protocol.
+fn conversion_side(decl: &StmtKind) -> Option<(bool, bool, (&str, &str))> {
+    let StmtKind::Protocol {
+        name,
+        type_params,
+        methods,
+        ..
+    } = decl
+    else {
+        return None;
+    };
+    let tps: Vec<String> = type_params.iter().map(|tp| tp.name.clone()).collect();
+    let ([m], false) = (&methods[..], tps.is_empty()) else {
+        return None;
+    };
+    let result = crate::ast::private_name("Result");
+    let ret = m.ret.as_ref()?;
+    let (ok, fallible) = if let Type::Generic(head, args, _) = ret
+        && *head == result
+    {
+        (args.first()?, true)
+    } else {
+        (ret, false)
+    };
+    let (Type::Named { name: ok, .. }, [p]) = (ok, &m.params[..]) else {
+        return None;
+    };
+    let on_source = p.is_self();
+    let keyed = if on_source {
+        tps.contains(ok)
+    } else {
+        ok == crate::lexer::SELF_KW && p.ty.as_ref().is_some_and(|t| type_mentions_any(t, &tps))
+    };
+    keyed.then_some((on_source, fallible, (name.as_str(), m.name.as_str())))
+}
+
+/// The pair whose method on the source is `method` (`into`).
+fn conversion_pair(method: &str) -> Option<&'static ConversionPair> {
+    conversion_pairs().iter().find(|p| p.source.1 == method)
+}
+
+/// The static method on the target that a call `x.method()` can run when its receiver has no such
+/// method (`from` for `into`): a program that spells only `method` reaches it.
+pub(crate) fn derived_from(method: &str) -> Option<&'static str> {
+    Some(conversion_pair(method)?.target.1)
+}
+
+/// What a checked method body converts: its one source parameter and the scope that holds it, and the
+/// (type key, compiled method name) of the body itself. A derived call on that parameter that runs the
+/// same method calls itself, and never ends: the body does nothing else with the parameter.
+#[derive(Clone)]
+pub(super) struct ConversionBody {
+    pub(super) param: String,
+    pub(super) scope: usize,
+    pub(super) method: (String, String),
+}
+
+impl Checker {
+    /// `a.into[B]()` is `B.from(a)` and `a.try_into[B]()` is `B.try_from(a)` (Rust's blanket
+    /// `impl<T, U: From<T>> Into<U> for T`), for every receiver, with no import. The target is `[B]`,
+    /// else the slot's type under [`Self::hint_target`]'s rules. The type's own target-keyed method
+    /// wins for its targets, and a plain method or field of that name is never looked past: `None`
+    /// then, and the ordinary method call runs.
+    #[allow(clippy::too_many_arguments)] // receiver expr + type + method + args + targs + hint + spans
+    fn infer_derived_call(
+        &mut self,
+        obj: &Expr,
+        recv: &Ty,
+        method: &str,
+        args: &[Expr],
+        type_args: &[Ty],
+        hint: Option<&Ty>,
+        name_span: Span,
+        span: Span,
+    ) -> Option<Ty> {
+        let pair = conversion_pair(method)?;
+        let own = match self.slot_of(recv, method) {
+            Some(r) if r.protocol == pair.source.0 => self.conversion_sigs(recv, method),
+            Some(_) => return None,
+            None if self.has_plain_member(recv, method) => return None,
+            None => Vec::new(),
+        };
+        let named = self.call_ctx.as_ref().map_or(0, |c| c.named.len());
+        let n = args.len() + named;
+        if n > 0 || type_args.len() > 1 {
+            if !own.is_empty() {
+                return None;
+            }
+            self.infer_all(args);
+            self.consume_named();
+            let msg = if n > 0 {
+                format!("{method} takes no argument, found {n}")
+            } else {
+                let n = type_args.len();
+                format!("{method} takes 1 type argument (the target), found {n}")
+            };
+            self.error(span, msg);
+            return Some(Ty::Unknown);
+        }
+        // The targets the call can name: `[B]`, or the slot's type and its carrier's payload.
+        let named: Vec<&Ty> = match type_args {
+            [t] => vec![t],
+            _ => hint
+                .filter(|h| self.names_target(h))
+                .into_iter()
+                .flat_map(|h| [Some(h), h.carrier_parts().map(|(_, p, _)| p)])
+                .flatten()
+                .collect(),
+        };
+        let mut set = own.clone();
+        for t in named {
+            set.extend(self.derived_sig(pair, recv, t));
+        }
+        let slot = OverloadSlot::Ret;
+        let target = match type_args {
+            [t] => Some((t.clone(), false)),
+            _ => self.hint_target(&set, hint),
+        };
+        let Some((t, payload)) = target else {
+            if !own.is_empty() {
+                return None;
+            }
+            self.error(name_span, needs_target(method, &recv.to_string()));
+            return Some(Ty::Unknown);
+        };
+        let fits = self.fitting_overloads(&set, slot, &t, payload);
+        match fits.first() {
+            Some(k) if *k < own.len() => return None,
+            Some(_) => {}
+            // A lone `into` with no `[T]` is a plain method: its own call reports the mismatch.
+            None if own.len() == 1 && type_args.is_empty() => return None,
+            None => {
+                let msg = if own.is_empty() {
+                    format!("type {recv} has no {method} for {t}")
+                } else {
+                    overload_misfit(&own, slot, &[], &recv.to_string(), method, Some(&t))
+                };
+                let note = self.twin_note(pair, recv, &t);
+                self.error(name_span, msg + &note);
+                return Some(Ty::Unknown);
+            }
+        }
+        Some(self.call_target_static(obj, pair, recv, &t, name_span, span))
+    }
+
+    /// Does the receiver type have a member `method` of its own that is no conversion slot: a method,
+    /// a field, a bound's or a protocol's requirement, a module's member?
+    fn has_plain_member(&self, recv: &Ty, method: &str) -> bool {
+        if let Ty::Protocol(p, _) = recv {
+            return self.protocol_method_sig(p, method).is_some();
+        }
+        if let Ty::Param(t) = recv {
+            return self.bound_method(t, method, &|_| true).is_some();
+        }
+        matches!(recv, Ty::Module(_) | Ty::Unknown | Ty::Never)
+            || self.declares_member(recv, method)
+            || self.data_member_ty(recv, method).is_some()
+            || self.intrinsic_method(recv, method).is_some()
+            || self.default_choice_text(recv, method).is_some()
+    }
+
+    /// The sig of the static of `target` that converts a `recv` (`Big`'s `from(x: Rat)`), picked as
+    /// the direct call picks it ([`Self::fitting_overloads`]). For a type param of the fn, its bound's
+    /// requirement (`T: From[Rat]`). `None` when `target` has no such conversion.
+    fn derived_sig(&self, pair: &ConversionPair, recv: &Ty, target: &Ty) -> Option<FnSig> {
+        let (protocol, method) = pair.target;
+        let (sigs, slot) = if let Ty::Param(t) = target {
+            let sigs: Vec<FnSig> = self
+                .type_params
+                .get(t)?
+                .iter()
+                .filter_map(|b| {
+                    let sig = self.protocol_method_sig(&b.name, method)?;
+                    let sig = subst_sig(&sig, &self.bound_subst(t, b));
+                    let of = sig.params.first()?;
+                    self.protocol_provides(&b.name, &b.args, protocol, std::slice::from_ref(of))
+                        .then_some(sig)
+                })
+                .collect();
+            (sigs, self.requirement_slot(protocol, method)?)
+        } else {
+            let req = self.slot_of(target, method)?;
+            if req.protocol != protocol {
+                return None;
+            }
+            (self.conversion_sigs(target, method), req.slot)
+        };
+        // A question, not a use: a receiver whose type is still open stays open.
+        let mark = self.tyvars.borrow().mark();
+        let fits = self.fitting_overloads(&sigs, slot, recv, false);
+        self.tyvars.borrow_mut().rollback(mark);
+        sigs.into_iter().nth(*fits.first()?)
+    }
+
+    /// The help that names the conversion of a `recv` to `target`, read off the `from` / `try_from`
+    /// set of `target`. `None` when it has none for `recv`.
+    pub(super) fn conversion_help(&self, recv: &Ty, target: &Ty) -> Option<String> {
+        conversion_pairs().iter().find_map(|pair| {
+            let ret = self.derived_sig(pair, recv, target)?.ret;
+            Some(if matches!(recv, Ty::Bool) {
+                let from = pair.target.1;
+                format!("a bool is not a number; write `{target}.{from}(x)`")
+            } else {
+                let into = pair.source.1;
+                format!("convert with `x.{into}[{target}]()`, which gives {ret}")
+            })
+        })
+    }
+
+    /// The help of an unknown `x.to_int()` on a builtin scalar: `to_<T>` asks for a conversion to `T`.
+    pub(super) fn to_type_help(&self, recv: &Ty, method: &str) -> Option<String> {
+        let target = BuiltinType::from_name(method.strip_prefix("to_")?)?.scalar_ty()?;
+        self.conversion_help(recv, &target)
+    }
+
+    /// The end of a "no conversion" message when the pair of types has the other kind: `into` asked
+    /// for a conversion that can fail, or `try_into` for one that cannot.
+    fn twin_note(&self, pair: &ConversionPair, recv: &Ty, t: &Ty) -> String {
+        let twin = conversion_pairs()
+            .iter()
+            .find(|p| p.module == pair.module && p.fallible != pair.fallible);
+        let Some(twin) = twin.filter(|p| {
+            let own = self.slot_of(recv, p.source.1).is_some_and(|r| {
+                let set = self.conversion_sigs(recv, p.source.1);
+                r.protocol == p.source.0
+                    && !self.fitting_overloads(&set, r.slot, t, false).is_empty()
+            });
+            own || self.derived_sig(p, recv, t).is_some()
+        }) else {
+            return String::new();
+        };
+        let why = if twin.fallible {
+            "can fail"
+        } else {
+            "never fails"
+        };
+        format!(
+            ": the conversion {why}, so write `.{}[{t}]()`",
+            twin.source.1
+        )
+    }
+
+    /// Check `obj.into[t]()` as the direct call `t.from(obj)`, with the receiver, already inferred as
+    /// `recv`, standing in as the argument, and record the static for the compiler.
+    fn call_target_static(
+        &mut self,
+        obj: &Expr,
+        pair: &ConversionPair,
+        recv: &Ty,
+        t: &Ty,
+        name_span: Span,
+        span: Span,
+    ) -> Ty {
+        let method = pair.target.1;
+        // The first hover at a token wins, and this call has the receiver where the static has `x`.
+        if self.hover_probe.is_some()
+            && let Some(sig) = self.derived_sig(pair, recv, t)
+        {
+            self.record_method_hover(name_span, &sig.receiverless());
+        }
+        // The call node has no argument, so the direct call must not bind a plan to it.
+        let ctx = self.call_ctx.take();
+        let id = ctx.as_ref().map_or(crate::ast::NodeId::SYNTH, |c| c.id);
+        let arg = [self.scratch_operand(id, recv.clone())];
+        let (on, ret) = if let Ty::Param(tp) = t {
+            let ret = self.infer_witness_static_call(tp, method, &arg, name_span, span);
+            (DerivedOn::Param(tp.clone()), ret)
+        } else {
+            let Some((th, targs)) = nominal_head(t) else {
+                unreachable!("`derived_sig` read a conversion off the type {t}")
+            };
+            let ret = self.infer_static_call(
+                &th,
+                &th.spelled,
+                method,
+                &arg,
+                &targs,
+                &[],
+                name_span,
+                span,
+                None,
+            );
+            (DerivedOn::Type(th.key), ret)
+        };
+        self.pop_scope();
+        self.call_ctx = ctx;
+        if self.generic_arg_prepass || self.resolving_returns {
+            return ret;
+        }
+        let key = crate::checker::witness_key(
+            self.graph_module_idx,
+            self.kw_frag_ctx,
+            self.kw_frag_ord,
+            name_span,
+        );
+        if let DerivedOn::Type(type_key) = &on {
+            let picked = self.witnesses.overload_calls.get(&key);
+            let picked = picked.map_or(method, String::as_str);
+            if let (Some(x), Some(body)) = (obj.kind.as_ident(), &self.conversion_body)
+                && body.param == *x
+                && self.owning_scope(x) == Some(body.scope)
+                && body.method.0 == *type_key
+                && body.method.1 == picked
+            {
+                let source = pair.source.1;
+                let msg = format!(
+                    "`{x}.{source}[{t}]()` is `{t}.{method}({x})`, the function it is in, so it calls \
+                     itself: build the {t} here, or convert a part of '{x}'"
+                );
+                self.warn(span, msg);
+            }
+        }
+        let method = method.to_string();
+        self.record_witness(
+            WitnessEntry::Derived(DerivedCall { on, method }),
+            name_span,
+            span,
+        );
+        ret
+    }
+
+    /// The [`ConversionBody`] of the method `decl` of `self_ty`, whose parameters the innermost scope
+    /// holds. `None` for a method that is no static conversion of one parameter, and for a body that
+    /// uses the parameter in any other way: it can change the value, or end the recursion by it.
+    pub(super) fn conversion_body_of(
+        &self,
+        decl: &FnDecl,
+        self_ty: Option<&Ty>,
+    ) -> Option<ConversionBody> {
+        let [p] = &decl.params[..] else {
+            return None;
+        };
+        let pair = conversion_pairs()
+            .iter()
+            .find(|c| c.target.1 == decl.name)?;
+        let (mut reads, mut converted) = (0, 0);
+        crate::ast::visit_exprs_in_block(&mut decl.body.clone(), &mut |e| {
+            let is_param = |e: &Expr| e.kind.as_ident() == Some(&p.name);
+            reads += usize::from(is_param(e));
+            if let ExprKind::Call { callee, .. } = &e.kind
+                && let ExprKind::Field { obj, name, .. } = &callee.kind
+            {
+                converted += usize::from(name == pair.source.1 && is_param(obj));
+            }
+            true
+        });
+        if reads != converted {
+            return None;
+        }
+        let (th, _) = nominal_head(self_ty?)?;
+        let overload = self
+            .witnesses
+            .overload_names
+            .get(&(self.graph_module_idx, decl.name_span));
+        Some(ConversionBody {
+            param: p.name.clone(),
+            scope: self.scopes.len() - 1,
+            method: (th.key, overload.unwrap_or(&decl.name).clone()),
+        })
+    }
+
+    /// One pair of types has one owner of each conversion (Rust `E0119`): an `into -> B` of `self_ty`
+    /// beside a `B.from` that takes it is an error, and so is a `try_into` beside a `try_from`. Asked
+    /// of the source: its module names the target's, and modules never import each other, so the
+    /// target's declaration is always checked before or with it. Only a source that converts to its own
+    /// type param (`Box[T]`'s `into(self) -> T`) names no target: the `from` that takes a `Box[B]` is
+    /// asked for it.
+    fn check_conversion_owners(
+        &mut self,
+        overloads: &Overloads,
+        own_type_params: &[TypeParam],
+        self_ty: &Ty,
+    ) {
+        // Any instantiation of the source conflicts: `Box[T].into -> B` beside `B.from(x: Box[int])`.
+        let open = own_type_params
+            .iter()
+            .map(|tp| (tp.name.clone(), Ty::Unknown))
+            .collect();
+        let recv = subst(self_ty, &open);
+        for pair in conversion_pairs() {
+            let (source, target) = (pair.source, pair.target);
+            let Some(own) = overloads.slots.get(source.1) else {
+                continue;
+            };
+            if own.protocol != source.0 {
+                continue;
+            }
+            let own = own.clone();
+            for (sig, at) in self
+                .conversion_sigs(self_ty, source.1)
+                .iter()
+                .zip(own.at.iter())
+            {
+                let to = ret_ok(&sig.ret);
+                let Some(req) = self
+                    .slot_of(to, target.1)
+                    .filter(|r| r.protocol == target.0)
+                else {
+                    continue;
+                };
+                let sigs = self.conversion_sigs(to, target.1);
+                let Some(&k) = self
+                    .fitting_overloads(&sigs, req.slot, &recv, false)
+                    .first()
+                else {
+                    continue;
+                };
+                let (Some(from), Some(&other)) = (req.slot.key(&sigs[k]), req.at.get(k)) else {
+                    continue;
+                };
+                let (to, from) = (to.clone(), from.clone());
+                self.conversion_conflict(pair, (self_ty, *at), (&to, &from, other), *at);
+            }
+        }
+        for pair in conversion_pairs() {
+            let (source, target) = (pair.source, pair.target);
+            let Some(own) = overloads.slots.get(target.1) else {
+                continue;
+            };
+            if own.protocol != target.0 {
+                continue;
+            }
+            let own = own.clone();
+            for (sig, at) in self
+                .conversion_sigs(self_ty, target.1)
+                .iter()
+                .zip(own.at.iter())
+            {
+                let Some(from) = own.slot.key(sig) else {
+                    continue;
+                };
+                let Some(req) = self.slot_of(from, source.1).filter(|r| {
+                    let declared = self
+                        .nominal_method_table(from)
+                        .and_then(|t| t.get(source.1));
+                    r.protocol == source.0
+                        && declared.is_some_and(|s| matches!(ret_ok(&s.ret), Ty::Param(_)))
+                }) else {
+                    continue;
+                };
+                let sigs = self.conversion_sigs(from, source.1);
+                let fits = self.fitting_overloads(&sigs, req.slot, self_ty, false);
+                let Some(&other) = fits.first().and_then(|&k| req.at.get(k)) else {
+                    continue;
+                };
+                self.conversion_conflict(pair, (from, other), (self_ty, from, *at), *at);
+            }
+        }
+    }
+
+    /// Report, at `at`, that both `source` (its type, where its `into` is) and `target` (its type, the
+    /// key of its `from`, where that is) convert one pair.
+    fn conversion_conflict(
+        &mut self,
+        pair: &ConversionPair,
+        source: (&Ty, Span),
+        target: (&Ty, &Ty, Span),
+        at: Span,
+    ) {
+        let place = |s: Span| {
+            let home = match self.module_idx_of_file.get(&s.file) {
+                Some(&m) if s.file != at.file => {
+                    format!(" in module '{}'", self.module_label_at(m))
+                }
+                _ => String::new(),
+            };
+            format!("{}:{}{home}", s.line, s.col)
+        };
+        let (into, from) = (pair.source.1, pair.target.1);
+        let ((a, a_at), (b, key, b_at)) = (source, target);
+        let msg = format!(
+            "two conversions from {a} to {b}: {a}.{into} at {} and {b}.{from}(x: {key}) at {}; keep \
+             one: {b}.{from} serves both calls",
+            place(a_at),
+            place(b_at)
+        );
+        self.error(at, msg);
+    }
+}
+
+/// The type head that the type `ty` names and its type args, for a static call on a target that no
+/// source path spells. `None` for a type with no static of its own.
+fn nominal_head(ty: &Ty) -> Option<(TypeHead, Vec<Ty>)> {
+    let bare = |k: &str| crate::base::words::bare_display(k);
+    let (kind, key, name, args, native_handle) = if let Ty::Struct(k, args) = ty {
+        (
+            TypeHeadKind::Struct,
+            k.clone(),
+            bare(k),
+            args.clone(),
+            false,
+        )
+    } else if let Ty::Enum(k, args) = ty {
+        (TypeHeadKind::Enum, k.clone(), bare(k), args.clone(), false)
+    } else {
+        let name = BuiltinType::of(ty)?.name().to_string();
+        (TypeHeadKind::Struct, name.clone(), name, Vec::new(), true)
+    };
+    let th = TypeHead {
+        kind,
+        key,
+        spelled: name.clone(),
+        name,
+        pinned: None,
+        native_handle,
+    };
+    Some((th, args))
+}
+
+/// The message of a target-keyed call with neither `[T]` nor a slot that names a type.
+fn needs_target(name: &str, tname: &str) -> String {
+    format!("{name} on {tname} needs a target type: write `.{name}[T]()`")
 }
 
 /// The std protocols whose every requirement is a conversion keyed by its target (`Into[T]`,
@@ -1047,6 +1612,7 @@ fn slot_reqs(
                     name: n.clone(),
                     protocol: key.clone(),
                     slot,
+                    at: Vec::new(),
                 });
             }
         }

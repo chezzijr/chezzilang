@@ -390,7 +390,7 @@ parallel {
             t = time.monotonic()
             r = msg(_fd.recv_from(s, 10, 400))
         }
-        took.send(((time.monotonic() - t) * 1000.0).to_int() ?? -1)
+        took.send(((time.monotonic() - t) * 1000.0).try_into[int]() ?? -1)
         stop.trip()
     }
     spawn {

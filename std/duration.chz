@@ -30,17 +30,17 @@ struct Duration(Add, Sub, Comparable, Hashable, Stringable) {
 
     # Seconds as a float.
     fn as_seconds(self) -> float {
-        return self.ms.to_float() / 1000.0
+        return self.ms.into[float]() / 1000.0
     }
 
     # Minutes as a float.
     fn as_minutes(self) -> float {
-        return self.ms.to_float() / 60000.0
+        return self.ms.into[float]() / 60000.0
     }
 
     # Hours as a float.
     fn as_hours(self) -> float {
-        return self.ms.to_float() / 3600000.0
+        return self.ms.into[float]() / 3600000.0
     }
 
     # self + other.
@@ -320,7 +320,7 @@ fn parse(input: str) -> Duration! {
 # Elapsed Duration since a `time.monotonic()` reading (seconds, float). Floors to whole ms.
 fn since(start: float) -> Duration {
     # A NaN or infinite `start` is no clock reading, so the span has no ms count: fault.
-    ms := ((time.monotonic() - start) * 1000.0).to_int() else {
+    ms := ((time.monotonic() - start) * 1000.0).try_into[int]() else {
         panic("since(): start {start} is not a monotonic reading")
     }
     return Duration(ms)

@@ -458,7 +458,10 @@ impl Checker {
             // bodied one (`int.from(x: bool)`) has a proto under the type's name, as a struct's.
             TypeHeadKind::Struct if th.native_handle => {
                 let info = self.struct_shape(key)?;
-                let msig = info.methods.get(name).filter(|s| s.is_static)?;
+                let msig = match pick {
+                    Some(k) => info.overloads.get(name)?.get(k)?,
+                    None => info.methods.get(name).filter(|s| s.is_static)?,
+                };
                 let res = match NativeStatic::from_key(&th.name, name) {
                     Some(which) => Resolution::NativeStatic(which),
                     None => Resolution::MethodFn {

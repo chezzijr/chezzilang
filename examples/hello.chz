@@ -12,7 +12,7 @@ struct Point {
     y: int
 
     fn mag_sq(self) -> float {
-        return (self.x * self.x + self.y * self.y).to_float()
+        return (self.x * self.x + self.y * self.y).into[float]()
     }
 }
 
@@ -23,8 +23,8 @@ enum Shape {
 
 fn area(s: Shape) -> float {
     match s {
-        Shape.Circle(r) { return 3.14 * (r * r).to_float() }
-        Shape.Square(n) { return (n * n).to_float() }
+        Shape.Circle(r) { return 3.14 * (r * r).into[float]() }
+        Shape.Square(n) { return (n * n).into[float]() }
     }
 }
 

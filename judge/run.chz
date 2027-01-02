@@ -269,7 +269,7 @@ fn main() {
             samples_only = true
         } elif a == "--timeout" and i + 1 < args.len() {
             i += 1
-            timeout_s = args[i].to_int() ?? panic("--timeout takes whole seconds")
+            timeout_s = args[i].try_into[int]() ?? panic("--timeout takes whole seconds")
         } else {
             only = a
         }

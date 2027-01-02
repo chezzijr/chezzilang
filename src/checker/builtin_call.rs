@@ -331,8 +331,8 @@ impl Checker {
     /// The help of `ctor_takes_no_argument`, from the argument's type `aty`:
     /// - a type with a `from_iter` static builds from an iterable (`T.zeroed(n)` for an int size);
     /// - an argument of the type itself needs no call;
-    /// - a source type whose decl has a `to_<T>` method converts with it;
-    /// - else the display, truth and bool forms, or no conversion.
+    /// - a source type that the target's `from` or `try_from` takes converts with it;
+    /// - else the display and truth forms, or no conversion.
     fn no_argument_help(&self, b: Builtin, made: &Ty, aty: &Ty, targs: &[Ty]) -> Option<String> {
         let name = b.name();
         if NativeStatic::from_key(name, "from_iter").is_some() {
@@ -359,33 +359,17 @@ impl Checker {
             };
             return Some(format!("the argument is already {article} {name}"));
         }
-        let conv = format!("to_{name}");
-        if let Some(sig) = super::fn_writes::native_receiver(aty)
-            .and_then(|key| self.structs.get(key))
-            .and_then(|info| info.methods.get(&conv))
-        {
-            return Some(format!(
-                "convert with `x.{conv}()`, which gives {}",
-                sig.ret
-            ));
+        if let Some(help) = self.conversion_help(aty, made) {
+            return Some(help);
         }
-        // The target's static that takes the argument's type (`int.from(x: bool)`), read from its
-        // prelude `native struct` decl.
-        let numeric = || {
-            let info = self.structs.get(name).filter(|_| matches!(aty, Ty::Bool))?;
-            let (m, _) = info
-                .methods
-                .iter()
-                .find(|(_, s)| s.is_static && s.params.as_slice() == std::slice::from_ref(aty))?;
-            Some(format!("a bool is not a number; write `{name}.{m}(x)`"))
-        };
         let help = match b {
             Builtin::Str => Some("render the value with `\"{x}\"`".to_string()),
             Builtin::Bool => self
                 .truth_test(aty)
                 .map(|t| format!("test the value: write `{t}`")),
-            Builtin::Int | Builtin::Float => numeric(),
-            Builtin::Print
+            Builtin::Int
+            | Builtin::Float
+            | Builtin::Print
             | Builtin::Ord
             | Builtin::Chr
             | Builtin::Panic

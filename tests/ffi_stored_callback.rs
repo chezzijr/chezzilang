@@ -71,7 +71,7 @@ fn field(key: str) -> int {
             for line in s.split("\n") {
                 if line.starts_with(key) {
                     v := line.replace(key, "").replace("kB", "").strip()
-                    match v.to_int() {
+                    match v.try_into[int]() {
                         ?n { return n }
                         !_ { return -3 }
                     }

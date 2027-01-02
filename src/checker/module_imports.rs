@@ -247,6 +247,7 @@ impl Checker {
             stmt_poison: self.stmt_mark.poison,
             open_scopes: self.open_scopes.clone(),
             table_conflicts: self.table_conflicts.clone(),
+            witnesses: self.witness_trail.len(),
             kw_certain: self.kw_certain.clone(),
             kw_written: self.kw_written.clone(),
             kw_pending: self.kw_pending.clone(),
@@ -267,6 +268,9 @@ impl Checker {
         self.stmt_mark.poison = m.stmt_poison;
         self.open_scopes = m.open_scopes;
         self.table_conflicts = m.table_conflicts;
+        for (forget, key) in self.witness_trail.drain(m.witnesses..) {
+            forget(&mut self.witnesses, &key);
+        }
         self.kw_certain = m.kw_certain;
         self.kw_written = m.kw_written;
         self.kw_pending = m.kw_pending;
@@ -939,6 +943,8 @@ pub(super) struct DiagMark {
     /// the marked `TyVars` store).
     open_scopes: Vec<Vec<usize>>,
     table_conflicts: Vec<(Span, String)>,
+    /// The length of `witness_trail`.
+    pub(super) witnesses: usize,
     kw_certain: HashMap<(usize, String), Vec<(usize, String)>>,
     kw_written: std::collections::HashSet<(usize, String)>,
     kw_pending: Vec<(Vec<(usize, String)>, Span)>,

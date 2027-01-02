@@ -363,6 +363,9 @@ struct Compiler {
     /// Set per module from [`ModuleGraph::native_body_skips`]: the prelude's bodied
     /// native methods (`int.from`, `Option.unwrap`) that no source names get no proto.
     native_body_skips: crate::resolver::SkippedFns,
+    /// (builtin type, compiled method name) -> the native method a bodied static only forwards its
+    /// argument to ([`witness::native_forward`]): a direct call skips the static's frame.
+    native_forwards: HashMap<(String, String), String>,
     /// TICKET-265 — set per module from [`ModuleGraph::fn_skips`]: the top-level fns of a std module
     /// that the program does not reach. They get no proto and their global slot stays unset.
     skip_fns: crate::resolver::SkippedFns,
@@ -697,6 +700,7 @@ impl Compiler {
             literals: Literals::default(),
             unused_prelude_types: Vec::new(),
             native_body_skips: Default::default(),
+            native_forwards: HashMap::new(),
             skip_fns: crate::resolver::SkippedFns::default(),
             hook_table: crate::checker::HookTable::new(),
             hook_calls: crate::checker::HookCallTable::new(),
@@ -1136,9 +1140,14 @@ impl Compiler {
                     if self.native_body_skips.skips(&m.name) {
                         continue;
                     }
+                    let mname = self.method_name(module_idx, m);
                     let pid = self.compile_fn(m, false)?;
+                    if let Some(native) = witness::native_forward(m, &module.stmts) {
+                        self.native_forwards
+                            .insert((name.clone(), mname.clone()), native.to_string());
+                    }
                     // A bodied method wins over an inherited default of the same name.
-                    compiled.insert(m.name.clone(), pid);
+                    compiled.insert(mname, pid);
                 }
                 if !compiled.is_empty() {
                     self.program

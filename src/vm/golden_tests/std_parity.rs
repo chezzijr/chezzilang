@@ -515,7 +515,7 @@ const PROGRAMS: &[(&str, Result<&str, &str>)] = &[
     ),
     // builtins
     (
-        "print(List.from_iter(0..4))\nprint((\"7\".to_int() ?? 0) + 1)\nprint((3).to_float())\nprint([1, 2, 3].len())\nprint(\"42\")",
+        "print(List.from_iter(0..4))\nprint((\"7\".try_into[int]() ?? 0) + 1)\nprint((3).into[float]())\nprint([1, 2, 3].len())\nprint(\"42\")",
         Ok("[0, 1, 2, 3]\n8\n3.0\n3\n42\n"),
     ),
     // recursion

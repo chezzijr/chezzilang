@@ -29,7 +29,7 @@
 
 A `float` is IEEE-754 and an operation on it never faults: `1.0 / 0.0` is `inf`, `-1.0 / 0.0` is `-inf`, `0.0 / 0.0`,
 `5.0 % 0.0` and `math.sqrt(-1.0)` are `NaN`. `1.5 / 0` is legal too. Test with `math.is_nan`, `math.is_inf`,
-`math.is_finite`. `to_int()` of these values is `None`.
+`math.is_finite`. `try_into[int]()` of these values is an error.
 
 - **`%` has the sign of the left side**, as for `int`: `-7.0 % 3.0` is `-1.0`, `7.0 % -3.0` is `1.0`. Python's sign follows
   the right side, and its zero divisor raises.
@@ -43,11 +43,11 @@ A `float` is IEEE-754 and an operation on it never faults: `1.0 / 0.0` is `inf`,
 ### No `int` to `float` step at a slot
 
 An `int` is never accepted where a `float` is expected, also when it is a literal (Go accepts the constant). Write `1.0`, or
-`x.to_float()`:
+`x.into[float]()`:
 
 ```chezzi fragment
-x: float = 1       # cannot assign int to variable of type float — write 1.0 (or x.to_float())
-y := [1, 2.5]      # list elements differ: int vs float — write 1.0 (or x.to_float())
+x: float = 1       # cannot assign int to variable of type float — write 1.0 (or x.into[float]())
+y := [1, 2.5]      # list elements differ: int vs float — write 1.0 (or x.into[float]())
 ```
 
 - This holds for every slot: a binding, an assignment, an argument (also through a fn value or to an `extern` `double`), a
@@ -140,9 +140,9 @@ it is always visible in the source.
 
 | Form | From → To | Failure |
 |------|-----------|---------|
-| `n.to_float()` | `int` → `float` | never fails; above 2^53 it rounds to the nearest float |
-| `f.to_int()` | `float` → `int?` | rounds toward zero; `None` for `NaN`, ±`inf` and a value outside `int` |
-| `s.to_int()`, `s.to_float()`, or `int.try_from(s)`, `float.try_from(s)` | `str` → `int!`, `float!` | ignores spaces at both ends, takes `_` between digits; the errors: `to_int: cannot parse 'x' as int`, `to_int: '99999999999999999999' is out of range for int`, `to_float: cannot parse 'x' as float` |
+| `n.into[float]()`, `float.from(n)` | `int` → `float` | never fails; above 2^53 it rounds to the nearest float |
+| `f.try_into[int]()`, `int.try_from(f)` | `float` → `int!` | rounds toward zero; an error for `NaN`, ±`inf` and a value outside `int`: `NaN is out of range for int` |
+| `s.try_into[int]()`, `int.try_from(s)`, and the same for `float` | `str` → `int!`, `float!` | ignores spaces at both ends, takes `_` between digits; the errors: `cannot parse 'x' as int`, `'99999999999999999999' is out of range for int`, `cannot parse 'x' as float` |
 | `int.from(b)`, `float.from(b)` | `bool` → `int`, `float` | never fails: `1` or `0`, `1.0` or `0.0` |
 | `n.to_be_bytes(len, signed)`, `n.to_le_bytes(…)` | `int` → `bytes!` | `len` is 1 to 8, `signed` defaults to `false`; an error for a negative number without `signed`, a number that does not fit, a bad `len` |
 | `int.from_be_bytes(b, signed)`, `int.from_le_bytes(…)` | `bytes` → `int!` | 0 to 8 bytes (`b""` is `0`); an error for more, or for an unsigned number above the largest `int` |
@@ -152,7 +152,7 @@ it is always visible in the source.
 
 - **Nothing converts to `bool`.** Test the value: `x != 0`, `s.len() > 0`. `if 0` is a type error.
 - **A `bool` is not a number:** `true + 1` is a type error.
-- There is no `float.from(int)`, because a large `int` loses digits: write `n.to_float()`. There is no `str.from(x)`: write
+- There is no `int.from(float)`: that conversion can fail, so it is `int.try_from(f)`. There is no `str.from(x)`: write
   `"{x}"`.
 - A static method that a built-in type does not have is `type 'bool' has no static method 'zz'`, with the name that you wrote
   (an alias too).
@@ -162,8 +162,8 @@ is `false`, `bytes()` is `b''`. With an argument it is the error `int() takes no
 
 | Call | Help |
 |----------|-----------------|
-| `int(x)` on a `float` / a `str` | ``convert with `x.to_int()`, which gives int?`` / `int!` |
-| `float(x)` on an `int` / a `str` | ``convert with `x.to_float()`, which gives float`` / `float!` |
+| `int(x)` on a `float` / a `str` | ``convert with `x.try_into[int]()`, which gives int!`` |
+| `float(x)` on an `int` / a `str` | ``convert with `x.into[float]()`, which gives float`` / ``convert with `x.try_into[float]()`, which gives float!`` |
 | `int(x)` / `float(x)` on a `bool` | ``a bool is not a number; write `int.from(x)` `` / `` `float.from(x)` `` |
 | `str(x)` | ``render the value with `"{x}"` `` |
 | `bool(x)` | ``test the value: write `x != 0` `` for a number, `` `x != None` `` for an optional, `` `x.len() > 0` `` for a type with `len` |
@@ -205,13 +205,40 @@ A built-in type satisfies the std protocols that its declaration lists, and has 
 
 | From `A` to `B` | Can fail | Written as | Called as |
 |---|---|---|---|
-| on the target `B` | no | `fn from(x: A) -> Self` | `B.from(a)`, or `T.from(a)` with `[T: From[A]]` |
-| on the target `B` | yes | `fn try_from(x: A) -> Self!` | `B.try_from(a)`, or `T.try_from(a)` with `[T: TryFrom[A]]` |
-| on the source `A` | no | `fn into(self) -> B` | `a.into[B]()` |
-| on the source `A` | yes | `fn try_into(self) -> B!` | `a.try_into[B]()` |
+| on the target `B` | no | `fn from(x: A) -> Self` | `B.from(a)` and `a.into[B]()` |
+| on the target `B` | yes | `fn try_from(x: A) -> Self!` | `B.try_from(a)` and `a.try_into[B]()` |
+| on the source `A` | no | `fn into(self) -> B` | `a.into[B]()` only |
+| on the source `A` | yes | `fn try_into(self) -> B!` | `a.try_into[B]()` only |
 
-All four may exist for one pair of types, and each is called by its own name. None is made from another one (Rust does that):
-with only `Big.from(x: Rat)`, `r.into[Big]()` is an error.
+**Write `from` or `try_from`.** The call on the source is made from it, for built-in types too:
+
+```chezzi
+import From from std.convert
+
+struct Money(From[int]) {
+    cents: int
+    fn from(x: int) -> Money {
+        return Money(x * 100)
+    }
+}
+
+a := Money.from(5)
+b := 5.into[Money]()           # the same call
+c: Money = 5.into()            # the slot names the target
+n := "42".try_into[int]()      # int.try_from("42")
+x: float = 7.into()            # float.from(7)
+```
+
+- `a.into[B]()` runs `B.from(a)`, and picks the overload as that call does. The caller needs no import. With a bound
+  `[T: From[A]]`, `a.into[T]()` is `T.from(a)`.
+- Write `into` on the source only for a target that you cannot change. The opposite does not hold: an `into` gives no `from`.
+- `from` and `try_from` do not stand in for each other: `"5".into[int]()` is
+  ``type str has no into for int: the conversion can fail, so write `.try_into[int]()` ``.
+- **One pair has one conversion of each kind.** `B.from(x: A)` beside an `A.into -> B` is the error
+  `two conversions from A to B`, and so is `B.try_from(x: A)` beside an `A.try_into -> B!`. A `from` beside a `try_into` is
+  legal: the names differ.
+- A `from` whose body converts its own parameter to its own type, `return x.into[B]()`, calls itself. That is a
+  warning when the body does nothing else with the parameter.
 
 ```chezzi
 import From from std.convert
@@ -275,7 +302,8 @@ r: Rat = make(5)
   fits two overloads, write the type arguments or annotate the value.
 - What such a generic cannot do (a type parameter of the enclosing type, a use as a fn value, an open `T`) is in [static
   requirements](../syntax/05-structs.md).
-- `int` and `float` satisfy `From[bool]` and `TryFrom[str]`, so `lift[int](true)` works for
+- `int` satisfies `From[bool]`, `TryFrom[str]` and `TryFrom[float]`, and `float` satisfies `From[int]`, `From[bool]` and
+  `TryFrom[str]`, so `lift[int](true)` works for
   `fn lift[T: From[bool]](b: bool) -> T`.
 
 ### `Into` and `TryInto`: a conversion on the source
@@ -287,7 +315,7 @@ struct Rat(Into[float], Into[str], TryInto[int]) {
     n: int
     d: int
     fn into(self) -> float {
-        return self.n.to_float() / self.d.to_float()
+        return self.n.into[float]() / self.d.into[float]()
     }
     fn into(self) -> str {
         return "{self.n}/{self.d}"
@@ -316,8 +344,9 @@ n := r.try_into[int]()     # an error value: 1/2 is not an int
 4. With neither: ``into on Rat needs a target type: write `.into[T]()` ``. A slot that names no type does not help:
    `print(r.into())`, `id(r.into())`, `"{r.into()}"`.
 
-A target that is not there is `type Rat has no into for int (it has: float, str)`. `Rat.into[float](r)` is the same call
-through the type.
+A target that the type has no `into` for is converted by the `from` of the target. When there is none, the error is
+`type Rat has no into for P (it has: float, str)`. `Rat.into[float](r)` is the same call through the type, for the `into`s
+that `Rat` declares.
 
 **Other rules:**
 
@@ -327,6 +356,8 @@ through the type.
 - **One `into` is a plain method:** `r.into()`, and `[r].map(Rat.into)` works. `[T]` is legal when the type lists `Into[T]`.
   A method `into` on a type that lists no such protocol may take more parameters. `struct Box[T](Into[T])` with
   `fn into(self) -> T` gives an `int` for `Box(7).into[int]()`.
+- A method or a field `into` on a type that lists no such protocol is the type's own, and is never replaced.
+- **A `from` on the target does not satisfy a bound `[S: Into[float]]`.** Write `[S, T: From[S]]`.
 - **Several `into`s do not satisfy a bound `[S: Into[float]]`** or a slot of the type `Into[float]`, because only the call
   can pick the target. A type with one `into` does satisfy them.
 - As a value, `Rat.into` takes the overload that fits the fn type of its slot: `f: fn(Rat) -> float = Rat.into`. A slot that

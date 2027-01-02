@@ -774,6 +774,11 @@ impl Checker {
             // checked `declare`: that walk is rolled back, so its check reports nothing.
             self.declare_unchecked_with_span(&param.name, ty, param.name_span);
         }
+        // A nested fn reads the parameter of the conversion around it.
+        let saved_conversion = self.conversion_body.clone();
+        if !saved_in_fn {
+            self.conversion_body = self.conversion_body_of(decl, self_ty.as_ref());
+        }
         // An inline-expr body (`fn a() -> T: <expr>`) implicitly returns its single expression,
         // exactly as a `return <expr>` would. We infer that expr ONCE here and validate it against
         // the declared return type with the same diagnostics `check_return` uses — so we must NOT
@@ -869,6 +874,7 @@ impl Checker {
             );
         }
         self.pop_scope();
+        self.conversion_body = saved_conversion;
         self.current_ret = saved_ret;
         self.ret_owner = saved_ret_owner;
         self.ret_declared = saved_ret_decl;

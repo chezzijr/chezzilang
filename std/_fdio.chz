@@ -22,7 +22,7 @@ fn send_all(fd: Fd, data: bytes, limit: int) -> int! {
 # What is left of the `wait_ms` `limit` of a call that began at `start`.
 fn left(limit: int, start: float) -> int {
     if limit <= 0 { return limit }
-    spent := ((time.monotonic() - start) * 1000.0).to_int() ?? 0
+    spent := ((time.monotonic() - start) * 1000.0).try_into[int]() ?? 0
     return cmp.max(limit - spent, 0)
 }
 

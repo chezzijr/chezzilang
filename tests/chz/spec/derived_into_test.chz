@@ -1,0 +1,431 @@
+# tests/chz/spec/derived_into_test.chz: `a.into[B]()` is `B.from(a)` and `a.try_into[B]()` is
+# `B.try_from(a)` for every pair of types (Rust's blanket `impl<T, U: From<T>> Into<U> for T`), so a
+# target that declares one conversion is reached from both sides. The target is `[B]`, else the type
+# of the slot. Every row compares with the direct call on the target.
+# The rejects and the warning are Rust checker tests (`src/checker/tests/from_overloads.rs`); a
+# program that spells only `into` is `derived_into_builtin_test.chz`.
+# Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
+
+import derived_into_lib as lib
+import From, TryFrom, Into, TryInto from std.convert
+import Eq from std.cmp
+
+# ---- sources ----
+
+struct Pt {
+    x: int
+    y: int
+}
+
+enum Dir {
+    Up
+    Down
+}
+
+struct Meter {
+    n: int
+}
+
+# ---- targets ----
+
+struct One(From[int], Eq) {
+    n: int
+    fn from(x: int) -> One {
+        return One(x + 1)
+    }
+}
+
+struct Many(From[int], From[str], From[float], From[bool], From[List[int]], From[Pt], From[Dir], Eq) {
+    s: str
+    fn from(x: int) -> Many {
+        return Many("int {x}")
+    }
+    fn from(x: str) -> Many {
+        return Many("str {x}")
+    }
+    fn from(x: float) -> Many {
+        return Many("float {x}")
+    }
+    fn from(x: bool) -> Many {
+        return Many("bool {x}")
+    }
+    fn from(x: List[int]) -> Many {
+        return Many("list {x}")
+    }
+    fn from(x: Pt) -> Many {
+        return Many("pt {x.x} {x.y}")
+    }
+    fn from(x: Dir) -> Many {
+        match x {
+            Dir.Up { return Many("up") }
+            Dir.Down { return Many("down") }
+        }
+    }
+}
+
+struct Pos(TryFrom[int], TryFrom[str], Eq) {
+    n: int
+    fn try_from(x: int) -> Pos! {
+        if x < 0 {
+            return !"negative"
+        }
+        return ?Pos(x)
+    }
+    fn try_from(x: str) -> Pos! {
+        return ?Pos(x.len())
+    }
+}
+
+struct Box[T](From[T]) {
+    v: T
+    fn from(x: T) -> Box[T] {
+        return Box[T](x)
+    }
+}
+
+enum Kind(From[int], Eq) {
+    Small
+    Big
+    fn from(x: int) -> Kind {
+        return if x < 10: Kind.Small else: Kind.Big
+    }
+}
+
+test "the target in brackets" {
+    assert ("5".try_into[int]() ?? -1) == 5
+    assert ("2.5".try_into[float]() ?? -1.0) == 2.5
+    assert ((3.9).try_into[int]() ?? -1) == 3
+    assert (7).into[float]() == float.from(7)
+    assert true.into[int]() == int.from(true)
+    assert false.into[float]() == float.from(false)
+    assert (4).into[One]() == One.from(4)
+    assert (4).into[Many]() == Many.from(4)
+    assert "a".into[Many]() == Many.from("a")
+    assert (1.5).into[Many]() == Many.from(1.5)
+    assert true.into[Many]() == Many.from(true)
+    assert [1, 2].into[Many]() == Many.from([1, 2])
+    assert Pt(1, 2).into[Many]() == Many.from(Pt(1, 2))
+    assert Dir.Down.into[Many]() == Many.from(Dir.Down)
+    assert (12).into[Kind]() == Kind.Big
+    assert (3).into[Box[int]]().v == Box.from(3).v
+    assert "s".into[Box[str]]().v == "s"
+    assert [1].into[Box[List[int]]]().v == [1]
+    assert ((3).try_into[Pos]() ?? Pos(0)) == Pos(3)
+}
+
+fn many_len(m: Many) -> int {
+    return m.s.len()
+}
+
+fn to_many(x: str) -> Many {
+    return x.into()
+}
+
+fn to_many_inline(x: Pt) -> Many: x.into()
+
+fn str_to_int(s: str) -> int! {
+    return s.try_into()
+}
+
+fn plus_one(s: str) -> int! {
+    n: int = s.try_into()?
+    return ?(n + 1)
+}
+
+fn pos_plus(n: int) -> int! {
+    p := n.try_into[Pos]()?
+    return ?(p.n + 1)
+}
+
+test "the slot names the target" {
+    f: float = (7).into()
+    assert f == 7.0
+    m: Many = Dir.Up.into()
+    assert m == Many.from(Dir.Up)
+    b: Box[int] = (5).into()
+    assert b.v == 5
+    k: Kind = (3).into()
+    assert k == Kind.Small
+    assert many_len("abc".into()) == many_len(Many.from("abc"))
+    assert to_many("q") == Many.from("q")
+    assert to_many_inline(Pt(3, 4)) == Many.from(Pt(3, 4))
+    xs: List[One] = [(1).into(), (2).into()]
+    assert xs == [One(2), One(3)]
+}
+
+fn or_six(s: str) -> int {
+    n: int = s.try_into() else { return 6 }
+    return n
+}
+
+test "the slot of a fallible conversion" {
+    n: int! = "12".try_into()
+    assert (n ?? -1) == 12
+    e: int! = "x".try_into()
+    match e {
+        ?v { assert false, "converted {v}" }
+        !err { assert err.error() == "cannot parse 'x' as int" }
+    }
+    assert (str_to_int("8") ?? -1) == 8
+    assert (plus_one("8") ?? -1) == 9
+    assert (plus_one("z") ?? -1) == -1
+    assert (pos_plus(1) ?? -1) == 2
+    assert (pos_plus(-1) ?? -7) == -7
+    d: int = "z".try_into() ?? 4
+    assert d == 4
+    assert or_six("z") == 6
+    assert or_six("9") == 9
+}
+
+test "under a question dot" {
+    a: int? = ?5
+    x: float? = a?.into()
+    assert (x ?? 0.0) == 5.0
+    assert (a?.into[One]() ?? One(0)) == One.from(5)
+    none: int? = None
+    assert (none?.into[One]() ?? One(0)) == One(0)
+}
+
+# ---- a type param as the target and as the source ----
+
+fn conv[S, T: From[S]](x: S) -> T {
+    return x.into[T]()
+}
+
+fn conv_slot[T: From[int] + From[str]](n: int, s: str) -> (T, T) {
+    a: T = n.into()
+    return (a, s.into())
+}
+
+fn parse[T: TryFrom[str]](s: str) -> T! {
+    return s.try_into()
+}
+
+fn parse_or[T: TryFrom[str]](s: str, d: T) -> T {
+    return s.try_into() ?? d
+}
+
+fn later[T: From[int]](n: int) -> fn() -> T {
+    return fn() -> T: (n + 1).into[T]()
+}
+
+fn local_only[T: From[int]](n: int, show: fn(T) -> str) -> str {
+    t: T = n.into()
+    return show(t)
+}
+
+test "a type param is a target and a source" {
+    o: One = conv(4)
+    assert o == One.from(4)
+    assert conv[str, Many]("z") == Many.from("z")
+    assert conv[int, float](3) == 3.0
+    a, b := conv_slot[Many](1, "s")
+    assert a == Many.from(1) and b == Many.from("s")
+    assert (parse[int]("31") ?? 0) == 31
+    assert (parse[Pos]("abc") ?? Pos(0)) == Pos(3)
+    assert parse_or("4.5", 0.0) == 4.5
+    assert parse_or("x", 7) == 7
+    assert later[One](3)() == One(5)
+    assert local_only[One](1, fn(t): "{t.n}") == "2"
+}
+
+# ---- spawn and defer ----
+
+log: List[str] = []
+
+# The lines logged since the last call.
+fn taken() -> List[str] {
+    out := log[0..log.len()]
+    while log.len() > 0 {
+        _ := log.pop()
+    }
+    return out
+}
+
+struct Logged(From[Pt], From[int]) {
+    n: int
+    fn from(x: Pt) -> Logged {
+        log.push("pt {x.x}")
+        return Logged(x.x)
+    }
+    fn from(x: int) -> Logged {
+        log.push("int {x}")
+        return Logged(x)
+    }
+}
+
+fn next_pt(n: int) -> Pt {
+    log.push("recv {n}")
+    return Pt(n, 0)
+}
+
+fn log_as[T: From[int]](n: int) {
+    defer n.into[T]()
+    log.push("body")
+}
+
+test "a deferred conversion reads its receiver at the statement" {
+    fn body() {
+        n := 1
+        defer next_pt(n).into[Logged]()
+        defer n.into[Logged]()
+        n = 2
+        log.push("body")
+    }
+    body()
+    assert taken() == ["recv 1", "body", "int 1", "pt 1"]
+    log_as[Logged](4)
+    assert taken() == ["body", "int 4"]
+    # A builtin target: the native operation runs as a deferred call too.
+    fn builtins() {
+        defer "x".try_into[int]()
+        defer (3).into[float]()
+    }
+    builtins()
+}
+
+test "a spawned conversion" {
+    parallel {
+        spawn next_pt(8).into[Logged]()
+    }
+    assert taken() == ["recv 8", "pt 8"]
+    parallel {
+        spawn (3).into[float]()
+    }
+}
+
+test "the receiver runs once" {
+    l := next_pt(3).into[Logged]()
+    assert l.n == 3
+    assert taken() == ["recv 3", "pt 3"]
+}
+
+# ---- an own into beside a derived one ----
+
+struct Rat(Into[float], Into[str], TryInto[int]) {
+    n: int
+    d: int
+    fn into(self) -> float {
+        return float.from(self.n) / float.from(self.d)
+    }
+    fn into(self) -> str {
+        return "{self.n}/{self.d}"
+    }
+    fn try_into(self) -> int! {
+        return ?self.n
+    }
+}
+
+struct Lone(Into[str]) {
+    n: int
+    fn into(self) -> str {
+        return "lone {self.n}"
+    }
+}
+
+struct Num(From[Rat], From[Lone], TryFrom[Rat], Eq) {
+    n: int
+    fn from(x: Rat) -> Num {
+        return Num(x.n * 10)
+    }
+    fn from(x: Lone) -> Num {
+        return Num(x.n * 100)
+    }
+    fn try_from(x: Rat) -> Num! {
+        return ?Num(x.n * 1000)
+    }
+}
+
+test "an own into wins for its targets and any other target is derived" {
+    r := Rat(1, 2)
+    assert r.into[float]() == 0.5
+    assert r.into[str]() == "1/2"
+    assert r.into[Num]() == Num(10)
+    n: Num = r.into()
+    assert n == Num(10)
+    s: str = r.into()
+    assert s == "1/2"
+    assert (r.try_into[int]() ?? 0) == 1
+    assert (r.try_into[Num]() ?? Num(0)) == Num(1000)
+    t: Num = r.try_into() ?? Num(0)
+    assert t == Num(1000)
+    l := Lone(3)
+    assert l.into() == "lone 3"
+    assert l.into[str]() == "lone 3"
+    assert l.into[Num]() == Num(300)
+    k: Num = l.into()
+    assert k == Num(300)
+}
+
+# A plain method of the name (no protocol in the list) is the type's own.
+struct Plain {
+    n: int
+    fn into(self) -> int {
+        return self.n
+    }
+}
+
+struct FieldInto {
+    into: fn() -> int
+}
+
+test "a plain method named into stays the types own" {
+    assert Plain(4).into() == 4
+    assert FieldInto(fn(): 6).into() == 6
+}
+
+# ---- a protocol parameter, two modules, a child ----
+
+protocol Shape {
+    fn area(self) -> int
+}
+
+struct Sq(Shape) {
+    s: int
+    fn area(self) -> int {
+        return self.s * self.s
+    }
+}
+
+struct Area(From[Shape]) {
+    n: int
+    fn from(x: Shape) -> Area {
+        return Area(x.area())
+    }
+}
+
+test "a protocol parameter takes each type that satisfies it" {
+    assert Sq(3).into[Area]().n == Area.from(Sq(3)).n
+    s: Shape = Sq(4)
+    assert s.into[Area]().n == 16
+}
+
+test "the target is in another module" {
+    assert (3).into[lib.Meters]().n == 3
+    assert "four".into[lib.Meters]().n == 4
+    m: lib.Meters = (9).into()
+    assert m.n == 9
+    assert lib.wants_meters((6).into()) == 6
+    assert ((4).try_into[lib.Even]() ?? lib.Even(0)).n == 4
+    match (5).try_into[lib.Even]() {
+        ?v { assert false, "converted {v}" }
+        !e { assert e.error() == "5 is odd" }
+    }
+}
+
+struct Node {
+    v: int
+    kid: Node?
+}
+
+struct Depth(From[Node]) {
+    n: int
+    fn from(x: Node) -> Depth {
+        kid := x.kid else { return Depth(1) }
+        return Depth(kid.into[Depth]().n + 1)
+    }
+}
+
+test "a conversion recurses on a child" {
+    assert Node(1, ?Node(2, ?Node(3, None))).into[Depth]().n == 3
+}

@@ -185,7 +185,7 @@ Numbers: [`benchmarks.md`](benchmarks.md). The JIT contract: [`jit-abi.md`](../d
 | A wait-for graph that reports a partial deadlock | a partial deadlock hangs, as in Go; `chezzi test --timeout` is the backstop (owner, 2026-11-17) |
 | `ref T` / `Ref[T]` | a one-field `struct` in a task, `Shared[T]` across tasks |
 | `cast[T](v: Any) -> T?` | no use case (owner: do not lean on `Any`). Only scalars, `str`, bare containers and named types would be sound |
-| A blanket `into` from a `from`; free overloading of plain methods | one `from` per source type is picked by the argument's type; `x.into[T]()` names its target |
+| Free overloading of plain methods | one `from` per source type is picked by the argument's type; `x.into[T]()` names its target |
 | Monomorphization, lifetimes, `::<>` | generics stay erased, with hidden witnesses |
 | Implicit wrap of a plain value, a force-unwrap operator, `if v := x`, a `fail` keyword, `void`, a return type inferred from `return`s | `?x`, `else` that leaves, `return !e`, `()` |
 | Defaults and named arguments on built-in methods | user functions, methods and constructors have them |

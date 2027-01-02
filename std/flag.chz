@@ -37,8 +37,8 @@ import std.math as math
 
 # Parse an int like Go's `strconv.ParseInt(s, 0, 64)`: base from `0x`/`0o`/`0b` (any case) or a
 # leading `0` (octal), otherwise decimal. `_` is allowed only between digits or right after a base
-# prefix; no whitespace or second sign. Errors use the "cannot parse" wording of the `to_int`
-# family.
+# prefix; no whitespace or second sign. Errors use the "cannot parse" wording of
+# `int.try_from`.
 fn _parse_go_int(s: str) -> int!str {
     bad := "cannot parse '" + s + "' as an integer"
     body := s

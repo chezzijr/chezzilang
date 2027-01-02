@@ -179,9 +179,12 @@ impl PreludeUse {
     fn named_in(source: &str, words: &Words) -> Self {
         Self(
             PRELUDE_TYPES.map(|p| p.words.iter().any(|w| source.contains(w))),
-            prelude_native_body_names()
-                .iter()
-                .any(|n| words.members.binary_search(n).is_ok()),
+            words.members.iter().any(|w| {
+                reached_by(w).any(|n| {
+                    let names = prelude_native_body_names();
+                    names.binary_search_by(|b| b.as_str().cmp(n)).is_ok()
+                })
+            }),
         )
     }
 
@@ -341,7 +344,7 @@ impl ModuleGraph {
             .words
             .iter()
             .filter(|(file, _)| **file != lm.file)
-            .flat_map(|(_, w)| w.members.iter().map(String::as_str))
+            .flat_map(|(_, w)| w.members.iter().flat_map(|m| reached_by(m)))
             .chain(calls.remove(&None).unwrap_or_default())
             .collect();
         while let Some(name) = queue.pop() {
@@ -2124,6 +2127,12 @@ fn shared_std_parse_at(index: usize, dotted: &[String]) -> Option<&'static Share
             })
         })
         .as_ref()
+}
+
+/// The methods that a member spelled `member` can name: itself, and the static conversion that
+/// `x.into[T]()` runs on its target with no source that spells it.
+fn reached_by(member: &str) -> impl Iterator<Item = &str> {
+    std::iter::once(member).chain(crate::checker::derived_from(member))
 }
 
 /// The names of the bodied methods of the `native struct` and `native enum` decls of `module`, sorted

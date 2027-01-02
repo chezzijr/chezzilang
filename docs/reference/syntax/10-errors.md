@@ -300,7 +300,7 @@ fn load(path: str) -> Config!str {
         log("cannot read {path}: {e}")
         return !e
     }
-    port := text.to_int() else {        # without the error; the only form for a T?
+    port := text.try_into[int]() else {        # without the error; the only form for a T?
         return !"not a number"
     }
     lo, hi := bounds(path) else e {     # bounds() -> (int, int)!str
@@ -337,8 +337,8 @@ When a failure can only be a bug, take the value by force. There is no `x!` oper
 ```chezzi
 x: int? = ?5
 n := x.unwrap()                       # 5
-m := "42".to_int().expect("day 1")    # 42
-"x".to_int().expect("day 1")          # panics: day 1: to_int: cannot parse 'x' as int
+m := "42".try_into[int]().expect("day 1")    # 42
+"x".try_into[int]().expect("day 1")          # panics: day 1: cannot parse 'x' as int
 ```
 
 | Method | On `None` | On an error |
@@ -348,7 +348,7 @@ m := "42".to_int().expect("day 1")    # 42
 
 - A `recover` catches the panic.
 - `x.unwrap()` is the method of the carrier, and `x?.unwrap()` a method of the value inside.
-- `else` does not fit in a one-line closure; use `expect` there: `lines.map(fn(s): s.to_int().expect("day 1"))`.
+- `else` does not fit in a one-line closure; use `expect` there: `lines.map(fn(s): s.try_into[int]().expect("day 1"))`.
 - To check a condition, not a carrier, use [`assert`](11-testing-and-entry.md).
 
 **How a carrier prints**, in `print`, a string, a container, an `assert` message or a fault:

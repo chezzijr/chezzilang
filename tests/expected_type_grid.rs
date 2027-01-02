@@ -1251,7 +1251,7 @@ const BOX_ROWS: &[(&str, &str, Out)] = &[
     (
         "int_into_float",
         "x: H[float] = H(5)",
-        Out::Rejects("write 1.0 (or x.to_float())"),
+        Out::Rejects("write 1.0 (or x.into[float]())"),
     ),
     (
         "plain_into_optional",
@@ -1375,7 +1375,7 @@ const FORM_ROWS: &[FormRow] = &[
     (
         4,
         "2.5, fn(x): x",
-        Err("returns int, expected float \u{2014} write 1.0 (or x.to_float())"),
+        Err("returns int, expected float \u{2014} write 1.0 (or x.into[float]())"),
     ),
     (4, "5, ident", Ok("int")),
     (5, "1, \"a\"", Err("has type str, expected int")),
@@ -1765,7 +1765,7 @@ const LIT_ROWS: &[(&str, &str, Out)] = &[
     (
         "list/int_into_float",
         "x: Iterable[float] = [1]",
-        Out::Rejects("write 1.0 (or x.to_float())"),
+        Out::Rejects("write 1.0 (or x.into[float]())"),
     ),
     (
         "list/variable",

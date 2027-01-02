@@ -286,14 +286,14 @@ fn inv(u: Rat) -> Rat {  # invert a rat
 # print eval in floating point of PS at x=c to n terms
 fn evaln(c: Rat, U: Dch, n: int) {
     xn := 1.0  # Go: xn := float64(1)
-    x := c.num.to_float() / c.den.to_float()  # Go: float64(c.num) / float64(c.den)
+    x := c.num.into[float]() / c.den.into[float]()  # Go: float64(c.num) / float64(c.den)
     val := 0.0  # Go: val := float64(0)
     for _i in 0..n {
         u := get(U)
         if end(u) != 0 {
             break
         }
-        val = val + x * u.num.to_float() / u.den.to_float()
+        val = val + x * u.num.into[float]() / u.den.into[float]()
         xn = xn * x
     }
     print(val)  # Go: print(val, "\n")

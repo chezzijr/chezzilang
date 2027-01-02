@@ -14,7 +14,7 @@ fn read_tokens() -> List[str] {
 }
 
 fn int_at(toks: List[str], i: int) -> int {
-    return toks[i].trim().to_int() ?? panic("input is not an int: {toks[i]}")
+    return toks[i].trim().try_into[int]() ?? panic("input is not an int: {toks[i]}")
 }
 
 fn main() {

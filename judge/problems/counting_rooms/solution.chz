@@ -23,8 +23,8 @@ fn read_tokens() -> List[str] {
 
 fn main() {
     toks := read_tokens()
-    n := toks[0].to_int() ?? panic("input is not an int")
-    m := toks[1].to_int() ?? panic("input is not an int")
+    n := toks[0].try_into[int]() ?? panic("input is not an int")
+    m := toks[1].try_into[int]() ?? panic("input is not an int")
 
     cells: List[List[str]] = []
     for r in 0..n {

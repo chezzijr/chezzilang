@@ -145,6 +145,8 @@ pub fn resolve_call_tables_standalone_no_memo(stmts: &[Stmt]) -> CallTables {
 /// It compares VALUES, never mere presence: a same-key/same-value re-insert is NORMAL and benign
 /// (two call sites omitting the same default, or one module re-checked), and a presence-checking
 /// guard would reject every program with a same-module default.
+///
+/// Returns whether the entry is new.
 pub(crate) fn record_call_table_entry<K, V>(
     map: &mut HashMap<K, V>,
     conflicts: &mut Vec<(Span, String)>,
@@ -152,7 +154,8 @@ pub(crate) fn record_call_table_entry<K, V>(
     value: V,
     what: &str,
     span: Span,
-) where
+) -> bool
+where
     K: std::hash::Hash + Eq,
     V: PartialEq,
 {
@@ -172,8 +175,10 @@ pub(crate) fn record_call_table_entry<K, V>(
         )),
         None => {
             map.insert(key, value);
+            return true;
         }
     }
+    false
 }
 
 /// M24 — build the [`WitnessKey`] for a call site that needs static-witness arguments: `(module,

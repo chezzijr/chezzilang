@@ -1894,7 +1894,7 @@ fn last_link(e: &Expr) -> (String, bool) {
             let (name, opt) = last_link(callee);
             (name, opt)
         }
-        // `?x` wraps the value (`?1?.to_float()`): the link is inside.
+        // `?x` wraps the value (`?1?.into()`): the link is inside.
         ExprKind::Unary { expr, .. } => last_link(expr),
         ExprKind::Field { name, .. } => (name.clone(), false),
         ExprKind::OptChain { name, .. } => (name.clone(), true),
@@ -1918,16 +1918,10 @@ fn a_trailing_dot_continues_the_chain_on_a_deeper_line() {
 
 #[test]
 fn an_optional_chain_continues_with_either_dot_form() {
-    let leading = "x := ?1\n    ?.to_float()\n";
-    assert_eq!(
-        last_link(&let_value(leading)),
-        ("to_float".to_string(), true)
-    );
-    let trailing = "x := ?1?.\n    to_float()\n";
-    assert_eq!(
-        last_link(&let_value(trailing)),
-        ("to_float".to_string(), true)
-    );
+    let leading = "x := ?1\n    ?.into()\n";
+    assert_eq!(last_link(&let_value(leading)), ("into".to_string(), true));
+    let trailing = "x := ?1?.\n    into()\n";
+    assert_eq!(last_link(&let_value(trailing)), ("into".to_string(), true));
 }
 
 #[test]
@@ -1951,8 +1945,8 @@ fn a_dedented_leading_dot_is_not_a_continuation() {
 
 #[test]
 fn a_binary_operand_does_not_continue_the_chain() {
-    // `a + b` then a deeper `.to_float()` ends the statement at `b`; the dot starts a statement.
-    let e = parse_err("a := 1\nb := 2\nc := a + b\n    .to_float()\n");
+    // `a + b` then a deeper `.into()` ends the statement at `b`; the dot starts a statement.
+    let e = parse_err("a := 1\nb := 2\nc := a + b\n    .into()\n");
     assert!(e.message.contains("expected end of line"), "got: {e}");
 }
 
@@ -1970,7 +1964,7 @@ fn a_trailing_dot_needs_a_deeper_member_line() {
 
 #[test]
 fn int_then_dot_keeps_its_chain_meaning() {
-    // `1.to_float()` is Int, Dot, Ident (the lexer does not eat a dot without a digit).
-    let e = let_value("x := 1.to_float()\n");
-    assert_eq!(last_link(&e), ("to_float".to_string(), false));
+    // `1.into()` is Int, Dot, Ident (the lexer does not eat a dot without a digit).
+    let e = let_value("x := 1.into()\n");
+    assert_eq!(last_link(&e), ("into".to_string(), false));
 }

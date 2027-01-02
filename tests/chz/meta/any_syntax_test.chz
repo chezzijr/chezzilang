@@ -31,7 +31,7 @@ fn some_point(ok: bool) -> Point? {
 }
 
 fn parse(s: str) -> int! {
-    return s.to_int()
+    return s.try_into[int]()
 }
 
 fn pick[T](a: T, b: T) -> T {

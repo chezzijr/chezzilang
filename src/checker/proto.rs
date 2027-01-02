@@ -350,15 +350,19 @@ impl Checker {
     }
 
     /// Every method name of `ty`'s method set, declared and intrinsic, sorted: the near-miss
-    /// candidates of a method-call miss.
+    /// candidates of a method-call miss. A builtin's `_` native is no candidate outside std.
     pub(super) fn method_set_names(&self, ty: &Ty) -> Vec<String> {
         let scalar = ty.scalar();
         let mut names: Vec<String> = match self.nominal_method_table(scalar) {
             Some(methods) => methods.keys().cloned().collect(),
             None => BuiltinType::of(scalar)
                 .and_then(|b| self.struct_shape(b.name()))
-                .map(|info| info.methods.keys().cloned().collect())
-                .unwrap_or_default(),
+                .map(|info| info.methods.keys())
+                .into_iter()
+                .flatten()
+                .filter(|n| !self.std_internal_hidden(n))
+                .cloned()
+                .collect(),
         };
         names.extend(self.intrinsic_method_names(ty));
         names.sort();

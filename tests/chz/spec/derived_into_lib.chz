@@ -1,0 +1,29 @@
+# Helper MODULE for `derived_into_test.chz`: conversion targets that live in ANOTHER module than
+# the source. Not a `*_test.chz`, so `chezzi test` never runs it alone. This module imports the
+# protocols; the caller of `a.into[B]()` needs no import.
+
+import From, TryFrom from std.convert
+
+struct Meters(From[int], From[str]) {
+    n: int
+    fn from(x: int) -> Meters {
+        return Meters(x)
+    }
+    fn from(x: str) -> Meters {
+        return Meters(x.len())
+    }
+}
+
+struct Even(TryFrom[int]) {
+    n: int
+    fn try_from(x: int) -> Even! {
+        if x % 2 != 0 {
+            return !"{x} is odd"
+        }
+        return ?Even(x)
+    }
+}
+
+fn wants_meters(m: Meters) -> int {
+    return m.n
+}

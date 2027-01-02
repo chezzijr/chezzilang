@@ -120,9 +120,10 @@ fn from_overload_declaration_grid() {
         ),
         (
             "a from and a try_from of different sources",
-            rat(&format!("{to_int}    fn try_from(x: str) -> Rat! {{\n        return ?Rat(x.to_int()?)\n    }}\n")),
+            rat(&format!("{to_int}    fn try_from(x: str) -> Rat! {{\n        return ?Rat(x.try_into[int]()?)\n    }}\n")),
         ),
-        // No one owner per conversion pair: Chezzi has no blanket impl to make them clash.
+        // Each is called by its own name, and `from` gives no `try_from` (rustc E0119: its blanket
+        // `TryFrom` clashes).
         (
             "a from and a try_from of one source",
             rat(&format!("{to_int}    fn try_from(x: int) -> Rat! {{\n        return ?Rat(x)\n    }}\n")),
@@ -316,6 +317,15 @@ fn from_overload_call_grid() {
     let accept_builtin: Vec<(&str, String)> = vec![
         ("int.from a bool", builtin("n: int = int.from(true)")),
         ("float.from a bool", builtin("x: float = float.from(false)")),
+        ("float.from an int", builtin("x: float = float.from(3)")),
+        (
+            "int.try_from a float",
+            builtin("n: int! = int.try_from(3.9)"),
+        ),
+        (
+            "float.from as a value, picked by its slot",
+            builtin("f: fn(int) -> float = float.from"),
+        ),
         (
             "int.try_from a str",
             builtin("n: int! = int.try_from(\"5\")"),
@@ -330,11 +340,6 @@ fn from_overload_call_grid() {
         ),
     ];
     let reject: Vec<(&str, String, &str)> = vec![
-        (
-            "float.from an int (lossy past 2^53, rustc E0277)",
-            builtin("x := float.from(3)"),
-            "argument 1 of 'from': expected bool, found int",
-        ),
         (
             "int.from a str (a parse is try_from)",
             builtin("n := int.from(\"5\")"),
@@ -427,8 +432,8 @@ fn from_overload_bound_pick_ignores_declaration_order() {
 }
 
 /// The instance conversion `fn into(self) -> T` / `fn try_into(self) -> T!` (Rust `impl Into<T>`,
-/// `impl TryInto<T>`), overloaded by the return type and picked by `r.into[T]()`. A conversion pair
-/// may have several owners (`B.from(A)` beside `A.into -> B`): Chezzi has no blanket impl. The
+/// `impl TryInto<T>`), overloaded by the return type and picked by `r.into[T]()`. A target with a
+/// `from` gives the source that `into`, so a pair has one owner of each kind (rustc E0119). The
 /// program imports the four conversion protocols (line 1), then `Rat` (methods `rat`), then `Big`
 /// (methods `big`), then `main` running `stmt`. Each accept cell type-checks clean; each reject
 /// cell gives its message, and a cell the overload gate admits never also says "already defined".
@@ -502,10 +507,6 @@ fn into_overload_grid() {
             src(&format!("{to_float}    fn from(x: float) -> Rat {{\n        return Rat(0)\n    }}\n"), "", "f: float = r.into[float]()"),
         ),
         (
-            "Rat.into -> Big and Big.from(Rat)",
-            src(to_big, big_from, "b: Big = r.into[Big]()\n    c := Big.from(r)"),
-        ),
-        (
             "Rat.into -> Big and Big.try_from(Rat)",
             src(to_big, big_try_from, "b: Big = r.into[Big]()"),
         ),
@@ -514,11 +515,100 @@ fn into_overload_grid() {
             src(try_to_big, big_from, "c := Big.from(r)"),
         ),
         (
+            "Big.from(Rat) gives Rat an into, beside its own",
+            src(&three, big_from, "b: Big = r.into()\n    c := r.into[Big]()\n    f: float = r.into()"),
+        ),
+        (
+            "Big.try_from(Rat) gives Rat a try_into",
+            src("", big_try_from, "b: Big! = r.try_into()\n    c: Big = r.try_into() ?? Big(0)"),
+        ),
+        (
             "into -> float and try_into -> float! on one type",
             src(&format!("{to_float}    fn try_into(self) -> float! {{\n        return ?0.5\n    }}\n"), "", "f := 1"),
         ),
     ];
     let reject: Vec<(&str, String, &str)> = vec![
+        (
+            "Rat.into -> Big and Big.from(Rat)",
+            src(to_big, big_from, "f := 1"),
+            "two conversions from Rat to Big: Rat.into at 4:8 and Big.from(x: Rat) at 10:8",
+        ),
+        (
+            "Rat.try_into -> Big! and Big.try_from(Rat)",
+            src(try_to_big, big_try_from, "f := 1"),
+            "two conversions from Rat to Big: Rat.try_into at 4:8 and Big.try_from(x: Rat) at 10:8",
+        ),
+        (
+            "one of several into conflicts",
+            src(&format!("{three}{to_big}"), big_from, "f := 1"),
+            "two conversions from Rat to Big: Rat.into at 13:8 and Big.from(x: Rat) at 19:8",
+        ),
+        (
+            "the target is declared first",
+            format!(
+                "{CONV}struct Big(From[Rat]) {{\n    n: int\n{big_from}}}\nstruct Rat(Into[Big]) {{\n    n: int\n{to_big}}}\n"
+            ),
+            "two conversions from Rat to Big: Rat.into at 10:8 and Big.from(x: Rat) at 4:8",
+        ),
+        (
+            "a from that takes a protocol the source satisfies",
+            format!(
+                "{CONV}protocol Shape {{\n    fn area(self) -> int\n}}\nstruct Big(From[Shape]) {{\n    n: int\n    fn from(x: Shape) -> Big {{\n        return Big(x.area())\n    }}\n}}\nstruct Rat(Shape, Into[Big]) {{\n    n: int\n    fn area(self) -> int {{\n        return 1\n    }}\n{to_big}}}\n"
+            ),
+            "two conversions from Rat to Big: Rat.into at 16:8 and Big.from(x: Shape) at 7:8",
+        ),
+        (
+            "no conversion at all",
+            src("", "", "b := r.into[Big]()"),
+            "type Rat has no into for Big",
+        ),
+        (
+            "no conversion for the annotation",
+            src("", "", "b: Big = r.into()"),
+            "type Rat has no into for Big",
+        ),
+        (
+            "only a conversion that can fail",
+            src("", big_try_from, "b := r.into[Big]()"),
+            "type Rat has no into for Big: the conversion can fail, so write `.try_into[Big]()`",
+        ),
+        (
+            "only a conversion that never fails",
+            src("", big_from, "b := r.try_into[Big]()"),
+            "type Rat has no try_into for Big: the conversion never fails, so write `.into[Big]()`",
+        ),
+        (
+            "its own set has only the one that can fail",
+            src(&three, "", "n: int = r.into()"),
+            "type Rat has no into for int (it has: float, str): the conversion can fail, so write `.try_into[int]()`",
+        ),
+        (
+            "no target type on a builtin",
+            src("", "", "x := 5.into()"),
+            "into on int needs a target type: write `.into[T]()`",
+        ),
+        (
+            "an argument to a derived into",
+            src("", big_from, "b := r.into[Big](3)"),
+            "into takes no argument, found 1",
+        ),
+        (
+            "two type arguments",
+            src("", big_from, "b := r.into[Big, int]()"),
+            "into takes 1 type argument (the target), found 2",
+        ),
+        (
+            "a receiver two from take",
+            src("", "    fn from(x: List[int]) -> Big {\n        return Big(0)\n    }\n    fn from(x: List[str]) -> Big {\n        return Big(1)\n    }\n", "b := [].into[Big]()"),
+            "type annotations needed: Big.from has 2 overloads that take List[?] (List[int], List[str])",
+        ),
+        (
+            "a derived into meets no Into bound",
+            format!(
+                "{CONV}struct Rat {{\n    n: int\n}}\nstruct Big(From[Rat]) {{\n    n: int\n{big_from}}}\nfn use_it[S: Into[Big]](s: S) {{}}\nfn main() {{\n    use_it(Rat(1))\n}}\nmain()\n"
+            ),
+            "type Rat does not satisfy Into",
+        ),
         (
             "no target type",
             src(&three, "", "f := r.into()"),
@@ -631,11 +721,26 @@ fn protocol_slot_gate_grid() {
             ),
         ),
         (
-            "A into -> B beside B from(x: A)",
-            "import From, Into from std.convert\nstruct A(Into[B]) {\n    n: int\n    fn into(self) -> B {\n        return B(self.n)\n    }\n}\nstruct B(From[A]) {\n    n: int\n    fn from(x: A) -> B {\n        return B(x.n)\n    }\n}\nfn main() {\n    b: B = A(1).into()\n    print(B.from(A(2)).n + b.n)\n}\nmain()\n".to_string(),
+            "Box[T] into -> T beside B from(x: Box[int])",
+            "import From, Into from std.convert\nstruct Box[T](Into[T]) {\n    v: T\n    fn into(self) -> T {\n        return self.v\n    }\n}\nstruct B(From[Box[int]]) {\n    n: int\n    fn from(x: Box[int]) -> B {\n        return B(x.v)\n    }\n}\nfn main() {\n    print(Box(1).into[B]().n + Box(1).into[int]())\n}\nmain()\n".to_string(),
         ),
     ];
     let reject: Vec<(&str, String, &str)> = vec![
+        (
+            "Box[T] into -> T beside B from(x: Box[B])",
+            "import From, Into from std.convert\nstruct Box[T](Into[T]) {\n    v: T\n    fn into(self) -> T {\n        return self.v\n    }\n}\nstruct B(From[Box[B]]) {\n    n: int\n    fn from(x: Box[B]) -> B {\n        return B(x.v.n)\n    }\n}\nfn main() {\n    print(1)\n}\nmain()\n".to_string(),
+            "two conversions from Box[B] to B: Box[B].into at 4:8 and B.from(x: Box[B]) at 10:8",
+        ),
+        (
+            "B try_from(x: Box[B]) before Box[T] try_into -> T!",
+            "import TryFrom, TryInto from std.convert\nstruct B(TryFrom[Box[B]]) {\n    n: int\n    fn try_from(x: Box[B]) -> B! {\n        return ?B(x.v.n)\n    }\n}\nstruct Box[T](TryInto[T]) {\n    v: T\n    fn try_into(self) -> T! {\n        return ?self.v\n    }\n}\nfn main() {\n    print(1)\n}\nmain()\n".to_string(),
+            "two conversions from Box[B] to B: Box[B].try_into at 10:8 and B.try_from(x: Box[B]) at 4:8",
+        ),
+        (
+            "A into -> B beside B from(x: A)",
+            "import From, Into from std.convert\nstruct A(Into[B]) {\n    n: int\n    fn into(self) -> B {\n        return B(self.n)\n    }\n}\nstruct B(From[A]) {\n    n: int\n    fn from(x: A) -> B {\n        return B(x.n)\n    }\n}\nfn main() {\n    b: B = A(1).into()\n    print(B.from(A(2)).n + b.n)\n}\nmain()\n".to_string(),
+            "two conversions from A to B",
+        ),
         (
             "two parse with no protocol",
             format!("{two_parse_raw}{}", main("print(1)")),
@@ -878,4 +983,121 @@ fn slot_pick_grid() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The conflict of `into_overload_grid` across two modules: the module of the source names the
+/// target's, so it reports the pair, once.
+#[test]
+fn a_conversion_pair_declared_in_two_modules_is_one_error() {
+    let lib = "import From from std.convert\nprotocol Shape {\n    fn area(self) -> int\n}\nstruct Big(From[Shape]) {\n    n: int\n    fn from(x: Shape) -> Big {\n        return Big(x.area())\n    }\n}\nstruct Box[T](From[T]) {\n    v: T\n    fn from(x: T) -> Box[T] {\n        return Box[T](x)\n    }\n}\n";
+    let main = |target: &str, body: &str| {
+        format!(
+            "import Into from std.convert\nimport Shape, Big, Box from lib\nstruct Sq(Shape, Into[{target}]) {{\n    s: int\n    fn area(self) -> int {{\n        return 1\n    }}\n    fn into(self) -> {target} {{\n        return {body}\n    }}\n}}\n"
+        )
+    };
+    for (target, body, needle) in [
+        (
+            "Big",
+            "Big(1)",
+            "two conversions from Sq to Big: Sq.into at 8:8 and Big.from(x: Shape) at 7:8 in module 'lib'",
+        ),
+        (
+            "Box[Sq]",
+            "Box(self)",
+            "two conversions from Sq to Box[Sq]: Sq.into at 8:8 and Box[Sq].from(x: Sq) at 13:8 in module 'lib'",
+        ),
+    ] {
+        let errs = check_files(&[("lib.chz", lib), ("main.chz", &main(target, body))]);
+        assert!(
+            errs.len() == 1 && errs[0].message.contains(needle),
+            "{target}: {errs:?}"
+        );
+    }
+    let other = main("Box[int]", "Box(1)");
+    let errs = check_files(&[("lib.chz", lib), ("main.chz", &other)]);
+    assert!(errs.is_empty(), "Box[int] takes no Sq: {errs:?}");
+}
+
+/// A `from` that converts its own parameter to its own type calls itself. The warning's gate is the
+/// runtime: each warned program overflows the stack, and each silent one ends.
+#[test]
+fn a_from_that_derives_itself_warns() {
+    let src = |body: &str| {
+        format!(
+            "{FROM}struct A {{\n    n: int\n    kid: A?\n}}\nstruct B(From[A], From[int], TryFrom[A]) {{\n    n: int\n    fn from(x: A) -> B {{\n{body}    }}\n    fn from(x: int) -> B {{\n        return B(x)\n    }}\n    fn try_from(x: A) -> B! {{\n        return ?B(x.n)\n    }}\n}}\nprint(B.from(A(1, ?A(2, None))).n)\n"
+        )
+    };
+    let warned = [
+        "        return x.into[B]()\n",
+        "        return x.into()\n",
+        "        f := fn() -> B: x.into[B]()\n        return f()\n",
+    ];
+    let silent = [
+        (
+            "a child",
+            "        k := x.kid else { return B(0) }\n        return k.into[B]()\n",
+        ),
+        ("another overload", "        return x.n.into[B]()\n"),
+        ("the other kind", "        return x.try_into[B]() ?? B(7)\n"),
+        (
+            "the parameter assigned first",
+            "        k := x.kid else { return B(0) }\n        x = k\n        return x.into[B]()\n",
+        ),
+        (
+            "the parameter changed first",
+            "        if x.n == 0 { return B(0) }\n        x.n -= 1\n        return x.into[B]()\n",
+        ),
+        (
+            "the parameter handed to a fn that changes it",
+            "        if x.n == 0 { return B(0) }\n        fn dec(a: A) {\n            a.n -= 1\n        }\n        dec(x)\n        return x.into[B]()\n",
+        ),
+        (
+            "a local of the same name",
+            "        if x.n == 9 { return B(9) }\n        x := A(9, None)\n        return x.into[B]()\n",
+        ),
+        (
+            "a local of the same name in a block",
+            "        if x.n < 5 {\n            x := A(9, None)\n            return x.into[B]()\n        }\n        return B(3)\n",
+        ),
+        (
+            "the parameter of a closure",
+            "        if x.n == 4 { return B(4) }\n        f := fn(x: A) -> B: x.into[B]()\n        return f(A(4, None))\n",
+        ),
+        (
+            "the parameter of a nested fn",
+            "        if x.n == 4 { return B(4) }\n        fn g(x: A) -> B {\n            return x.into[B]()\n        }\n        return g(A(4, None))\n",
+        ),
+    ];
+    let needle = "`x.into[B]()` is `B.from(x)`, the function it is in, so it calls itself";
+    for body in warned {
+        let (errs, warnings) = warn_src(&src(body));
+        assert!(errs.is_empty(), "{body}: {errs:?}");
+        assert!(
+            warnings.len() == 1 && warnings[0].message.contains(needle),
+            "{body}: {warnings:?}"
+        );
+        let run = crate::compiler::run_for_tests::run_capture(&src(body));
+        assert!(run.is_err(), "{body}: a warned program ended: {run:?}");
+    }
+    for (cell, body) in silent {
+        let (errs, warnings) = warn_src(&src(body));
+        assert!(
+            errs.is_empty() && warnings.is_empty(),
+            "{cell}: {errs:?} {warnings:?}"
+        );
+        let run = crate::compiler::run_for_tests::run_capture(&src(body));
+        assert!(run.is_ok(), "{cell}: a silent program did not end: {run:?}");
+    }
+}
+
+/// The pairing is read off the protocol syntax and the slots off the harvested shapes: each pair's
+/// source protocol is one that `overload_slot` keys by its target, and no such protocol is unpaired.
+#[test]
+fn every_target_keyed_std_protocol_has_a_pair() {
+    let mut keyed = crate::checker::std_target_keyed_protocols();
+    keyed.sort();
+    assert_eq!(keyed, ["Into", "TryInto"]);
+    assert_eq!(crate::checker::derived_from("into"), Some("from"));
+    assert_eq!(crate::checker::derived_from("try_into"), Some("try_from"));
+    assert_eq!(crate::checker::derived_from("from"), None);
 }

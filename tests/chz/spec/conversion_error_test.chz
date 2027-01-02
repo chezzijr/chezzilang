@@ -1,9 +1,9 @@
 # tests/chz/spec/conversion_error_test.chz — a failed text conversion gives an error that names the
-# cause: `decode()` is `str!` and `s.to_int()` / `s.to_float()` are `int!` / `float!`.
+# cause: `decode()` is `str!` and `s.try_into[int]()` / `s.try_into[float]()` are `int!` / `float!`.
 #
 # Axes: receiver {bytes, bytearray, path.Path} × input (empty, ASCII, a 2-byte char, a lone 0xff,
-# a cut-off sequence, an overlong form, a surrogate, a bad byte after valid text); str input × {to_int,
-# to_float}. A valid cell's value is the base build's output (the twin oracle). The error texts follow
+# a cut-off sequence, an overlong form, a surrogate, a bad byte after valid text); str input × {int,
+# float}. A valid cell's value is the base build's output (the twin oracle). The error texts follow
 # `math.parse_int_base`; the byte index is Rust's `Utf8Error::valid_up_to`.
 import std.path
 
@@ -61,39 +61,39 @@ test "decode propagates with question mark" {
 }
 
 test "str to int names the cause" {
-    assert "42".to_int() == ?42
-    assert " 7 ".to_int() == ?7
-    assert "1_000".to_int() == ?1000
-    assert "+5".to_int() == ?5
-    assert "-0".to_int() == ?0
-    assert "x".to_int() == !"to_int: cannot parse 'x' as int"
-    assert "".to_int() == !"to_int: cannot parse '' as int"
-    assert "1.5".to_int() == !"to_int: cannot parse '1.5' as int"
-    assert "99999999999999999999".to_int() == !"to_int: '99999999999999999999' is out of range for int"
-    assert "-99999999999999999999".to_int() == !"to_int: '-99999999999999999999' is out of range for int"
-    assert "9223372036854775807".to_int() == ?9223372036854775807
+    assert "42".try_into[int]() == ?42
+    assert " 7 ".try_into[int]() == ?7
+    assert "1_000".try_into[int]() == ?1000
+    assert "+5".try_into[int]() == ?5
+    assert "-0".try_into[int]() == ?0
+    assert "x".try_into[int]() == !"cannot parse 'x' as int"
+    assert "".try_into[int]() == !"cannot parse '' as int"
+    assert "1.5".try_into[int]() == !"cannot parse '1.5' as int"
+    assert "99999999999999999999".try_into[int]() == !"'99999999999999999999' is out of range for int"
+    assert "-99999999999999999999".try_into[int]() == !"'-99999999999999999999' is out of range for int"
+    assert "9223372036854775807".try_into[int]() == ?9223372036854775807
 }
 
 test "str to float names the cause" {
-    assert "42".to_float() == ?42.0
-    assert " 7 ".to_float() == ?7.0
-    assert "1_000".to_float() == ?1000.0
-    assert "+5".to_float() == ?5.0
-    assert "1.5".to_float() == ?1.5
-    assert "99999999999999999999".to_float() == ?1e20
-    assert "x".to_float() == !"to_float: cannot parse 'x' as float"
-    assert "".to_float() == !"to_float: cannot parse '' as float"
+    assert "42".try_into[float]() == ?42.0
+    assert " 7 ".try_into[float]() == ?7.0
+    assert "1_000".try_into[float]() == ?1000.0
+    assert "+5".try_into[float]() == ?5.0
+    assert "1.5".try_into[float]() == ?1.5
+    assert "99999999999999999999".try_into[float]() == ?1e20
+    assert "x".try_into[float]() == !"cannot parse 'x' as float"
+    assert "".try_into[float]() == !"cannot parse '' as float"
 }
 
 test "to int unwraps with a default" {
-    n: int = "x".to_int() ?? -1
+    n: int = "x".try_into[int]() ?? -1
     assert n == -1
-    m: float = "2.5".to_float() ?? 0.0
+    m: float = "2.5".try_into[float]() ?? 0.0
     assert m == 2.5
 }
 
-test "float to int keeps its option" {
+test "float to int gives an error for NaN" {
     z := 0.0
-    assert (z / z).to_int() == None
-    assert (2.5).to_int() == ?2
+    assert (z / z).try_into[int]() == !"NaN is out of range for int"
+    assert (2.5).try_into[int]() == ?2
 }

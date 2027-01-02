@@ -59,20 +59,20 @@ test "channel trip" {
     }
 }
 
-# ---- str: representative methods (len / upper / split / replace / to_int / message) ----
+# ---- str: representative methods (len / upper / split / replace / try_into / message) ----
 
 test "str methods" {
     assert "hello".len() == 5
     assert "hi".upper() == "HI"
     assert "a,b,c".split(",") == ["a", "b", "c"]
     assert "foobar".replace("o", "0") == "f00bar"
-    match "42".to_int() {
+    match "42".try_into[int]() {
         ?n { assert n == 42 }
         !_ { assert false, "valid int parses" }
     }
-    match "nope".to_int() {
+    match "nope".try_into[int]() {
         ?_ { assert false, "bad int is an error" }
-        !e { assert e == "to_int: cannot parse 'nope' as int" }
+        !e { assert e == "cannot parse 'nope' as int" }
     }
 }
 
@@ -99,11 +99,11 @@ test "str split empty sep faults" {
 }
 
 test "str to int result" {
-    match "7".to_int() {
+    match "7".try_into[int]() {
         ?n { assert n == 7 }
         !_ { assert false, "valid parse is Ok" }
     }
-    match "x".to_int() {
+    match "x".try_into[int]() {
         ?_ { assert false, "bad parse is Err" }
         !e { assert e.error().len() > 0, "the error carries a message" }
     }

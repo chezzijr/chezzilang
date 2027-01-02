@@ -995,7 +995,7 @@ fn completion_member_grid() {
         ("Shape", "Circle", "x"),
         ("P", "make", "x"),
         ("List[int]", "from_iter", "len"),
-        ("int", "from", "to_float"),
+        ("int", "from", "to_chr"),
         ("Draw", "twice", "blank"),
         ("Dot(1)", "twice", "mag"),
         ("Dot", "blank", "y"),
@@ -1231,10 +1231,10 @@ fn completion_none_inside_a_string_or_a_comment() {
 #[test]
 fn completion_after_an_int_literal_is_a_member_context() {
     // `1.` lexes as Int then Dot (`measure_number` only eats a dot followed by a digit), and
-    // `1.to_float()` is valid, so the int method table is the right answer.
+    // `1.to_chr()` is valid, so the int method table is the right answer.
     let names = comp("x := 1.\n", 0, 7);
     assert!(
-        names.contains(&"to_float".to_string()),
+        names.contains(&"to_chr".to_string()),
         "int literal methods, got: {names:?}"
     );
 }
@@ -2084,7 +2084,22 @@ fn hover_and_diagnostics_name_no_removed_spelling() {
             5,
             "fn() -> int!str",
         ),
-        ("p := \"1\".to_int()\n", 0, 9, "fn() -> int!"),
+        // A derived conversion shows the call as written: no argument. The target's own static keeps `x`.
+        ("p := \"1\".try_into[int]()\n", 0, 9, "fn() -> int!"),
+        ("x: float = 7.into()\n", 0, 13, "fn() -> float"),
+        ("p := int.try_from(\"1\")\n", 0, 9, "fn(x: str) -> int!"),
+        (
+            "import From from std.convert\nstruct M(From[int], From[str]) {\n    n: int\n    fn from(x: int) -> M {\n        return M(x)\n    }\n    fn from(x: str) -> M {\n        return M(x.len())\n    }\n}\nm := 5.into[M]()\n",
+            10,
+            7,
+            "fn() -> M",
+        ),
+        (
+            "import From from std.convert\nfn mk[T: From[int]](n: int) -> T {\n    return n.into[T]()\n}\n",
+            2,
+            13,
+            "fn() -> T",
+        ),
     ];
     for (src, line, ch, want) in cells {
         let h = hov(src, line, ch).unwrap_or_else(|| panic!("no hover: {src}"));

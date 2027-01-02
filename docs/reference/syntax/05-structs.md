@@ -8,7 +8,7 @@ struct Point {
     y: int
 
     fn dist(self) -> float {           # a method: the first parameter is `self`
-        return math.sqrt((self.x*self.x + self.y*self.y).to_float())
+        return math.sqrt((self.x*self.x + self.y*self.y).into[float]())
     }
 }
 

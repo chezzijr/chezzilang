@@ -89,6 +89,9 @@ pub fn witness_tag_param(tag: &str) -> &str {
 /// * `statics` — the witness slot ([`witness_tag`]) a `T.m(args)` call reads, keyed by
 ///   [`WitnessKey`] of its member-name token: with two `From` bounds on one `T`, the argument's
 ///   type picks the requirement.
+/// * `derived` — the static conversion a target-keyed call `a.into[B]()` runs with its receiver as
+///   the argument, keyed by [`WitnessKey`]. The pick of its overload or witness slot is in
+///   `overload_calls` / `statics` under the same key, as for the direct call `B.from(a)`.
 #[derive(Debug, Clone, Default)]
 pub struct WitnessTable {
     pub fns: HashMap<(usize, String), Vec<String>>,
@@ -96,6 +99,34 @@ pub struct WitnessTable {
     pub statics: HashMap<WitnessKey, String>,
     pub overload_names: HashMap<(usize, Span), String>,
     pub overload_calls: HashMap<WitnessKey, String>,
+    pub derived: HashMap<WitnessKey, DerivedCall>,
+}
+
+/// Removes the entry of one table of a [`WitnessTable`] at a key.
+pub(super) type ForgetWitness = fn(&mut WitnessTable, &WitnessKey);
+
+/// One per-call entry of a [`WitnessTable`], named by its table.
+pub(super) enum WitnessEntry {
+    Call(Vec<WitnessSrc>),
+    Static(String),
+    OverloadCall(String),
+    Derived(DerivedCall),
+}
+
+/// The static method that a call `a.into[B]()` runs (`B.from`): see [`WitnessTable`]'s `derived`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DerivedCall {
+    pub on: DerivedOn,
+    pub method: String,
+}
+
+/// What the static of a [`DerivedCall`] is called on.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DerivedOn {
+    /// A type, by its runtime key (`Op::CallStatic`).
+    Type(String),
+    /// A type parameter, through its witness (`Op::CallStaticDyn`).
+    Param(String),
 }
 
 /// W7-43 — the [`CarrierTable`] key. The same four components as [`WitnessKey`],

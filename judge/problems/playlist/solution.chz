@@ -22,12 +22,12 @@ fn read_tokens() -> List[str] {
 
 fn main() {
     toks := read_tokens()
-    n := toks[0].to_int() ?? panic("input is not an int")
+    n := toks[0].try_into[int]() ?? panic("input is not an int")
     last: Map[int, int] = {}
     best := 0
     start := 0
     for i in 0..n {
-        v := toks[1 + i].to_int() ?? panic("input is not an int")
+        v := toks[1 + i].try_into[int]() ?? panic("input is not an int")
         if last.contains(v) and last[v] >= start {
             start = last[v] + 1
         }

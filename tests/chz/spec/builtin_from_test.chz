@@ -1,10 +1,10 @@
 # tests/chz/spec/builtin_from_test.chz: the builtin scalars have static conversions (Rust
 # `i64::from(true)`, `f64::from(true)`, and the parse `"5".parse::<i64>()` spelled as Rust's
 # `i64::try_from`): `int.from(x: bool) -> int`, `float.from(x: bool) -> float`,
-# `int.try_from(x: str) -> int!`, `float.try_from(x: str) -> float!`. There is no
-# `float.from(int)` (rustc: `f64: From<i64>` is E0277, lossy): that reject is a Rust checker test
-# (`src/checker/tests/from_overloads.rs`). A scalar is a witness for `[T: From[S]]` and
-# `[T: TryFrom[S]]` like a struct or an enum.
+# `int.try_from(x: str) -> int!`, `float.try_from(x: str) -> float!`. `float.from(x: int)` never
+# fails (Rust `n as f64`: it rounds past 2^53) and `int.try_from(x: float)` truncates toward zero.
+# A scalar is a witness for `[T: From[S]]` and `[T: TryFrom[S]]` like a struct or an enum.
+# Each conversion runs in three forms: a direct call, a fn value and a bound.
 # Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
 
 import From, TryFrom from std.convert
@@ -17,7 +17,7 @@ struct Rat(TryFrom[str]) {
         if parts.len() != 2 {
             return !"not a ratio: {x}"
         }
-        return ?Rat(parts[0].to_int()?, parts[1].to_int()?)
+        return ?Rat(parts[0].try_into[int]()?, parts[1].try_into[int]()?)
     }
 }
 
@@ -55,7 +55,7 @@ test "a str parses with try from" {
     assert (int_plus_one("5") ?? -1) == 6
     assert (float_twice("1.5") ?? -1.0) == 3.0
     assert (int.try_from("5") ?? -1) == 5
-    assert (float.try_from(" 1.5 ") ?? -1.0) == 1.5, "trims, as to_float"
+    assert (float.try_from(" 1.5 ") ?? -1.0) == 1.5, "trims"
     match int.try_from("x") {
         ?v { assert false, "parsed {v}" }
         !e { assert e.error() != "" }
@@ -85,4 +85,84 @@ test "a scalar is a from witness" {
     assert lift[float](true) == 1.0
     i: int = lift(false)
     assert i == 0
+}
+
+fn widen[T: From[int]](n: int) -> T {
+    return T.from(n)
+}
+
+fn narrow[T: TryFrom[float]](x: float) -> T! {
+    return T.try_from(x)
+}
+
+fn error_of(r: int!) -> str {
+    match r {
+        ?v { return "parsed {v}" }
+        !e { return e.error() }
+    }
+}
+
+test "an int converts to a float" {
+    assert float.from(3) == 3.0
+    assert float.from(-3) == -3.0
+    assert float.from(x=3) == 3.0
+    assert float.from[int](3) == 3.0
+    assert float.from(9007199254740993) == 9007199254740992.0, "rounds past 2^53"
+    assert [1, 2].map(float.from) == [1.0, 2.0]
+    assert [true, false].map(float.from) == [1.0, 0.0]
+    assert widen[float](3) == 3.0
+    assert lift[float](true) == 1.0
+}
+
+test "a float converts to an int" {
+    assert (int.try_from(3.9) ?? 0) == 3
+    assert (int.try_from(-3.9) ?? 0) == -3
+    assert (int.try_from(-9223372036854775808.0) ?? 0) == -9223372036854775807 - 1
+    zero := 0.0
+    cells := [
+        (zero / zero, "NaN is out of range for int"),
+        (1.0 / zero, "inf is out of range for int"),
+        (-1.0 / zero, "-inf is out of range for int"),
+        (1e300, "1e+300 is out of range for int"),
+        (9223372036854775808.0, "9.223372036854776e+18 is out of range for int"),
+    ]
+    convert: fn(float) -> int! = int.try_from
+    for cell in cells {
+        x, want := cell
+        assert error_of(int.try_from(x)) == want
+        assert error_of(convert(x)) == want
+        assert error_of(narrow[int](x)) == want
+    }
+    assert (convert(2.5) ?? 0) == 2
+    assert (narrow[int](-2.5) ?? 0) == -2
+}
+
+test "a conversion error names the cause" {
+    parse_int: fn(str) -> int! = int.try_from
+    big := "99999999999999999999"
+    for s, want in {"x": "cannot parse 'x' as int", big: "'{big}' is out of range for int"} {
+        assert error_of(int.try_from(s)) == want
+        assert error_of(parse_int(s)) == want
+        assert error_of(parse[int](s)) == want
+    }
+    match float.try_from("x") {
+        ?v { assert false, "parsed {v}" }
+        !e { assert e.error() == "cannot parse 'x' as float" }
+    }
+}
+
+test "a spawned or deferred conversion runs as the direct call" {
+    out: List[float] = []
+    fn add(x: float) {
+        out.push(x)
+    }
+    fn run() {
+        defer add(float.from(2))
+        defer float.from(1)
+        parallel {
+            spawn float.from(4)
+        }
+    }
+    run()
+    assert out == [2.0]
 }

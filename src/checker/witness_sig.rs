@@ -283,6 +283,16 @@ impl Checker {
                 forwards = true;
                 turbofish_charges(&c.type_args, &cands, &mut turbofished);
             }
+            // `x.into()` runs the static conversion of its target, which can be any `T` here whose
+            // bound declares it; `x.into[T]()` names the one.
+            if let Some(from) = derived_from(&c.name) {
+                if c.type_args.is_empty() {
+                    let converts = |t: &&String| self.bound_declares_static(decl, t, from);
+                    turbofished.extend(cands.iter().filter(converts).cloned());
+                } else {
+                    turbofish_charges(&c.type_args, &cands, &mut turbofished);
+                }
+            }
         }
         cands
             .into_iter()
@@ -346,6 +356,19 @@ impl Checker {
             })
             .map(|tp| tp.name.clone())
             .collect()
+    }
+
+    /// Does a bound of the type param `t` of `decl` (declared or `where`) require the static `method`?
+    fn bound_declares_static(&self, decl: &FnDecl, t: &str, method: &str) -> bool {
+        decl.type_params
+            .iter()
+            .chain(&decl.where_bounds)
+            .filter(|tp| tp.name == t)
+            .flat_map(|tp| &tp.bounds)
+            .any(|b| {
+                self.protocol_method_sig(&b.name, method)
+                    .is_some_and(|s| s.is_static)
+            })
     }
 
     /// M24 — does this ONE call site inside `decl`'s body forward a witness of `decl`'s own?

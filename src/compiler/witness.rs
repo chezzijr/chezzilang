@@ -3,9 +3,50 @@
 //! Split out of `src/compiler/mod.rs`. `super::*` is the parent module.
 
 use super::*;
-use crate::ast::{Expr, ExprKind, Span};
+use crate::ast::{Expr, ExprKind, FnDecl, Param, Span, Stmt, StmtKind, Type};
 use crate::base::op::{CapEntry, Op};
-use crate::checker::Resolution;
+use crate::checker::{DerivedCall, DerivedOn, Resolution};
+
+/// The native method that the one-parameter static `decl` of a `native struct` only forwards to: its
+/// body is exactly `return <param>.<method>()`, and `<method>` is a bodyless method that `stmts`, the
+/// declaring module, gives the parameter's type. `CallMethod` of it on the argument is that body.
+pub(super) fn native_forward<'a>(decl: &'a FnDecl, stmts: &[Stmt]) -> Option<&'a str> {
+    let ([param], [stmt]) = (&decl.params[..], &decl.body[..]) else {
+        return None;
+    };
+    if let StmtKind::Return(Some(ret)) = &stmt.kind
+        && let ExprKind::Call {
+            callee,
+            args,
+            named,
+            ..
+        } = &ret.kind
+        && args.is_empty()
+        && named.is_empty()
+        && let ExprKind::Field { obj, name, .. } = &callee.kind
+        && obj.kind.as_ident() == Some(&param.name)
+        && let Some(Type::Named { name: ty, .. }) = &param.ty
+        && stmts.iter().any(|s| {
+            if let StmtKind::NativeStruct {
+                name: owner,
+                methods,
+                ..
+            } = &s.kind
+            {
+                let has = |m: &crate::ast::NativeDecl| {
+                    m.name == *name && m.params.first().is_some_and(Param::is_self)
+                };
+                owner == ty && methods.iter().any(has)
+            } else {
+                false
+            }
+        })
+    {
+        Some(name)
+    } else {
+        None
+    }
+}
 
 impl Compiler {
     /// Compile a positional argument list onto the stack. Replaces the flat
@@ -188,10 +229,66 @@ impl Compiler {
             .cloned()
     }
 
-    /// Push `args` and emit `Op::CallStatic` for a `Type.method(args)` static call. The six call
-    /// sites differ only in how they derive `type_key` (bare / qualified / turbofish); this collapses
-    /// the identical push-then-emit tail — including the hidden witness arguments of a generic static
-    /// method (M24 Task 5), which ride LAST so no declared slot index moves.
+    /// The static conversion the checker recorded for the call `a.into[B]()` whose name token is at
+    /// `name_span`; `None` for every other call.
+    pub(super) fn derived_call(&self, name_span: Span) -> Option<&DerivedCall> {
+        self.witnesses.derived.get(&crate::checker::witness_key(
+            self.current_module_idx,
+            self.kw_frag_ctx,
+            self.kw_frag_ord,
+            name_span,
+        ))
+    }
+
+    /// `a.into[B]()`: the direct call `B.from(a)`. `recv` is the one argument; the call itself has
+    /// none.
+    pub(super) fn compile_derived_call(
+        &mut self,
+        fc: &mut FnComp,
+        call: DerivedCall,
+        recv: &Expr,
+        name_span: Span,
+        span: Span,
+    ) -> Result<(), CompileError> {
+        self.compile_expr(fc, recv)?;
+        match call.on {
+            DerivedOn::Type(key) => self.emit_static_op(fc, key, &call.method, 1, name_span, span),
+            DerivedOn::Param(t) => self.emit_witness_op(fc, &t, call.method, 1, name_span, span),
+        }
+    }
+
+    /// Call the static method `name` of the type parameter `t` on the `argc` pushed arguments, through
+    /// the witness slot the checker picked for this call (`WitnessTable::statics`): its value names
+    /// the type and the method.
+    pub(super) fn emit_witness_op(
+        &mut self,
+        fc: &mut FnComp,
+        t: &str,
+        name: String,
+        argc: usize,
+        name_span: Span,
+        span: Span,
+    ) -> Result<(), CompileError> {
+        let tag = self.witnesses.statics.get(&crate::checker::witness_key(
+            self.current_module_idx,
+            self.kw_frag_ctx,
+            self.kw_frag_ord,
+            name_span,
+        ));
+        let w = tag
+            .and_then(|tag| fc.witness_ref(tag))
+            .ok_or_else(|| CompileError {
+                message: format!("internal: no witness for type parameter '{t}' here"),
+                span,
+            })?;
+        fc.emit_witness(w, span);
+        fc.emit(Op::CallStaticDyn { method: name, argc }, span);
+        Ok(())
+    }
+
+    /// Push `args` and emit the call of a `Type.method(args)` static ([`Self::emit_static_op`]). The
+    /// six call sites differ only in how they derive `type_key` (bare / qualified / turbofish); this
+    /// collapses the identical push-then-emit tail.
     pub(super) fn emit_call_static(
         &mut self,
         fc: &mut FnComp,
@@ -203,6 +300,21 @@ impl Compiler {
     ) -> Result<(), CompileError> {
         let (call_id, callee, args, named) = call;
         let argc = self.compile_call_args(fc, call_id, callee, args, named, span)?;
+        self.emit_static_op(fc, type_key, name, argc, name_span, span)
+    }
+
+    /// Emit `Op::CallStatic` of the static `name` on the `argc` pushed arguments, or the native
+    /// `Op::CallMethod` a builtin's static only forwards to ([`native_forward`]). The hidden witness
+    /// arguments of a generic static method (M24 Task 5) ride LAST so no declared slot index moves.
+    fn emit_static_op(
+        &mut self,
+        fc: &mut FnComp,
+        type_key: String,
+        name: &str,
+        argc: usize,
+        name_span: Span,
+        span: Span,
+    ) -> Result<(), CompileError> {
         let w = match self.member_witness_srcs(name_span).cloned() {
             Some(srcs) => self.emit_witness_args(fc, &srcs, name, span)?,
             None => 0,
@@ -211,14 +323,23 @@ impl Compiler {
         let method = self
             .overload_pick(name_span)
             .unwrap_or_else(|| name.to_string());
-        fc.emit(
+        let target = (type_key, method);
+        let op = if let Some(native) = self.native_forwards.get(&target).cloned() {
+            // The one argument, already pushed, is the receiver.
+            Op::CallMethod {
+                method: self.method_id(&native),
+                argc: 0,
+                ic: self.next_method_ic(),
+            }
+        } else {
+            let (type_key, method) = target;
             Op::CallStatic {
                 type_key,
                 method,
                 argc: argc + w,
-            },
-            span,
-        );
+            }
+        };
+        fc.emit(op, span);
         Ok(())
     }
 
@@ -238,6 +359,10 @@ impl Compiler {
     pub(super) fn receiverless_call_head(&self, callee: &Expr) -> Result<bool, CompileError> {
         // A tuple slot (`t.0`) is a value, never a name (`compile_call` skips it the same way).
         match &callee.kind {
+            // `a.into[B]()` runs `B.from(a)`: `a` is an argument.
+            ExprKind::Field { name_span, .. } if self.derived_call(*name_span).is_some() => {
+                return Ok(true);
+            }
             ExprKind::Field { name, .. } if !crate::ast::is_tuple_index(name) => {}
             ExprKind::Int(_)
             | ExprKind::Float(_)
@@ -313,9 +438,15 @@ impl Compiler {
         // The arguments -- default fills included -- are evaluated here, at the statement; the
         // replay is a positional call of that many values with no plan (SYNTH id).
         // The plan of `P.m(x, …)` covers the arguments after its receiver, the first one written.
-        let (recv, rest) = match (self.resolution(callee)?, args.split_first()) {
-            (Resolution::ProtocolMember { .. }, Some((recv, rest))) => (Some(recv), rest),
-            _ => (None, args),
+        let (recv, rest) = if let ExprKind::Field { obj, name_span, .. } = &callee.kind
+            && self.derived_call(*name_span).is_some()
+        {
+            (Some(&**obj), args)
+        } else {
+            match (self.resolution(callee)?, args.split_first()) {
+                (Resolution::ProtocolMember { .. }, Some((recv, rest))) => (Some(recv), rest),
+                _ => (None, args),
+            }
         };
         let argc = usize::from(recv.is_some())
             + self

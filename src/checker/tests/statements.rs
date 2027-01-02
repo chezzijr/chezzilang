@@ -53,10 +53,10 @@ fn cmp_max_int_result_widens_into_float_let() {
     // `float(...)` (or `cmp.max(3.0, 5.0)`).
     entry_rejects(
         "import std.cmp\nfn main() {\n    x: float = cmp.max(3, 5)\n    print(x)\n}\n",
-        "write 1.0 (or x.to_float())",
+        "write 1.0 (or x.into[float]())",
     );
     entry_ok(
-        "import std.cmp\nfn main() {\n    x: float = cmp.max(3, 5).to_float()\n    print(x)\n}\n",
+        "import std.cmp\nfn main() {\n    x: float = cmp.max(3, 5).into[float]()\n    print(x)\n}\n",
     );
 }
 
@@ -89,7 +89,7 @@ fn cmp_from_import_max_int_widens_into_float_let() {
     // BREAKING, same as `cmp_max_int_result_widens_into_float_let` through the `from`-import path.
     entry_rejects(
         "import max from std.cmp\nfn main() {\n    x: float = max(3, 5)\n    print(x)\n}\n",
-        "write 1.0 (or x.to_float())",
+        "write 1.0 (or x.into[float]())",
     );
 }
 

@@ -169,7 +169,7 @@ struct Point {
     x: int
     y: int
     fn dist(self) -> float {           # method
-        return math.sqrt((self.x*self.x + self.y*self.y).to_float())
+        return math.sqrt((self.x*self.x + self.y*self.y).into[float]())
     }
 }
 
@@ -181,7 +181,7 @@ enum Shape {
 fn area(s: Shape) -> float {
     match s {                          # must cover every variant
         Shape.Circle(r) { return 3.14 * r * r }
-        Shape.Square(n) { return (n * n).to_float() }
+        Shape.Square(n) { return (n * n).into[float]() }
     }
 }
 

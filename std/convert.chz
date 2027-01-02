@@ -1,11 +1,15 @@
 # std.convert — the From, TryFrom, Into and TryInto conversion protocols.
 #
-# `from(x: S) -> Self` is static (the first param is `x`, not `self`), so it is called
-# `Target.from(src)`. A bound reads `[T: From[str]]`; an import is
-# `import From, TryFrom from std.convert`. `into(self) -> T` is an instance method overloading
-# by its return type `T`, called `x.into[T]()`; the fallible forms are
-# `try_from(x: S) -> Self!` and `try_into(self) -> T!`. At most one of the four spellings should
-# convert a pair. `Into` and `TryInto` are not allowed as bounds yet.
+# Write `from(x: S) -> Self`, or `try_from(x: S) -> Self!` when the conversion can fail. It is static
+# (the first param is `x`, not `self`), so it is called `Target.from(src)`. A bound reads
+# `[T: From[str]]`; an import is `import From, TryFrom from std.convert`.
+#
+# `src.into[Target]()` is `Target.from(src)` and `src.try_into[Target]()` is `Target.try_from(src)`,
+# with no import and for builtin types too: `"5".try_into[int]()`. The slot can name the target:
+# `x: float = n.into()`. Write `into(self) -> T` or `try_into(self) -> T!` on the source only for a
+# target that you cannot change: it gives no `from`. A pair of types with both a `from` and an `into`,
+# or both a `try_from` and a `try_into`, is an error. As bounds, `Into` and `TryInto` take a type that
+# declares exactly one such method.
 
 # A type that can be built from a value of type `S` with `Target.from(src)`.
 protocol From[S] {

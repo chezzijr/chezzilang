@@ -1,0 +1,155 @@
+# tests/chz/spec/coalesce_trial_read_test.chz: the right side of `a ?? b` is checked at the type of
+# `a`'s value first, and when that fails again at the wider slot type. The conversions, overloads and
+# witnesses that the failed reading picked must not survive: every row runs the same expression with
+# and without `a ??`, one row per table that the checker hands to the compiler. The last test is the
+# other side: a literal read again at the annotation keeps what the second reading picked.
+# Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
+
+import From, Into from std.convert
+import Iterable from std.iter
+
+protocol Named {
+    fn nm(self) -> str
+}
+
+protocol Kind {
+    fn kind() -> str
+}
+
+struct A {
+    n: int
+}
+
+struct B {
+    n: int
+}
+
+struct Left(From[Source], Named, Kind, Into[A], Into[B]) {
+    n: int
+    fn from(x: Source) -> Left {
+        return Left(x.n)
+    }
+    fn kind() -> str {
+        return "left"
+    }
+    fn into(self) -> A {
+        return A(1)
+    }
+    fn into(self) -> B {
+        return B(1)
+    }
+    fn nm(self) -> str {
+        return "left {self.n}"
+    }
+}
+
+struct Right(Named, Kind, Into[A]) {
+    n: int
+    fn kind() -> str {
+        return "right"
+    }
+    fn into(self) -> A {
+        return A(2)
+    }
+    fn nm(self) -> str {
+        return "right {self.n}"
+    }
+}
+
+struct Source(Into[Right]) {
+    n: int
+    fn into(self) -> Right {
+        return Right(self.n)
+    }
+}
+
+struct Q(From[List[int?]], From[List[int]]) {
+    n: int
+    fn from(x: List[int?]) -> Q {
+        return Q(1)
+    }
+    fn from(x: List[int]) -> Q {
+        return Q(2)
+    }
+}
+
+fn kind_of[T: Kind](_x: T) -> str {
+    return T.kind()
+}
+
+fn plain(x: List[int]) -> int {
+    return x.len()
+}
+
+log: List[str] = []
+
+fn note[T](a: T, b: T, f: fn(T) -> str) -> T {
+    log.push(f(a))
+    return b
+}
+
+fn note_one[T](a: T, f: fn(T) -> str) -> T {
+    log.push(f(a))
+    return a
+}
+
+fn last() -> str {
+    return log.pop() ?? "nothing"
+}
+
+test "the own into of the accepted reading runs" {
+    l := Source(7)
+    c := l.n > 0
+    none: Left? = None
+    want: Named = if c: l.into() else: Right(1)
+    got: Named = none ?? (if c: l.into() else: Right(1))
+    assert want.nm() == "right 7"
+    assert got.nm() == "right 7"
+}
+
+test "a closure reads the type of the accepted reading" {
+    l := Source(7)
+    none: Left? = None
+    _a: Named = none ?? note(l.into(), Right(1), fn(e): "{e.n} {e.nm()} {kind_of(e)}")
+    assert last() == "7 right 7 right"
+}
+
+test "an into overload of the failed reading is forgotten" {
+    none: Left? = None
+    _a: Named = none ?? note(Right(7), Right(1), fn(e): "{e.into[A]()}")
+    assert last() == "A(n=2)"
+}
+
+test "a from overload is picked again" {
+    none: List[int?]? = None
+    _a: Any = none ?? note_one([1], fn(e): "{Q.from(e)} {plain(e)}")
+    assert last() == "Q(n=2) 1"
+    _b: Any = none ?? note_one([1], fn(e): "{e.into[Q]()} {plain(e)}")
+    assert last() == "Q(n=2) 1"
+}
+
+fn through_bound[T: From[List[int?]] + From[List[int]]](_t: T) {
+    none: List[int?]? = None
+    _a: Any = none ?? note_one([1], fn(e): "{T.from(e)} {plain(e)}")
+}
+
+test "a witness slot is picked again" {
+    through_bound(Q(0))
+    assert last() == "Q(n=2) 1"
+}
+
+fn gather[S: Iterable[T], T](s: S) -> List[T] {
+    return [x for x in s]
+}
+
+test "a literal read again at the annotation keeps its conversion" {
+    l := Source(7)
+    a: List[Left] = List.from_iter([l.into()])
+    assert a[0].nm() == "left 7"
+    b: Map[str, Left] = Map.from_iter([("a", l.into())])
+    assert b["a"].nm() == "left 7"
+    c: List[Left] = List.from_iter([l.into() for _i in 0..2])
+    assert c[1].nm() == "left 7"
+    d: List[Left] = gather([l.into()])
+    assert d[0].nm() == "left 7"
+}

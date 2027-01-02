@@ -221,9 +221,16 @@ impl Checker {
             return self.unbound_use_error(name_span, &obj_ty);
         }
         // `x.into[T]()`: a conversion keyed by its target, picked by the `[T]` or the annotation.
-        if let Some(ty) =
-            self.infer_target_call(&obj_ty, method, args, &mut type_args, hint, name_span, span)
-        {
+        if let Some(ty) = self.infer_target_call(
+            obj,
+            &obj_ty,
+            method,
+            args,
+            &mut type_args,
+            hint,
+            name_span,
+            span,
+        ) {
             return ty;
         }
         // M3.1/M3.4 — an aggregate mutated in a task (`xs.push(v)`, …), a module global or a
@@ -748,11 +755,14 @@ impl Checker {
                     return sig.ret;
                 }
                 self.infer_all(args);
-                let names = self.method_set_names(&obj_ty);
+                let help = self.to_type_help(&obj_ty, method).or_else(|| {
+                    let names = self.method_set_names(&obj_ty);
+                    suggest::did_you_mean(method, &names)
+                });
                 self.error_help(
                     name_span,
                     format!("type {obj_ty} has no method '{method}'"),
-                    suggest::did_you_mean(method, &names),
+                    help,
                 );
                 Ty::Unknown
             }
@@ -1212,8 +1222,7 @@ impl Checker {
                                 Some(format!("use {coll} from std.concurrency.collection"))
                             }
                             _ => {
-                                let mut names = self.method_set_names(&obj_ty);
-                                names.retain(|n| !self.std_internal_hidden(n));
+                                let names = self.method_set_names(&obj_ty);
                                 suggest::did_you_mean(method, &names)
                             }
                         };

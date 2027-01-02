@@ -51,7 +51,7 @@ enum Json(Index[str, Json], Eq, Stringable) {
     # The float inside, or None for another kind.
     fn as_float(self) -> float? {
         match self {
-            Json.Int(i) { return ?i.to_float() }
+            Json.Int(i) { return ?i.into[float]() }
             Json.Num(n) { return ?n }
             _ { return None }
         }
@@ -62,12 +62,15 @@ enum Json(Index[str, Json], Eq, Stringable) {
         match self {
             Json.Int(i) { return ?i }
             Json.Num(n) {
-                # JSON stores every number as f64; `to_int` gives None outside i64 and for a non-finite
+                # JSON stores every number as f64; `try_into[int]` fails outside i64 and for a non-finite
                 # `n`. i64::MAX rounds to 2^63 as an f64, so this branch maps 2^63 back to i64::MAX.
                 if n == 9223372036854775808.0 {
                     return ?9223372036854775807
                 }
-                return n.to_int()
+                match n.try_into[int]() {
+                    ?i { return ?i }
+                    !_ { return None }
+                }
             }
             _ { return None }
         }

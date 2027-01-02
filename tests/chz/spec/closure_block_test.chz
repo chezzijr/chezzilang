@@ -10,7 +10,7 @@ fn twice(n: int) -> int {
 
 test "block closure inside a call" {
     assert ["1", "2"].map(fn(s: str) -> int {
-        n := s.to_int() else e {
+        n := s.try_into[int]() else e {
             panic("Not an int: {e}")
         }
         return n
@@ -40,7 +40,7 @@ test "return inside a block leaves the closure" {
 test "question targets the closure carrier" {
     fn add_parsed(a: str, b: str) -> int! {
         add := fn(s: str) -> int! {
-            n := s.to_int()?
+            n := s.try_into[int]()?
             return ?n
         }
         total := add(a)? + add(b)?

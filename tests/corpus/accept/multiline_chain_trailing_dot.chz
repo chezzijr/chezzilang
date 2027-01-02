@@ -5,4 +5,4 @@ xs := [1, 2, 3]
 ys := xs.
     map(fn(x: int) -> int: x + 1)
 z := ?4?.
-    to_float()
+    into[float]()

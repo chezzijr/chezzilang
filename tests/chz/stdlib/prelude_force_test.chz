@@ -9,7 +9,7 @@ struct Bad(Error) {
 }
 
 fn parse_int(s: str) -> int {
-    return s.to_int().expect("parse_int")
+    return s.try_into[int]().expect("parse_int")
 }
 
 fn fail() -> int!Bad {
@@ -33,18 +33,18 @@ test "unwrap of none panics with its text" {
 }
 
 test "expect returns the success value" {
-    assert "42".to_int().expect("m") == 42
+    assert "42".try_into[int]().expect("m") == 42
     assert parse_int("7") == 7
 }
 
 test "expect panics with the message and the error" {
     r := recover {
-        _ := "x".to_int().expect("parse_int")
+        _ := "x".try_into[int]().expect("parse_int")
     }
     match r {
         ?_ { assert false, "expect on an error should panic" }
         !e {
-            assert e.error() == "parse_int: to_int: cannot parse 'x' as int"
+            assert e.error() == "parse_int: cannot parse 'x' as int"
         }
     }
 }

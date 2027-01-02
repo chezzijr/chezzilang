@@ -112,7 +112,7 @@ pub(super) fn builtin_type_doc(name: &str) -> Option<String> {
         "Map" => "key→value hash map — Map[K, V](); index with m[k], iterate with `for k, v in m`",
         "Set" => "unordered collection of unique elements — Set[T](); operators | & - ^",
         "int" => "64-bit signed integer; int() is 0",
-        "float" => "64-bit float; float() is 0.0; to_int() is None for NaN, ±inf and outside i64",
+        "float" => "64-bit float; float() is 0.0; NaN, ±inf and values outside i64 have no int",
         "str" => "immutable UTF-8 text; index/slice by codepoint, join with +; str() is \"\"",
         "bytes" => {
             "immutable byte sequence — b\"...\", bytes.from_iter(xs), bytes.zeroed(n); index with b[i] (byte as int)"

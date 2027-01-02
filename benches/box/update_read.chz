@@ -63,7 +63,7 @@ fn calls_for(n: int) -> int {
 }
 
 fn report(name: str, n: int, callers: int, calls: int, t0: float) {
-    us := (time.monotonic() - t0) * 1000000.0 / calls.to_float()
+    us := (time.monotonic() - t0) * 1000000.0 / calls.into[float]()
     print("{name}|{n}|{callers}|{us}")
 }
 

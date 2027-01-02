@@ -116,7 +116,7 @@ enum Value(Eq) {
                 return ?f
             }
             Value.Int(n) {
-                return ?n.to_float()
+                return ?n.into[float]()
             }
             Value.Null {
                 return !"expected a float, found null"

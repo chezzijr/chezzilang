@@ -257,7 +257,7 @@ fn own_nested_fn_param(e: Expr) -> Expr {
 @macro
 fn own_else_guard(e: Expr) -> Expr {
     return @quote: (fn() -> int {
-        n := "x".to_int() else t { return "{t}".len() / 1000 + 2000 + $(e) }
+        n := "x".try_into[int]() else t { return "{t}".len() / 1000 + 2000 + $(e) }
         return n })()
 }
 

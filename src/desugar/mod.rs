@@ -741,7 +741,7 @@ pub(crate) fn check_provider_cycles_in(
 /// The `decode`/closure arms were added after the rest: without them `dflt_for`'s unbound-`T`
 /// carve-out missed both shapes and gave them a provider whose body spells a type parameter that is
 /// out of scope there, which is exactly the cascade the carve-out exists to prevent. Measured on
-/// `fn g[T](x: int = json.decode[T](src()).is_ok().to_int())`: `b1307258` 1 error, before this arm
+/// `fn g[T](x: int = json.decode[T](src())…)`: `b1307258` 1 error, before this arm
 /// **3**, after it 1 again; on `fn h[T](x: int = apply(fn(a: T) -> int: 0))`: 1, **2**, 1. Both
 /// shapes were, and stay, rejected — the arms buy the diagnostic, not the verdict.
 fn walk_block_idents_and_types(

@@ -5,7 +5,7 @@ import std.io
 fn main() {
     n := 0
     match io.read_line() {
-        ?l { n = l.to_int() ?? panic("input is not an int") }
+        ?l { n = l.try_into[int]() ?? panic("input is not an int") }
         None { return }
     }
     out: List[str] = []

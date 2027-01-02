@@ -385,6 +385,10 @@ impl Checker {
                 .insert((self.scopes.len() - 1, name.to_string()));
         }
         self.scopes.last_mut().unwrap().insert(name.to_string(), ty);
+        // A body that binds its parameter's name again converts another value from there on.
+        let scope = self.scopes.len() - 1;
+        self.conversion_body
+            .take_if(|b| b.scope == scope && b.param == name);
         // Re-declaring a name (e.g. `:=` shadowing a loop var in the same scope) yields a fresh,
         // mutable binding — clear any loop-var mark so assignment to it isn't wrongly rejected.
         if let Some(set) = self.loop_vars.last_mut() {

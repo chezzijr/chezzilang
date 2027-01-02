@@ -23,16 +23,18 @@ use std::rc::Rc;
 
 pub(crate) use crate::base::builtin::{Builtin, Lowering};
 pub(crate) use builtin_type::BuiltinType;
+pub(crate) use from_overload::derived_from;
 #[cfg(any(test, feature = "test-api"))]
 pub use from_overload::std_target_keyed_protocols;
 pub use graph_pass::std_protocol_owner;
 pub use ty::Ty;
-use ty::compatible;
 pub use ty::{
-    ArgFill, CallPlanTable, CarrierKey, CarrierMode, CarrierTable, FallOff, FallOffTable, FnLabels,
-    Resolution, ResolutionTable, RetCoerce, RetCoerceTable, SumSeed, SumSeedTable, WitnessCallee,
-    WitnessKey, WitnessSrc, WitnessTable, Wrap, WrapTable, witness_tag, witness_tag_param,
+    ArgFill, CallPlanTable, CarrierKey, CarrierMode, CarrierTable, DerivedCall, DerivedOn, FallOff,
+    FallOffTable, FnLabels, Resolution, ResolutionTable, RetCoerce, RetCoerceTable, SumSeed,
+    SumSeedTable, WitnessCallee, WitnessKey, WitnessSrc, WitnessTable, Wrap, WrapTable,
+    witness_tag, witness_tag_param,
 };
+use ty::{ForgetWitness, WitnessEntry, compatible};
 
 /// The fully-resolved C signature of one `extern` fn, computed by the checker in the defining
 /// module's import/alias scope (the single source of truth for every alias spelling). Each param /
@@ -214,7 +216,7 @@ fn module_label(import: &Import) -> String {
 }
 
 /// D3 (TICKET-138): an int NEVER widens into a `float` slot, at any sink. The fix a diagnostic names.
-pub(crate) const FLOAT_FIX_NOTE: &str = " — write 1.0 (or x.to_float())";
+pub(crate) const FLOAT_FIX_NOTE: &str = " — write 1.0 (or x.into[float]())";
 
 /// Does `actual` differ from `expected` by an int sitting where a `float` is expected — at the top or
 /// nested under the same type constructor? It only picks whether a failed slot check carries
@@ -1290,6 +1292,9 @@ struct Checker {
     /// read by [`Self::bind_call`] in whichever arm picks the callee. Saved and restored around a
     /// nested call.
     call_ctx: Option<CallCtx>,
+    /// The static conversion whose body is being checked, for the warning of a derived call that
+    /// calls it again. `None` outside one, and once its body binds the parameter's name again.
+    conversion_body: Option<from_overload::ConversionBody>,
     /// The default provider whose body is being checked, and its declaration span.
     current_provider: Option<(String, Span)>,
     /// Provider → the providers its body's calls fill a default from ([`Self::bind_call`]), for the
@@ -1339,6 +1344,9 @@ struct Checker {
     /// The compiler turns the first entry into a hard `CompileError`: an aliased key means the
     /// backend cannot tell two expressions apart, which is a silent wrong VALUE, not a slow path.
     table_conflicts: Vec<(Span, String)>,
+    /// How to remove each per-call entry of `witnesses`, in the order [`Checker::record_witness`]
+    /// wrote them: a rolled-back walk takes its entries back.
+    witness_trail: Vec<(ForgetWitness, WitnessKey)>,
     /// TICKET-180 — the one record of what each name head means; see [`Resolution`].
     resolutions: ResolutionTable,
     /// TICKET-266 — the calls that never return, keyed like `resolutions`: the one input `flow::stmt`

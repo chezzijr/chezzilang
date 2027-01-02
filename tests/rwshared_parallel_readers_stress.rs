@@ -67,7 +67,7 @@ fn step(s: State) -> State {
 fn tag_n(t: Tag) -> int {
     match t {
         Tag.Even(n) { return n }
-        Tag.Odd(s) { return s.to_int() ?? -1 }
+        Tag.Odd(s) { return s.try_into[int]() ?? -1 }
     }
 }
 

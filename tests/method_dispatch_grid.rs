@@ -140,19 +140,19 @@ fn rows() -> Vec<Row> {
     vec![
         (
             "int",
-            Some(("{r}.to_float()", "7.0")),
+            Some(("{r}.into[float]()", "7.0")),
             Some(("{r}.str()", "7")),
         ),
         (
             "float",
-            Some(("{r}.to_int()", "1")),
+            Some(("{r}.try_into[int]()", "1")),
             Some(("{r}.add(1.0)", "2.5")),
         ),
         ("bool", None, Some(("{r}.eq(false)", "false"))),
         ("()", None, None),
         (
             "bigint",
-            Some(("{r}.to_float()", "4.611686018427388e+18")),
+            Some(("{r}.into[float]()", "4.611686018427388e+18")),
             Some(("{r}.add(1)", "4611686018427387905")),
         ),
         (

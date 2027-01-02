@@ -6,9 +6,9 @@
 
 fn main() {
     # conversions are methods (`native struct str` / `float` in std/prelude.chz); each gives `T?`
-    print("5".to_int())      # 5
-    print((3.9).to_int())    # 3  (truncates toward zero)
-    print("2.5".to_float())  # 2.5
+    print("5".try_into[int]())      # 5
+    print((3.9).try_into[int]())    # 3  (truncates toward zero)
+    print("2.5".try_into[float]())  # 2.5
 
     # display is interpolation
     print("42")              # 42

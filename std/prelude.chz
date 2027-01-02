@@ -51,8 +51,9 @@ native fn chr(n: int) -> str
 native fn panic(msg: str) -> never
 
 # A call on a scalar type's name sets no field, so it gives the zero value: `int()` is 0, `float()`
-# is 0.0, `bool()` is false, `str()` is "", and the byte types are empty. A conversion is a method on
-# the source value (`n.to_float()`, `f.to_int()`, `s.to_int()`); display is interpolation (`"{x}"`).
+# is 0.0, `bool()` is false, `str()` is "", and the byte types are empty. A conversion is the
+# `from` or `try_from` of the target, also written on the source value (`n.into[float]()`,
+# `f.try_into[int]()`, `s.try_into[int]()`); display is interpolation (`"{x}"`).
 
 # zero int: `0`
 native ctor int() -> int
@@ -354,7 +355,8 @@ native struct Channel[T](Eq, Stringable, Iterable[T], Sized) {
 
 # `str` — an immutable UTF-8 string. `len()` counts codepoints, `s[i]` is a one-character string, a
 # slice `s[a..b]` makes a new string, and `+` concatenates. `encode()` gives `bytes` and `decode()`
-# turns bytes back; `to_int()` and `to_float()` parse, returning an error instead of faulting.
+# turns bytes back; `try_into[int]()` and `try_into[float]()` parse, returning an error instead
+# of faulting.
 native struct str(Comparable, Eq, Stringable, Hashable, Error, PathLike, BytesLike, Contains[str], Iterable[str], Index[int, str], Slice[str], Add, Sized, Collection[str]) {
     # the number of Unicode codepoints
     native fn len(self) -> int
@@ -409,11 +411,10 @@ native struct str(Comparable, Eq, Stringable, Hashable, Error, PathLike, BytesLi
     native fn strip_suffix(self, suffix: str) -> str
     # split into lines (`\n`, `\r\n`; no trailing empty line)
     native fn split_lines(self) -> List[str]
-    # Numeric parse (trims, like Python `int()` / `float()`): a bad input gives an error that names
-    # the cause (`!"to_int: cannot parse 'x' as int"`), never a fault.
-    native fn to_int(self) -> int!
-    # parse the string as a float, or `!e` when it is not one
-    native fn to_float(self) -> float!
+    # the parse behind `int.try_from(x: str)`
+    native fn _to_int(self) -> int!
+    # the parse behind `float.try_from(x: str)`
+    native fn _to_float(self) -> float!
     # the codepoint of a one-character string (`None` for any other length, where `ord` faults)
     native fn to_ord(self) -> Option[int]
     # the character at `i` (`None` when `s[i]` faults); a negative `i` counts from the end
@@ -614,12 +615,12 @@ native struct str(Comparable, Eq, Stringable, Hashable, Error, PathLike, BytesLi
 native struct bool(Eq, Comparable, Hashable, Stringable, StructuralEq) {}
 
 # `int` — a 64-bit signed integer. `+`, `-`, `*`, `/`, `%`, the bit operators and the shifts are built
-# in, and an overflow faults rather than wrapping. `to_float()` is total (past 2^53 it rounds to the
-# nearest float), `from(bool)` gives 1 or 0, and the byte forms convert to and from big- or
+# in, and an overflow faults rather than wrapping. `into[float]()` is total (past 2^53 it rounds to
+# the nearest float), `from(bool)` gives 1 or 0, and the byte forms convert to and from big- or
 # little-endian bytes.
-native struct int(Comparable, Eq, Stringable, Hashable, Add, Sub, Mul, Div, Mod, Neg, BitAnd, BitOr, BitXor, Shl, Shr, From[bool], TryFrom[str]) {
-    # the int as a float (rounds to the nearest representable past 2^53)
-    native fn to_float(self) -> float
+native struct int(Comparable, Eq, Stringable, Hashable, Add, Sub, Mul, Div, Mod, Neg, BitAnd, BitOr, BitXor, Shl, Shr, From[bool], TryFrom[str], TryFrom[float]) {
+    # the conversion behind `float.from(x: int)`
+    native fn _to_float(self) -> float
     # `self + x` (`None` when `+` faults). Each `checked_*` method gives the operator's value, and
     # `None` where the operator faults: an overflow, a zero divisor, a shift amount outside `0..64`.
     native fn checked_add(self, x: int) -> Option[int]
@@ -654,26 +655,37 @@ native struct int(Comparable, Eq, Stringable, Hashable, Add, Sub, Mul, Div, Mod,
     fn from(x: bool) -> int {
         return if x: 1 else: 0
     }
-    # parse a string with `str.to_int`, the one string-to-int parse.
+    # Parse a string (trims, and takes `_` between digits, like Python `int()`): a bad input gives an
+    # error that names the cause (`cannot parse 'x' as int`).
     fn try_from(x: str) -> int! {
-        return x.to_int()
+        return x._to_int()
+    }
+    # Truncate a float toward zero. NaN, the infinities and a value outside the 64-bit integer range
+    # are errors, so no NaN becomes a silent number.
+    fn try_from(x: float) -> int! {
+        return x._to_int()
     }
 }
 
-# `float` — a 64-bit floating-point number. `to_int()` truncates toward zero and gives `None` for NaN,
-# the infinities, and values outside the 64-bit integer range, so no NaN becomes a silent number.
+# `float` — a 64-bit floating-point number. `try_into[int]()` truncates toward zero and gives an
+# error for NaN, the infinities, and values outside the 64-bit integer range, so no NaN becomes a
+# silent number.
 # `+`, `-`, `*`, `/`, `%` and negation are built in.
-native struct float(Comparable, Eq, Stringable, Add, Sub, Mul, Div, Mod, Neg, From[bool], TryFrom[str]) {
-    # the int this float truncates to (`None` for NaN, ±inf, or outside i64)
-    native fn to_int(self) -> Option[int]
-    # `true` is 1.0, `false` is 0.0. There is no `float.from(int)`: an int past 2^53 does not
-    # round-trip, so write `n.to_float()`.
+native struct float(Comparable, Eq, Stringable, Add, Sub, Mul, Div, Mod, Neg, From[int], From[bool], TryFrom[str]) {
+    # the conversion behind `int.try_from(x: float)`
+    native fn _to_int(self) -> int!
+    # The int as a float. It never fails: past 2^53 it rounds to the nearest float.
+    fn from(x: int) -> float {
+        return x._to_float()
+    }
+    # `true` is 1.0, `false` is 0.0.
     fn from(x: bool) -> float {
         return if x: 1.0 else: 0.0
     }
-    # parse a string with `str.to_float`, the one string-to-float parse.
+    # Parse a string (trims, like Python `float()`): a bad input gives an error that names the cause
+    # (`cannot parse 'x' as float`).
     fn try_from(x: str) -> float! {
-        return x.to_float()
+        return x._to_float()
     }
 }
 

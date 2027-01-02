@@ -328,7 +328,7 @@ impl Checker {
             return;
         }
         let mut new_tys = arg_tys.to_vec();
-        let mark = self.diag_mark();
+        let mut mark = self.diag_mark();
         let slots = self.solved_slots.clone();
         let reshaped = self.reshape_literals(tps, decls, args, &mut new_tys, &[], &mut cand);
         if !(accepts || reshaped)
@@ -343,6 +343,10 @@ impl Checker {
         }
         self.enforce_bounds(tps, tps, &cand, span);
         let bounds_fail = self.errors.len() > mark.errors;
+        if !bounds_fail {
+            // The literals keep their new types and are not read again: their picks stay.
+            mark.witnesses = self.witness_trail.len();
+        }
         self.diag_rollback(mark);
         if !bounds_fail {
             *sub = cand;

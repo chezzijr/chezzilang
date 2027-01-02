@@ -2,7 +2,8 @@
 # `fn into(self) -> T` (Rust `impl Into<T> for Rat`), overloaded by the return type, one per
 # target. The call names the target with `r.into[float]()` (Rust `Into::<f64>::into(r)`) or with
 # an annotation (`f: float = r.into()`, Rust `let f: f64 = r.into()`). A fallible conversion is `fn try_into(self) -> T!` (Rust
-# `impl TryInto<T>`), overloaded the same way. There is no blanket `into` from a `from`.
+# `impl TryInto<T>`), overloaded the same way. An `into` derived from the target's `from` is
+# `derived_into_test.chz`.
 #
 # The module imports the protocols that key the overloads (`Into[T]`, `TryInto[T]`): without
 # them, a second `into` is "already defined".
@@ -16,7 +17,7 @@ struct Rat(Into[float], Into[str], TryInto[int]) {
     n: int
     d: int
     fn into(self) -> float {
-        return self.n.to_float() / self.d.to_float()
+        return self.n.into[float]() / self.d.into[float]()
     }
     fn into(self) -> str {
         return "{self.n}/{self.d}"

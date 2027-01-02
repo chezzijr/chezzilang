@@ -1945,8 +1945,8 @@ fn receiver_write_table_matches_observed_behavior() {
                 r#"strip_suffix("b")"#,
                 "split_lines()",
                 "strip()",
-                "to_int()",
-                "to_float()",
+                "_to_int()",
+                "_to_float()",
                 "to_ord()",
                 "get(0)",
                 r#"rsplit(",")"#,
@@ -2009,8 +2009,13 @@ fn receiver_write_table_matches_observed_behavior() {
                 bad.push(format!("{kind}.{method}: sampled but not harvested"));
                 continue;
             }
-            let src =
-                format!("{setup}\nbefore := \"{{x}}\"\nx.{call}\nprint(\"{{x}}\" != before)\n");
+            // User code cannot name a `_` native: the public static that forwards to it runs it.
+            let run = match *method {
+                "_to_int" => "int.try_from(x)".to_string(),
+                "_to_float" => "float.try_from(x)".to_string(),
+                _ => format!("x.{call}"),
+            };
+            let src = format!("{setup}\nbefore := \"{{x}}\"\n{run}\nprint(\"{{x}}\" != before)\n");
             let want = crate::native::is_mutating_native_kind(kind, method);
             match crate::compiler::run_for_tests::run_capture(&src) {
                 Ok(out) => {

@@ -524,7 +524,7 @@ fn return_in_spawn_nested_in_recover_reports_spawn_only() {
 // converts (write `float(x)`). The checker's accepted set is now a SUBSET of what the type-blind
 // compiler can lower, so no sink can end up holding an `Int` under a static `float`.
 
-const WIDEN_NOTE: &str = "write 1.0 (or x.to_float())";
+const WIDEN_NOTE: &str = "write 1.0 (or x.into[float]())";
 
 /// V1 — a non-const int element in a `List[float]` call-arg slot. Checked clean before, ran as an
 /// `Int` under a static `float` (`xs[0] / 2` → `0.0` instead of `0.5`).

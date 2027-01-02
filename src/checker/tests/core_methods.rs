@@ -379,19 +379,19 @@ fn str_new_methods_infer_types_ok() {
 #[test]
 fn str_to_int_is_result() {
     // The parse gives `int!`, whose error names the cause.
-    ok("x: int! = \"42\".to_int()\nprint(x)\n");
+    ok("x: int! = \"42\".try_into[int]()\nprint(x)\n");
 }
 
 #[test]
 fn str_to_float_is_result() {
-    ok("x: float! = \"4.5\".to_float()\nprint(x)\n");
+    ok("x: float! = \"4.5\".try_into[float]()\nprint(x)\n");
 }
 
 #[test]
 fn str_to_int_result_is_not_int() {
     // The result is `int!`, so binding it to a bare int must be rejected.
     rejects(
-        "n: int = \"4\".to_int()\n",
+        "n: int = \"4\".try_into[int]()\n",
         "cannot assign int! to variable of type int",
     );
 }

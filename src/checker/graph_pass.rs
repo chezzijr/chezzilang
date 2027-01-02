@@ -148,7 +148,7 @@ impl Checker {
         self.top_at = None;
     }
 
-    /// Check the prelude's bodied native-struct methods (`int.try_from` calls `x.to_int()`), which
+    /// Check the prelude's bodied native-struct methods (`int.try_from` calls `x._to_int()`), which
     /// read the method tables just harvested into `container_seeds`: the tables are lent to
     /// `structs` for the check and taken back, so no table is copied.
     fn check_prelude_native_bodies(&mut self, stmts: &[Stmt]) {

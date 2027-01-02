@@ -225,8 +225,8 @@ impl Checker {
                 // FRESH self-carrying `fn_sig` — NOT this stripped table sig); this harvest only supplies
                 // the call-arg method-table shape.
                 let owner = self.native_struct_self_ty(name, type_params);
-                for m in bodied_methods {
-                    let fsig = self.bodied_native_method_sig(m, &owner);
+                for (i, m) in bodied_methods.iter().enumerate() {
+                    let fsig = self.bodied_native_method_sig(bodied_methods, i, &owner);
                     table.insert(m.name.clone(), fsig);
                 }
                 self.exit_type_params(saved);
@@ -412,8 +412,13 @@ impl Checker {
     /// The method-table sig of a BODIED method of a `native struct` whose type is `owner`: its
     /// [`Self::fn_sig`], with an instance method's leading `self` dropped (the shape of
     /// [`Self::harvest_native_method_sig`]). A method with no `self` is static (`int.from(x)`).
-    fn bodied_native_method_sig(&mut self, m: &crate::ast::FnDecl, owner: &Ty) -> FnSig {
-        let mut fsig = self.fn_sig(m, m.name_span, Some(owner));
+    fn bodied_native_method_sig(
+        &mut self,
+        methods: &[crate::ast::FnDecl],
+        i: usize,
+        owner: &Ty,
+    ) -> FnSig {
+        let mut fsig = self.method_sig_at(methods, i, owner);
         if !fsig.is_static {
             if !fsig.params.is_empty() {
                 fsig.params.remove(0);
@@ -462,24 +467,28 @@ impl Checker {
                     .collect();
                 // A bodied method (`int.from(x: bool)`) is in the same table, as the native-module
                 // harvest puts it.
+                let mut sigs: Vec<(String, FnSig)> = Vec::new();
                 if !bodied_methods.is_empty() {
                     let owner = self.native_struct_self_ty(name, type_params);
-                    for m in bodied_methods {
-                        let fsig = self.bodied_native_method_sig(m, &owner);
-                        table.insert(m.name.clone(), fsig);
+                    for (i, m) in bodied_methods.iter().enumerate() {
+                        let fsig = self.bodied_native_method_sig(bodied_methods, i, &owner);
+                        sigs.push((m.name.clone(), fsig));
                     }
                 }
                 self.exit_type_params(saved);
                 // A bodied conversion (`int.from(x: bool)`) is a protocol slot, as a struct's: the
                 // prelude is a std module, so it sees every std protocol.
                 let slots = self.decl_slots(bodied_methods, &listed);
+                let overloads = super::from_overload::overload_sets(slots, &sigs);
+                self.record_overload_names(bodied_methods, &overloads);
+                table.extend(sigs);
                 out.push((
                     name.clone(),
                     Rc::new(StructInfo {
                         type_params: self.resolve_bounds(type_params, s.span),
                         fields,
                         methods: table,
-                        overloads: super::from_overload::overload_sets(slots, &[]),
+                        overloads,
                         origin: StructOrigin::Builtin,
                         doc: None,
                         defaulted_fields: Vec::new(),

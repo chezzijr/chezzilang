@@ -314,8 +314,8 @@ fn sign(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     }
 }
 
-// `trunc(x) -> int`: toward-zero truncation; faults on non-finite / out-of-range. `x.to_int()` is
-// the total form (`None` there).
+// `trunc(x) -> int`: toward-zero truncation; faults on non-finite / out-of-range. `int.try_from(x)`
+// is the total form (an error there).
 fn trunc(h: &mut dyn Host) -> Result<NativeRet, HostError> {
     expect_args(h, "trunc", 1)?;
     let x = h.arg_float(0)?;

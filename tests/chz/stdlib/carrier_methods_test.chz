@@ -69,8 +69,8 @@ test "a present value comes out" {
 }
 
 test "a success value comes out" {
-    assert "42".to_int().unwrap() == 42
-    assert "42".to_int().expect("m") == 42
+    assert "42".try_into[int]().unwrap() == 42
+    assert "42".try_into[int]().expect("m") == 42
     assert bad(false).unwrap() == 1
     assert bad(false).expect("m") == 1
     check_only(false).unwrap()
@@ -96,10 +96,10 @@ test "an absent value panics" {
 
 test "an error panics with its text" {
     fn a() {
-        "x".to_int().unwrap()
+        "x".try_into[int]().unwrap()
     }
     fn b() {
-        "x".to_int().expect("day 1")
+        "x".try_into[int]().expect("day 1")
     }
     fn c() {
         bad(true).unwrap()
@@ -113,8 +113,8 @@ test "an error panics with its text" {
     fn f() {
         check_only(true).expect("m")
     }
-    assert text_of(a) == "unwrap: to_int: cannot parse 'x' as int"
-    assert text_of(b) == "day 1: to_int: cannot parse 'x' as int"
+    assert text_of(a) == "unwrap: cannot parse 'x' as int"
+    assert text_of(b) == "day 1: cannot parse 'x' as int"
     assert text_of(c) == "unwrap: nope"
     assert text_of(d) == "custom: nope"
     assert text_of(e) == "unwrap: unset"
@@ -123,8 +123,8 @@ test "an error panics with its text" {
 
 test "a generic body and a closure body can force" {
     assert force(?7) == 7
-    assert force_or("7".to_int(), "m") == 7
-    assert ["1", "2"].map(fn(s): s.to_int().unwrap()) == [1, 2]
+    assert force_or("7".try_into[int](), "m") == 7
+    assert ["1", "2"].map(fn(s): s.try_into[int]().unwrap()) == [1, 2]
 }
 
 test "a method of the payload or of a user enum stays its own" {

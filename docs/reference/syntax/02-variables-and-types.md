@@ -323,13 +323,13 @@ an assignment, an argument, a constructor, a `return`, a `yield`, a default, an 
 alias of `float`.
 
 ```chezzi fragment
-x: float = 1              # ✗ cannot assign int to variable of type float — write 1.0 (or x.to_float())
+x: float = 1              # ✗ cannot assign int to variable of type float — write 1.0 (or x.into[float]())
 l: List[float] = [1.5]
-l.push(3)                 # ✗ argument 1 of 'push': expected float, found int — write 1.0 (or x.to_float())
-[1, 2.5]                  # ✗ list elements differ: int vs float — write 1.0 (or x.to_float())
+l.push(3)                 # ✗ argument 1 of 'push': expected float, found int — write 1.0 (or x.into[float]())
+[1, 2.5]                  # ✗ list elements differ: int vs float — write 1.0 (or x.into[float]())
 ```
 
-- Write `1.0`, or `i.to_float()` for a variable. A `float` where an `int` is expected is an error too.
+- Write `1.0`, or `i.into[float]()` for a variable. A `float` where an `int` is expected is an error too.
 - Arithmetic and comparison mix the two: `2 * 1.5` is `3.0`, `f += 1` and `i < f` work, and `1 == 2.3` is `false`.
 - An `Any` slot keeps the `int`: `xs: List[Any] = [1, -2.5]` holds `1`.
 - A protocol slot is another matter: `b: Box[Named] = Box(A())` works when `A` satisfies `Named`.

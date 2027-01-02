@@ -978,7 +978,7 @@ fn carrier_wrap_check_grid() {
     }
 
     // Int where a float is expected: every sink message carries the fix note.
-    let note = " — write 1.0 (or x.to_float())";
+    let note = " — write 1.0 (or x.into[float]())";
     for prog in [
         "x: float? = ?1\n",
         "x: float?? = ?1\n",

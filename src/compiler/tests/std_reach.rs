@@ -327,7 +327,7 @@ fn a_range_in_a_skipped_std_body_records_no_range_use() {
 #[test]
 fn prelude_native_bodies_are_kept_only_when_named() {
     const WATCHED: [&str; 6] = ["from", "try_from", "unwrap", "title", "is_cased", "sorted"];
-    let rows: [(&str, &[&str]); 13] = [
+    let rows: [(&str, &[&str]); 16] = [
         ("print(1)\n", &[]),
         // A carrier's force methods are bodied prelude methods too.
         ("x: int? = ?1\nprint(x.unwrap())\n", &["unwrap"]),
@@ -347,6 +347,10 @@ fn prelude_native_bodies_are_kept_only_when_named() {
             &["try_from"],
         ),
         ("# int.from(true)\nprint(\"a.from\")\n", &[]),
+        // `x.into[T]()` runs the target's `from`, which no source spells.
+        ("print(true.into[int]())\n", &["from"]),
+        ("print((3).into[float]())\n", &["from"]),
+        ("print(\"5\".try_into[int]() ?? 0)\n", &["try_from"]),
         (
             "import From from std.convert\nfn lift[T: From[bool]](b: bool) -> T {\n    return T.from(b)\n}\nprint(lift[int](true))\n",
             &["from"],
@@ -367,5 +371,28 @@ fn prelude_native_bodies_are_kept_only_when_named() {
             .get("int")
             .is_some_and(|m| m.contains_key("from"));
         assert_eq!(from, kept.contains(&"from"), "{src:?}: compiled int.from");
+    }
+}
+
+/// A derived conversion to a builtin lowers as the direct call does: to the native method that the
+/// prelude body only forwards to, with no `CallStatic` frame. Each program is its own graph, so a
+/// skipped prelude body would show here.
+#[test]
+fn a_derived_builtin_conversion_is_the_native_op() {
+    for (src, native) in [
+        ("print((3).into[float]())\n", "_to_float"),
+        ("print(\"5\".try_into[int]() ?? 0)\n", "_to_int"),
+        ("n: int! = (3.9).try_into()\nprint(n)\n", "_to_int"),
+    ] {
+        let program = compile_graph(&graph_of(src)).expect("compile");
+        // The prelude has a toplevel too: the entry's is the last one.
+        let entry = program.protos.iter().rfind(|p| p.name == "<toplevel>");
+        let code = &entry.expect("toplevel proto").code;
+        let native = crate::base::method_table::MethodNames::with_std().get(native);
+        let calls = code
+            .iter()
+            .any(|op| matches!(op, Op::CallMethod { method, .. } if Some(*method) == native));
+        let framed = code.iter().any(|op| matches!(op, Op::CallStatic { .. }));
+        assert!(calls && !framed, "{src:?}: {code:?}");
     }
 }

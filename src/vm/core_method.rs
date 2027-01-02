@@ -319,8 +319,8 @@ impl Vm {
                 let v = codepoint(n).map(|c| self.alloc_char(c));
                 return Ok(self.option_of(v));
             }
-            IntMethod::ToFloat => {
-                self.arity_err("to_float", args, 0, span)?;
+            IntMethod::StdToFloat => {
+                self.arity_err(which.name(), args, 0, span)?;
                 return Ok(self.make_float(n as f64));
             }
             // `to_be_bytes(len, signed = false)`: the checker admits one or two arguments.
@@ -362,19 +362,22 @@ impl Vm {
         args: &[Value],
         span: Span,
     ) -> Result<Value, RuntimeError> {
-        match which {
-            // Truncates toward zero; NaN, the infinities and a value outside i64 give `None`.
-            FloatMethod::ToInt => {
-                self.arity_err("to_int", args, 0, span)?;
-                let f = self.float_of(recv).trunc();
-                if f.is_finite() && f >= i64::MIN as f64 && f < 9_223_372_036_854_775_808.0 {
-                    let nv = self.make_int(f as i64);
-                    Ok(self.alloc_enum("Option", "Some", &[nv]))
-                } else {
-                    Ok(self.alloc_enum("Option", "None", &[]))
+        self.arity_err(which.name(), args, 0, span)?;
+        let x = self.float_of(recv);
+        // Truncates toward zero; NaN, the infinities and a value outside i64 have no int.
+        let f = x.trunc();
+        let int = (f.is_finite() && f >= i64::MIN as f64 && f < 9_223_372_036_854_775_808.0)
+            .then(|| self.make_int(f as i64));
+        Ok(match which {
+            FloatMethod::StdToInt => match int {
+                Some(n) => self.alloc_enum("Result", "Ok", &[n]),
+                None => {
+                    let msg =
+                        self.alloc_str(format!("{} is out of range for int", format_float(x)));
+                    self.alloc_enum("Result", "Err", &[msg])
                 }
-            }
-        }
+            },
+        })
     }
 
     /// A str / list / map / set method by name (the GC tests' entry; the dispatch loop reads the
@@ -495,8 +498,8 @@ impl Vm {
                     | StrMethod::StripPrefix
                     | StrMethod::StripSuffix
                     | StrMethod::SplitLines
-                    | StrMethod::ToInt
-                    | StrMethod::ToFloat => {}
+                    | StrMethod::StdToInt
+                    | StrMethod::StdToFloat => {}
                 }
                 #[cfg(test)]
                 super::STR_RECV_CLONED_BYTES.with(|c| c.set(c.get() + s.len()));
@@ -802,37 +805,34 @@ impl Vm {
                             lines.into_iter().map(|p| self.alloc_str(p)).collect();
                         Ok(Value::obj(self.heap.alloc(Obj::List(parts.into()))))
                     }
-                    // `to_int() -> int!` / `to_float() -> float!` (trims like Python `int()` /
-                    // `float()`): the error starts with the method name and names the cause.
-                    StrMethod::ToInt => {
-                        self.arity_err("to_int", args, 0, span)?;
+                    // `int.try_from(s)` / `float.try_from(s)` (trims like Python `int()` /
+                    // `float()`): the error names the cause.
+                    StrMethod::StdToInt => {
+                        self.arity_err(which.name(), args, 0, span)?;
                         match parse_i64_pep515(s.trim()) {
                             Ok(n) => {
                                 let nv = self.make_int(n);
                                 Ok(self.alloc_enum("Result", "Ok", &[nv]))
                             }
                             Err(IntParseErr::Overflow) => {
-                                let msg = self
-                                    .alloc_str(format!("to_int: '{s}' is out of range for int"));
+                                let msg = self.alloc_str(format!("'{s}' is out of range for int"));
                                 Ok(self.alloc_enum("Result", "Err", &[msg]))
                             }
                             Err(IntParseErr::Malformed) => {
-                                let msg =
-                                    self.alloc_str(format!("to_int: cannot parse '{s}' as int"));
+                                let msg = self.alloc_str(format!("cannot parse '{s}' as int"));
                                 Ok(self.alloc_enum("Result", "Err", &[msg]))
                             }
                         }
                     }
-                    StrMethod::ToFloat => {
-                        self.arity_err("to_float", args, 0, span)?;
+                    StrMethod::StdToFloat => {
+                        self.arity_err(which.name(), args, 0, span)?;
                         match strip_num_underscores(s.trim()).and_then(|t| t.parse::<f64>().ok()) {
                             Some(f) => {
                                 let fv = self.make_float(f);
                                 Ok(self.alloc_enum("Result", "Ok", &[fv]))
                             }
                             None => {
-                                let msg = self
-                                    .alloc_str(format!("to_float: cannot parse '{s}' as float"));
+                                let msg = self.alloc_str(format!("cannot parse '{s}' as float"));
                                 Ok(self.alloc_enum("Result", "Err", &[msg]))
                             }
                         }

@@ -15,9 +15,9 @@ fn main() {
             parts.push(s)
         }
     }
-    n := parts[0].to_int() ?? panic("input is not an int")
-    m := parts[1].to_int() ?? panic("input is not an int")
-    a := parts[2].to_int() ?? panic("input is not an int")
+    n := parts[0].try_into[int]() ?? panic("input is not an int")
+    m := parts[1].try_into[int]() ?? panic("input is not an int")
+    a := parts[2].try_into[int]() ?? panic("input is not an int")
     rows := (n + a - 1) / a
     cols := (m + a - 1) / a
     io.print("{rows * cols}")

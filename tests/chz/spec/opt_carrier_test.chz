@@ -691,7 +691,7 @@ struct Rat(Into[float], Into[str]) {
     n: int
     d: int
     fn into(self) -> float {
-        return self.n.to_float() / self.d.to_float()
+        return self.n.into[float]() / self.d.into[float]()
     }
     fn into(self) -> str {
         return "{self.n}/{self.d}"

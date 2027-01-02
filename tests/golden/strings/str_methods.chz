@@ -1,5 +1,5 @@
 # gap #1 (minimal subset) + #7 demo: receiver methods on `str` that forward to the std.string free
-# fns (no import needed), plus the `T!`-returning parse methods to_int / to_float (each error
+# fns (no import needed), plus the `T!`-returning conversions to int and float (each error
 # names the cause).
 
 fn main() {
@@ -58,12 +58,12 @@ fn main() {
     # strip: trim alias.
     print("  x  ".strip())
 
-    # to_int / to_float: a value on good input (with whitespace trim), an error that names the cause on bad.
-    print("42".to_int())
-    print("  9 ".to_int())
-    print("abc".to_int())
-    print("4.5".to_float())
-    print("x".to_float())
+    # str to int and to float: a value on good input (with whitespace trim), an error that names the cause on bad.
+    print("42".try_into[int]())
+    print("  9 ".try_into[int]())
+    print("abc".try_into[int]())
+    print("4.5".try_into[float]())
+    print("x".try_into[float]())
 }
 
 main()

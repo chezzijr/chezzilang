@@ -22,11 +22,11 @@ fn read_tokens() -> List[str] {
 
 fn main() {
     toks := read_tokens()
-    n := toks[0].to_int() ?? panic("input is not an int")
-    x := toks[1].to_int() ?? panic("input is not an int")
+    n := toks[0].try_into[int]() ?? panic("input is not an int")
+    x := toks[1].try_into[int]() ?? panic("input is not an int")
     coins: List[int] = []
     for i in 0..n {
-        coins.push(toks[2 + i].to_int() ?? panic("input is not an int"))
+        coins.push(toks[2 + i].try_into[int]() ?? panic("input is not an int"))
     }
 
     MOD := 1000000007

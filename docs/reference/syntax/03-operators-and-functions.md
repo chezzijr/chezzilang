@@ -46,8 +46,8 @@ xs.
 
 - Only `.` and `?.` continue a line. A dot at the same or a smaller indent is a syntax error, and so is a dot on the line
   after a binary operation (`a + b`) or a line that starts with `+`.
-- Inside brackets a line break is only a space: `f(1 + 2` and then `.to_float())` is `f(1 + 2.to_float())`.
-- `1.to_float()` is a method call, not the number `1.`.
+- Inside brackets a line break is only a space: `f(1 + 2` and then `.into[float]())` is `f(1 + 2.into[float]())`.
+- `1.into[float]()` is a method call, not the number `1.`.
 
 **Shifts and overflow.**
 
@@ -123,7 +123,7 @@ fn pick(n: int) -> int: if n > 0: 1 else: 2                      # an `if` needs
 fn adder(n: int) -> fn(int) -> int: fn(x: int) -> int: x + n     # adder(1)(2) == 3
 
 parse := fn(s: str) -> int {
-    n := s.to_int() else e {
+    n := s.try_into[int]() else e {
         panic("Not an int: {e}")
     }
     return n                        # leaves the closure, not the function around it

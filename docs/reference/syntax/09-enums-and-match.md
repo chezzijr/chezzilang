@@ -9,8 +9,8 @@ enum Shape {
 
 fn area(s: Shape) -> float {
     match s {                          # must cover every variant
-        Shape.Circle(r) { return 3.14 * (r * r).to_float() }
-        Shape.Square(n) { return (n * n).to_float() }
+        Shape.Circle(r) { return 3.14 * (r * r).into[float]() }
+        Shape.Square(n) { return (n * n).into[float]() }
         Shape.Point { return 0.0 }
     }
 }
@@ -230,7 +230,7 @@ if n > 0: print("pos") else: print("neg")                  # as a statement: the
 
 | Code | Gives |
 |---|---|
-| `x := if c: 1 else: 2.5` | `branches have incompatible types: int and float — write 1.0 (or x.to_float())` |
+| `x := if c: 1 else: 2.5` | `branches have incompatible types: int and float — write 1.0 (or x.into[float]())` |
 | `x: float = if c: 1 else: 2` | an error too: write `1.0` |
 | `x := if c: Sq(2) else: Tr(9)` | `branches have incompatible types: Sq and Tr` |
 | `x: Sh = if c: Sq(2) else: Tr(9)` | ok: both fit the protocol `Sh`. An argument or a declared return type works the same |

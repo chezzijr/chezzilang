@@ -323,7 +323,7 @@ impl Checker {
                     .structs
                     .get(&host_key)
                     .map(|info| &info.overloads)
-                    .filter(|ov| !ov.is_empty())
+                    .filter(|ov| !ov.slots.is_empty())
                     .cloned()
                 {
                     self.check_overload_decls(methods, &ov, type_params, &self_ty);
@@ -403,7 +403,7 @@ impl Checker {
                     std::mem::replace(&mut self.default_binders, method_binders(methods, name));
                 if let Some(ov) = self
                     .enum_overloads_of(&host_key)
-                    .filter(|ov| !ov.is_empty())
+                    .filter(|ov| !ov.slots.is_empty())
                     .cloned()
                 {
                     self.check_overload_decls(methods, &ov, type_params, &self_ty);

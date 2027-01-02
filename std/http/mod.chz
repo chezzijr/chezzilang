@@ -366,11 +366,11 @@ struct _Conn {
         # Presence, not non-empty text: a bare `Content-Length:` is not `1*DIGIT` and is a 400.
         match req.headers.get("content-length") {
             ?cl {
-                # RFC 9110: `Content-Length = 1*DIGIT`; `to_int` alone also takes `_` and a leading `+`.
+                # RFC 9110: `Content-Length = 1*DIGIT`; `try_into[int]` alone also takes `_` and a leading `+`.
                 if not _all_digits(cl) {
                     return !("invalid content-length '" + cl + "'")
                 }
-                n := cl.to_int()?
+                n := cl.try_into[int]()?
                 if n > _MAX_BODY {
                     return !"request body too large"
                 }

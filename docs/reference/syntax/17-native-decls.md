@@ -81,8 +81,8 @@ native enum Carrier[T] {    # the shape of such a declaration
 `std.*` module.
 
 - Always there: `print`, `panic(msg)`, `Range`, the zero values `int()`, `float()`, `bool()`, `str()`, `bytes()` and
-  `bytearray()`, the conversions `n.to_float()`, `f.to_int()`, `s.to_int()`, `ord(s) -> int` (a fault if `s` is not one character),
-  `chr(n) -> str`, `Set()`, `Set.from_iter(list)`, and the methods of the built-in types.
+  `bytearray()`, the conversions `n.into[float]()`, `f.try_into[int]()`, `s.try_into[int]()`, `ord(s) -> int` (a fault if `s` is
+  not one character), `chr(n) -> str`, `Set()`, `Set.from_iter(list)`, and the methods of the built-in types.
 - Everything else is in a module: `import std.X`, then `X.func(...)`.
 - A type of a module (`Match` of `std.regex`, `ClientResponse` of `std.request`, `Response` of `std.http`, `ProcResult` of
   `std.process`) needs an import only where you write its name, not to read the fields of a value. So your own
@@ -101,7 +101,7 @@ struct Point {
     y: int
 
     fn dist(self) -> float {
-        return sqrt((self.x*self.x + self.y*self.y).to_float())
+        return sqrt((self.x*self.x + self.y*self.y).into[float]())
     }
 }
 

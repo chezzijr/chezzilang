@@ -653,7 +653,7 @@ impl Checker {
     /// * **Side tables are untouched.** `WitnessTable`/`CarrierTable` are keyed by
     ///   source spans and are `HashMap`s, so the operand's entries — recorded by the caller's
     ///   `infer_value` from the ORIGINAL spans — are simply no longer overwritten with themselves.
-    fn scratch_operand(&mut self, carrier: crate::ast::NodeId, t: Ty) -> Expr {
+    pub(super) fn scratch_operand(&mut self, carrier: crate::ast::NodeId, t: Ty) -> Expr {
         let name = crate::ast::CarrierTemp::Operand.name(carrier);
         self.push_scope();
         self.declare(&name, t);

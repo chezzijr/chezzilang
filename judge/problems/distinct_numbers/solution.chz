@@ -22,10 +22,10 @@ fn read_tokens() -> List[str] {
 
 fn main() {
     toks := read_tokens()
-    n := toks[0].to_int() ?? panic("input is not an int")
+    n := toks[0].try_into[int]() ?? panic("input is not an int")
     seen: Set[int] = Set()
     for i in 0..n {
-        seen.insert(toks[1 + i].to_int() ?? panic("input is not an int"))
+        seen.insert(toks[1 + i].try_into[int]() ?? panic("input is not an int"))
     }
     io.print("{seen.len()}")
 }

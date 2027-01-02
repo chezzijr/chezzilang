@@ -90,7 +90,7 @@ fn _content_length(head: bytes) -> int {
     for line in head.decode_lossy().split("\r\n") {
         low := line.lower()
         if low.starts_with("content-length:") {
-            return line[15..line.len()].trim().to_int() ?? -1
+            return line[15..line.len()].trim().try_into[int]() ?? -1
         }
     }
     return -1
@@ -638,7 +638,7 @@ fn _bare(q: http.Request) -> http.Response {
         r.headers.set("Connection", "close")
         return r
     }
-    return http.text(q.path[1..].to_int().unwrap(), "no body here")
+    return http.text(q.path[1..].try_into[int]().unwrap(), "no body here")
 }
 
 test "a status without a body sends none" {

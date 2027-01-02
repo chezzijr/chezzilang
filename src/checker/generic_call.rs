@@ -145,19 +145,61 @@ impl Checker {
 
     /// Record the witness slot a `T.m(args)` call reads, for the compiler's `CallStaticDyn`.
     fn record_witness_static(&mut self, tag: &str, key_span: Span, span: Span) {
-        crate::checker::record_call_table_entry(
-            &mut self.witnesses.statics,
-            &mut self.table_conflicts,
-            crate::checker::witness_key(
-                self.graph_module_idx,
-                self.kw_frag_ctx,
-                self.kw_frag_ord,
-                key_span,
-            ),
-            tag.to_string(),
-            "static-witness slot",
-            span,
+        self.record_witness(WitnessEntry::Static(tag.to_string()), key_span, span);
+    }
+
+    /// Record one per-call entry of the witness tables for the call whose name token is at
+    /// `key_span`. A rollback ([`Checker::diag_rollback`]) removes it.
+    pub(super) fn record_witness(&mut self, entry: WitnessEntry, key_span: Span, span: Span) {
+        let key = crate::checker::witness_key(
+            self.graph_module_idx,
+            self.kw_frag_ctx,
+            self.kw_frag_ord,
+            key_span,
         );
+        let (w, conflicts) = (&mut self.witnesses, &mut self.table_conflicts);
+        let (new, forget): (bool, ForgetWitness) = match entry {
+            WitnessEntry::Call(v) => (
+                record_call_table_entry(&mut w.calls, conflicts, key, v, "static-witness", span),
+                |w, k| drop(w.calls.remove(k)),
+            ),
+            WitnessEntry::Static(v) => (
+                record_call_table_entry(
+                    &mut w.statics,
+                    conflicts,
+                    key,
+                    v,
+                    "static-witness slot",
+                    span,
+                ),
+                |w, k| drop(w.statics.remove(k)),
+            ),
+            WitnessEntry::OverloadCall(v) => (
+                record_call_table_entry(
+                    &mut w.overload_calls,
+                    conflicts,
+                    key,
+                    v,
+                    "from overload",
+                    span,
+                ),
+                |w, k| drop(w.overload_calls.remove(k)),
+            ),
+            WitnessEntry::Derived(v) => (
+                record_call_table_entry(
+                    &mut w.derived,
+                    conflicts,
+                    key,
+                    v,
+                    "derived conversion",
+                    span,
+                ),
+                |w, k| drop(w.derived.remove(k)),
+            ),
+        };
+        if new {
+            self.witness_trail.push((forget, key));
+        }
     }
 
     /// M24 — record (or reject) the witness arguments a call to `name` needs. Runs AFTER every
@@ -345,19 +387,7 @@ impl Checker {
                 }
             }
         }
-        crate::checker::record_call_table_entry(
-            &mut self.witnesses.calls,
-            &mut self.table_conflicts,
-            crate::checker::witness_key(
-                self.graph_module_idx,
-                self.kw_frag_ctx,
-                self.kw_frag_ord,
-                key_span,
-            ),
-            srcs,
-            "static-witness",
-            span,
-        );
+        self.record_witness(WitnessEntry::Call(srcs), key_span, span);
     }
 
     /// PROBE for a result-only type parameter that another parameter's protocol bound needs, and

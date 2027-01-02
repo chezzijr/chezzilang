@@ -300,6 +300,12 @@ impl Compiler {
         } = &callee.kind
             && !crate::ast::is_tuple_index(name)
         {
+            // `a.into[B]()` the checker derived from `B.from`. The replay of a `spawn` / `defer` target
+            // passes the receiver, already evaluated, as the one argument.
+            if let Some(call) = self.derived_call(*name_span).cloned() {
+                let recv = args.first().unwrap_or(obj);
+                return self.compile_derived_call(fc, call, recv, *name_span, span);
+            }
             // A DEFAULT called through a protocol value or a bound was recorded on the CALL node (the
             // callee itself is an ordinary `Member`).
             if let Some(Resolution::ProtocolMember {
@@ -372,36 +378,8 @@ impl Compiler {
                     return Ok(());
                 }
                 Resolution::WitnessStatic(t) => {
-                    // The slot the checker picked for this call (`WitnessTable::statics`): its
-                    // value names the type and the method.
-                    let tag = self
-                        .witnesses
-                        .statics
-                        .get(&crate::checker::witness_key(
-                            self.current_module_idx,
-                            self.kw_frag_ctx,
-                            self.kw_frag_ord,
-                            *name_span,
-                        ))
-                        .cloned();
-                    let w =
-                        tag.and_then(|tag| fc.witness_ref(&tag))
-                            .ok_or_else(|| CompileError {
-                                message: format!(
-                                    "internal: no witness for type parameter '{t}' here"
-                                ),
-                                span,
-                            })?;
                     let argc = self.compile_call_args(fc, call_id, callee, args, named, span)?;
-                    fc.emit_witness(w, span);
-                    fc.emit(
-                        Op::CallStaticDyn {
-                            method: name.clone(),
-                            argc,
-                        },
-                        span,
-                    );
-                    return Ok(());
+                    return self.emit_witness_op(fc, &t, name.clone(), argc, *name_span, span);
                 }
                 Resolution::Builtin(b) => {
                     return self.compile_builtin_call(fc, b, call_id, callee, args, named, span);

@@ -265,11 +265,11 @@ struct Lines(Source) {
     }
 
     fn int(self) -> int! {
-        return self.str()?.to_int()
+        return self.str()?.try_into[int]()
     }
 
     fn float(self) -> float! {
-        return self.str()?.to_float()
+        return self.str()?.try_into[float]()
     }
 
     fn str(self) -> str! {

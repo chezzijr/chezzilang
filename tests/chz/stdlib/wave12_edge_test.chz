@@ -7,11 +7,11 @@ import std.csv
 import std.regex
 import std.duration
 
-# W12-18a: to_int on a well-formed, out-of-range numeral must say WHY (out of range), not the
+# W12-18a: try_into[int] on a well-formed, out-of-range numeral must say WHY (out of range), not the
 # generic "cannot parse" it gives for malformed input.
 test "to int overflow says out of range not cannot parse" {
-    r := "9223372036854775808".to_int()
-    assert r == !"to_int: '9223372036854775808' is out of range for int", "{r}"
+    r := "9223372036854775808".try_into[int]()
+    assert r == !"'9223372036854775808' is out of range for int", "{r}"
 }
 
 # W12-19: a single-line hole's `#` comments out its own closing `}` and is a compile error — pinned

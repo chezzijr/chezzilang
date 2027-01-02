@@ -139,7 +139,7 @@ struct _Body(io.Reader) {
             at := line.index_of(": ")
             headers.add(line[..at], line[at + 2..])
         }
-        return ?(lines[0].to_int()?, headers)
+        return ?(lines[0].try_into[int]()?, headers)
     }
 
     # The kind and the length of the next frame.

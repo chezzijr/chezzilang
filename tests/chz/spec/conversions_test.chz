@@ -13,22 +13,22 @@ test "a scalar ctor gives the zero value" {
 }
 
 test "str to int" {
-    assert "5".to_int() == ?5
-    assert "-42".to_int() == ?-42
-    assert "x".to_int() == !"to_int: cannot parse 'x' as int"
+    assert "5".try_into[int]() == ?5
+    assert "-42".try_into[int]() == ?-42
+    assert "x".try_into[int]() == !"cannot parse 'x' as int"
 }
 
 test "float to int truncates toward zero" {
-    assert (3.9).to_int() == ?3
-    assert (-3.9).to_int() == ?-3
+    assert (3.9).try_into[int]() == ?3
+    assert (-3.9).try_into[int]() == ?-3
     z := 0.0
-    assert (z / z).to_int() == None, "NaN has no int"
-    assert (1.0 / z).to_int() == None, "inf has no int"
+    assert (z / z).try_into[int]() == !"NaN is out of range for int", "NaN has no int"
+    assert (1.0 / z).try_into[int]() == !"inf is out of range for int", "inf has no int"
 }
 
 test "to float" {
-    assert "1.5".to_float() == ?1.5
-    assert (2).to_float() == 2.0
+    assert "1.5".try_into[float]() == ?1.5
+    assert (2).into[float]() == 2.0
 }
 
 test "interpolation renders a scalar" {

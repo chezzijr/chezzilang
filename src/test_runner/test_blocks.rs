@@ -1130,7 +1130,7 @@ test "a" {
     assert_eq!(
         lines(&report),
         [
-            "ERROR a (std/prelude.chz:776:13) unwrap: kid",
+            "ERROR a (std/prelude.chz:788:13) unwrap: kid",
             "  at unwrap (called at blocks_test.chz:47:5)",
             "    own starts",
             "    own stops",

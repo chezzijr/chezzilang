@@ -62,6 +62,13 @@ fn row(ty: &str, methods: &[NativeDecl], bodied: &[FnDecl]) -> Option<Row> {
     if methods.is_empty() && bodied.is_empty() {
         return None;
     }
+    // An overloaded conversion (`float.from`) is one name.
+    let mut bodied_names: Vec<String> = Vec::new();
+    for m in bodied {
+        if !bodied_names.contains(&m.name) {
+            bodied_names.push(m.name.clone());
+        }
+    }
     let takes_self = |m: &&NativeDecl| m.params.first().is_some_and(|p| p.is_self());
     Some(Row {
         ty: ty.to_string(),
@@ -76,7 +83,7 @@ fn row(ty: &str, methods: &[NativeDecl], bodied: &[FnDecl]) -> Option<Row> {
             .filter(|m| !takes_self(m))
             .map(|m| (m.name.clone(), m.params.len()))
             .collect(),
-        bodied: bodied.iter().map(|m| m.name.clone()).collect(),
+        bodied: bodied_names,
     })
 }
 

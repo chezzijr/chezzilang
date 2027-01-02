@@ -1165,29 +1165,29 @@ match regex.find("([a-z]+)@([a-z]+)", "xx ann@host") {
 
 #[test]
 fn to_int_parity() {
-    // `s.to_int() -> int!`: the error names the cause.
+    // `s.try_into[int]() -> int!`: the error names the cause.
     let src = r#"
 fn main() {
-    print("42".to_int())
-    print("  7 ".to_int())
-    print("x".to_int())
+    print("42".try_into[int]())
+    print("  7 ".try_into[int]())
+    print("x".try_into[int]())
 }
 
 main()
 "#;
-    assert_golden_out(src, "42\n7\n!to_int: cannot parse 'x' as int\n");
+    assert_golden_out(src, "42\n7\n!cannot parse 'x' as int\n");
 }
 
 #[test]
 fn to_float_parity() {
-    // `s.to_float() -> float!`: the error names the cause.
+    // `s.try_into[float]() -> float!`: the error names the cause.
     let src = r#"
 fn main() {
-    print("3.14".to_float())
-    print("x".to_float())
+    print("3.14".try_into[float]())
+    print("x".try_into[float]())
 }
 
 main()
 "#;
-    assert_golden_out(src, "3.14\n!to_float: cannot parse 'x' as float\n");
+    assert_golden_out(src, "3.14\n!cannot parse 'x' as float\n");
 }

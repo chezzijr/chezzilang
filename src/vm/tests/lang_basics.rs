@@ -990,12 +990,12 @@ fn range_slice_of_a_list_with_a_step_vm() {
 
 #[test]
 fn builtin_casts() {
-    assert_eq!(run(r#"print("42".to_int())"#), "42\n");
-    assert_eq!(run("print((3).to_float())"), "3.0\n");
+    assert_eq!(run(r#"print("42".try_into[int]())"#), "42\n");
+    assert_eq!(run("print((3).into[float]())"), "3.0\n");
     assert_eq!(run("print(\"5\")"), "5\n");
     assert_eq!(
-        run(r#"print("notnum".to_int())"#),
-        "!to_int: cannot parse 'notnum' as int\n"
+        run(r#"print("notnum".try_into[int]())"#),
+        "!cannot parse 'notnum' as int\n"
     );
     assert_eq!(run("print(int(), float(), bool())"), "0 0.0 false\n");
 }

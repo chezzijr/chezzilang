@@ -1,0 +1,14 @@
+# tests/chz/spec/derived_into_builtin_test.chz: `a.into[B]()` is the target's static conversion, for
+# a builtin target too. This program spells no conversion of the target (only `into` / `try_into`), so
+# the prelude's conversion bodies must be kept for it: keep that name out of this file.
+# Gated by `chz_suite_passes` (`tests/chz_suite.rs`).
+
+test "a program that spells only into reaches the builtin conversions" {
+    assert ("5".try_into[int]() ?? -1) == 5
+    n := 7
+    assert n.into[float]() == 7.0
+    assert ((3.9).try_into[int]() ?? 0) == 3
+    assert ((-3.9).try_into[int]() ?? 0) == -3
+    assert ("2.5".try_into[float]() ?? 0.0) == 2.5
+    assert true.into[int]() == 1
+}

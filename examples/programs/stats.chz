@@ -103,13 +103,13 @@ fn analyze(xs: List[int]) -> Stats {
             hi = x
         }
     }
-    mean := total.to_float() / n.to_float()
+    mean := total.into[float]() / n.into[float]()
     acc := 0.0
     for x in xs {
-        d := x.to_float() - mean
+        d := x.into[float]() - mean
         acc += d * d
     }
-    sd := math.sqrt(acc / n.to_float())
+    sd := math.sqrt(acc / n.into[float]())
     return Stats(n, total, lo, hi, mean, sd)
 }
 

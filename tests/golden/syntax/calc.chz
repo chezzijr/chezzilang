@@ -64,7 +64,7 @@ struct Parser {
             return v
         }
         # A token that is not an int is a parse error of the input: fault, as a parser would.
-        n := t.to_int() else {
+        n := t.try_into[int]() else {
             panic("calc: '{t}' is not a number")
         }
         return n

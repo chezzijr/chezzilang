@@ -142,7 +142,7 @@ None of these needs an import. `chezzi docs std.prelude` has every signature. A 
 | pad | `pad_left(4, "0")` `pad_right(4, " ")` `center(9, "*")` `zfill(5)` `expandtabs(4)` |
 | search | `contains(x)` `starts_with(x)` `ends_with(x)` `count(x)` `index_of(x)` `index_of(x, start)`: `-1` if absent |
 | test | `is_digit()` `is_alpha()` `is_alnum()` `is_space()` `is_cased()` |
-| convert | `to_int()` → `int!`, `to_float()` → `float!`; `ord(c)` and `chr(n)` fault on a bad value, `c.to_ord()` → `int?` and `n.to_chr()` → `str?` do not |
+| convert | `try_into[int]()` → `int!`, `try_into[float]()` → `float!`; `ord(c)` and `chr(n)` fault on a bad value, `c.to_ord()` → `int?` and `n.to_chr()` → `str?` do not |
 
 | `List` | |
 |---|---|

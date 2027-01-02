@@ -11,10 +11,10 @@ use super::*;
 
 #[test]
 fn a_missing_method_with_a_turbofish_reports_the_missing_method() {
-    // Builtin scalar: the AoC discovery. `str` has no `into`; the parse is `to_int`.
+    // Builtin scalar: the AoC discovery. A str converts to an int only by `try_into`.
     rejects(
         "fn main() {\n    print(\"x\".into[int]())\n}\nmain()\n",
-        "type str has no method 'into'",
+        "type str has no into for int: the conversion can fail, so write `.try_into[int]()`",
     );
     // User struct.
     rejects(
@@ -54,7 +54,7 @@ fn an_existing_generic_method_still_accepts_its_turbofish() {
 /// turbofish answers come from the ordinary enum-method path, and the old prelude functions are gone.
 #[test]
 fn carrier_force_methods_use_the_enum_method_diagnostics() {
-    for recv in ["x: int? = ?1\n", "x := \"1\".to_int()\n"] {
+    for recv in ["x: int? = ?1\n", "x := \"1\".try_into[int]()\n"] {
         ok(&format!(
             "{recv}print(x.unwrap())\nprint(x.expect(\"m\"))\nprint(x.expect(msg=\"m\"))\n"
         ));
@@ -78,7 +78,7 @@ fn carrier_force_methods_use_the_enum_method_diagnostics() {
     }
     rejects("x: int? = ?1\nprint(unwrap(x))\n", "unknown name 'unwrap'");
     rejects(
-        "print(expect(\"1\".to_int(), \"m\"))\n",
+        "print(expect(\"1\".try_into[int](), \"m\"))\n",
         "unknown name 'expect'",
     );
 }

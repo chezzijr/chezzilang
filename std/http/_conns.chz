@@ -134,7 +134,7 @@ struct Conns {
             n := self._open.len()
             _ := self._lock.try_recv()
             if n == 0 { return }
-            spent := ((time.monotonic() - start) * 1000.0).to_int() ?? 0
+            spent := ((time.monotonic() - start) * 1000.0).try_into[int]() ?? 0
             self._close(State.Idle, n)
             if spent >= ms or spent >= _NEW_MS { self._close(State.New, n) }
             if spent >= ms {

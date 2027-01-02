@@ -1,13 +1,13 @@
 //! A call on a scalar type's name sets no field, so it gives the type's zero value (`int()` is `0`,
 //! as Python's `int()` and Rust's `i64::default()`), and an argument is a type error. A conversion is
-//! a method on the source value: `n.to_float()`, `f.to_int()` (`None` for NaN and the infinities),
-//! `s.to_int()`, `s.to_float()` (an error that names the cause). Display is interpolation: `"{x}"`
+//! `n.into[float]()`, or `f.try_into[int]()`, `s.try_into[int]()` and `s.try_into[float]()` (an error
+//! that names the cause): the target's `from` / `try_from`. Display is interpolation: `"{x}"`
 //! (Go `fmt.Sprint`). The value cells of the `str!` / `int!` / `float!` results are in
 //! `tests/chz/spec/conversion_error_test.chz`; this grid holds their type cells.
 //!
 //! Axes: name (int, float, str, bool, bytes) × arity (0, 1) × argument type (int, float, bool, str,
 //! List, struct, `T?`, `Any`) for the reject cells, each with the help that names the new form; the
-//! new methods on their edge values; `"{x}"` on each kind of value, whose expected text is the old
+//! conversions on their edge values; `"{x}"` on each kind of value, whose expected text is the old
 //! `str(x)` output on the base build (the twin oracle).
 
 use std::path::PathBuf;
@@ -85,26 +85,47 @@ const ACCEPT: &[(&str, &str)] = &[
     // `str` is an intrinsic method of every scalar (wave 24 F4): `(7).str()` is `"{7}"`.
     ("(7).str()", "7"),
     // int -> float is total; 2^53 + 1 rounds to the nearest float, as Rust `n as f64`.
-    ("(0).to_float()", "0.0"),
-    ("neg.to_float()", "-1.0"),
-    ("(-3).to_float()", "-3.0"),
-    ("(9007199254740993).to_float()", "9007199254740992.0"),
-    // float -> int truncates toward zero; NaN, the infinities and a value outside i64 are None.
-    ("(3.9).to_int()", "3"),
-    ("(-3.9).to_int()", "-3"),
-    ("(0.0).to_int()", "0"),
-    ("nz.to_int()", "0"),
-    ("big.to_int()", "None"),
-    ("nan.to_int()", "None"),
-    ("inf.to_int()", "None"),
-    ("(-inf).to_int()", "None"),
-    ("(9223372036854775807.0).to_int()", "None"),
-    ("(-9223372036854775808.0).to_int()", "-9223372036854775808"),
-    ("(3.9).to_int() == ?3", "true"),
+    ("(0).into[float]()", "0.0"),
+    ("neg.into[float]()", "-1.0"),
+    ("(-3).into[float]()", "-3.0"),
+    ("(9007199254740993).into[float]()", "9007199254740992.0"),
+    // float -> int truncates toward zero; NaN, the infinities and a value outside i64 are errors.
+    ("(3.9).try_into[int]()", "3"),
+    ("(-3.9).try_into[int]()", "-3"),
+    ("(0.0).try_into[int]()", "0"),
+    ("nz.try_into[int]()", "0"),
+    ("big.try_into[int]()", "!1e+300 is out of range for int"),
+    ("nan.try_into[int]()", "!NaN is out of range for int"),
+    ("inf.try_into[int]()", "!inf is out of range for int"),
+    ("(-inf).try_into[int]()", "!-inf is out of range for int"),
+    (
+        "(9223372036854775807.0).try_into[int]()",
+        "!9.223372036854776e+18 is out of range for int",
+    ),
+    (
+        "(-9223372036854775808.0).try_into[int]()",
+        "-9223372036854775808",
+    ),
+    ("(3.9).try_into[int]() == ?3", "true"),
+    // The same conversions on the target. Their errors name the value, not a method.
+    ("float.from(0)", "0.0"),
+    ("float.from(neg)", "-1.0"),
+    ("float.from(b)", "1.0"),
+    ("float.from(9007199254740993)", "9007199254740992.0"),
+    ("int.try_from(3.9)", "3"),
+    ("int.try_from(-3.9)", "-3"),
+    ("int.try_from(nz)", "0"),
+    ("int.try_from(big)", "!1e+300 is out of range for int"),
+    ("int.try_from(nan)", "!NaN is out of range for int"),
+    ("int.try_from(inf)", "!inf is out of range for int"),
+    ("int.try_from(-inf)", "!-inf is out of range for int"),
+    ("int.try_from(\"42\")", "42"),
+    ("int.try_from(\"x\")", "!cannot parse 'x' as int"),
+    ("float.try_from(\"x\")", "!cannot parse 'x' as float"),
     // The str parsers give an error that names the cause.
-    ("\"42\".to_int()", "42"),
-    ("\"x\".to_int()", "!to_int: cannot parse 'x' as int"),
-    ("\"1.5\".to_float()", "1.5"),
+    ("\"42\".try_into[int]()", "42"),
+    ("\"x\".try_into[int]()", "!cannot parse 'x' as int"),
+    ("\"1.5\".try_into[float]()", "1.5"),
     // `\"{x}\"` on each kind: the text the base build's `str(x)` printed.
     ("\"{i}\"", "5"),
     ("\"{neg}\"", "-1"),
@@ -130,19 +151,19 @@ const ACCEPT: &[(&str, &str)] = &[
 
 /// (statement block, expected stdout).
 const ACCEPT_STMTS: &[(&str, &str)] = &[
-    // The result types: `int.to_float` is total, `float.to_int` may miss.
+    // The result types: int to float is total, float to int may fail.
     (
-        "x: float = (2).to_float()\ny: int? = (2.5).to_int()\nprint(x, y)\n",
+        "x: float = (2).into()\ny: int! = (2.5).try_into()\nprint(x, y)\n",
         "2.0 2\n",
     ),
-    // `str.to_int`, `str.to_float` and `decode` give `T!`; `??` unwraps them to `T`.
+    // A parse and `decode` give `T!`; `??` unwraps them to `T`.
     (
-        "n: int = s.to_int() ?? 0\nx: float = s.to_float() ?? 0.0\nw: str = by.decode() ?? \"\"\nprint(n, x, w)\n",
+        "n: int = s.try_into[int]() ?? 0\nx: float = s.try_into[float]() ?? 0.0\nw: str = by.decode() ?? \"\"\nprint(n, x, w)\n",
         "5 5.0 hi\n",
     ),
     // The else guard handles the miss.
     (
-        "fn g(v: float) -> int {\n    n := v.to_int() else {\n        return -1\n    }\n    return n\n}\nprint(g(nan), g(2.5))\n",
+        "fn g(v: float) -> int {\n    n := v.try_into[int]() else {\n        return -1\n    }\n    return n\n}\nprint(g(nan), g(2.5))\n",
         "-1 2\n",
     ),
 ];
@@ -212,10 +233,10 @@ fn expected_help(name: &str, arg: &str) -> String {
         return format!("help: the argument is already {article} {ty}");
     }
     match (name, ty) {
-        ("int", "float") => "help: convert with `x.to_int()`, which gives int?".into(),
-        ("int", "str") => "help: convert with `x.to_int()`, which gives int!".into(),
-        ("float", "int") => "help: convert with `x.to_float()`, which gives float".into(),
-        ("float", "str") => "help: convert with `x.to_float()`, which gives float!".into(),
+        ("int", "float") => "help: convert with `x.try_into[int]()`, which gives int!".into(),
+        ("int", "str") => "help: convert with `x.try_into[int]()`, which gives int!".into(),
+        ("float", "int") => "help: convert with `x.into[float]()`, which gives float".into(),
+        ("float", "str") => "help: convert with `x.try_into[float]()`, which gives float!".into(),
         ("int", "bool") => "help: a bool is not a number; write `int.from(x)`".into(),
         ("float", "bool") => "help: a bool is not a number; write `float.from(x)`".into(),
         ("str", _) => "help: render the value with `\"{x}\"`".into(),
@@ -256,7 +277,11 @@ fn scalar_conversion_reject_cells() {
         ("i.to_int()", "type int has no method 'to_int'"),
         ("f.to_float()", "type float has no method 'to_float'"),
         ("b.to_int()", "type bool has no method 'to_int'"),
-        // `to_int` / `to_float` give the reason, so the `parse_*` duplicates are gone.
+        // The natives behind `int.try_from` and `float.from` are std's own.
+        ("s._to_int()", "type str has no method '_to_int'"),
+        ("i._to_float()", "type int has no method '_to_float'"),
+        ("f._to_int()", "type float has no method '_to_int'"),
+        // `try_into` gives the reason, so the `parse_*` duplicates are gone.
         ("s.parse_int()", "type str has no method 'parse_int'"),
         ("s.parse_float()", "type str has no method 'parse_float'"),
     ] {
@@ -266,14 +291,56 @@ fn scalar_conversion_reject_cells() {
             failures.push(format!("{call}: want `{want}`, got:\n{got}"));
         }
     }
+    // The help of a `to_<T>` call names the conversion to `T`, where there is one.
+    for (call, want, help) in [
+        (
+            "\"5\".to_int()",
+            "type str has no method 'to_int'",
+            "help: convert with `x.try_into[int]()`, which gives int!",
+        ),
+        (
+            "s.to_float()",
+            "type str has no method 'to_float'",
+            "help: convert with `x.try_into[float]()`, which gives float!",
+        ),
+        (
+            "(5).to_float()",
+            "type int has no method 'to_float'",
+            "help: convert with `x.into[float]()`, which gives float",
+        ),
+        (
+            "(1.5).to_int()",
+            "type float has no method 'to_int'",
+            "help: convert with `x.try_into[int]()`, which gives int!",
+        ),
+        (
+            "b.to_int()",
+            "type bool has no method 'to_int'",
+            "help: a bool is not a number; write `int.from(x)`",
+        ),
+    ] {
+        let src = format!("{PRELUDE}print({call})\n");
+        let (ok, got) = chezzi("rej-old", "check", &src);
+        if ok || !got.contains(want) || !got.contains(help) {
+            failures.push(format!("{call}: want `{want}` + `{help}`, got:\n{got}"));
+        }
+    }
+    // A near miss never offers one of them.
+    for call in ["s._to_in()", "s._to_int()", "f._to_int()"] {
+        let src = format!("{PRELUDE}print({call})\n");
+        let (ok, got) = chezzi("rej-hidden", "check", &src);
+        if ok || got.contains("did you mean '_") {
+            failures.push(format!("{call}: offers a hidden method, got:\n{got}"));
+        }
+    }
     // A `T!` result is not its `T`: the caller unwraps it.
     for (stmt, want) in [
         (
-            "n: int = s.to_int()",
+            "n: int = s.try_into[int]()",
             "cannot assign int! to variable of type int",
         ),
         (
-            "x: float = s.to_float()",
+            "x: float = s.try_into[float]()",
             "cannot assign float! to variable of type float",
         ),
         (
