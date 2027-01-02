@@ -190,6 +190,119 @@ fn hover_typed_empty_decl_and_use_show_the_annotation() {
     assert_eq!(h.display, "List[int]");
 }
 
+/// Every editor view of a local whose type a later statement completes shows the final type, at each
+/// place it is asked: `|` marks the cursor.
+#[test]
+fn an_open_local_shows_its_final_type_in_every_editor_view() {
+    let path = Path::new("/nonexistent/chezzi_editor/buf.chz");
+    let at = |marked: &str| {
+        let (head, tail) = marked.split_once('|').expect("a cursor");
+        let line = head.matches('\n').count() as u32;
+        let ch = head.rsplit('\n').next().unwrap().chars().count() as u32;
+        (format!("{head}{tail}"), line, ch)
+    };
+    let hovers = [
+        // The declaration, a use before the type is known, the use that completes it, one after.
+        ("fn f() {\n    |xs := []\n    xs.push(1)\n}\n", "List[int]"),
+        (
+            "fn f() {\n    xs := []\n    print(|xs)\n    xs.push(1)\n}\n",
+            "List[int]",
+        ),
+        ("fn f() {\n    xs := []\n    |xs.push(1)\n}\n", "List[int]"),
+        ("fn f() {\n    xs := []\n    xs.|push(1)\n}\n", "fn(v: int)"),
+        (
+            "fn f() {\n    xs := []\n    xs.push(1)\n    print(|xs)\n}\n",
+            "List[int]",
+        ),
+        // The same in the value of a module global, which is walked twice.
+        (
+            "g := fn() {\n    |xs := []\n    xs.push(1)\n}\n",
+            "List[int]",
+        ),
+        // A nested fn completes the type.
+        (
+            "fn f() {\n    |xs := []\n    fn g(v: int) {\n        return xs.push(v)\n    }\n    g(1)\n}\n",
+            "List[int]",
+        ),
+        (
+            "fn f() {\n    xs := []\n    fn g(v: int) {\n        return |xs.push(v)\n    }\n    g(1)\n}\n",
+            "List[int]",
+        ),
+        (
+            "fn f() {\n    xs := []\n    fn g(v: int) {\n        return xs.|push(v)\n    }\n    g(1)\n}\n",
+            "fn(v: int)",
+        ),
+        // Other open shapes.
+        (
+            "fn f() {\n    |m := {}\n    m[\"a\"] = 1\n}\n",
+            "Map[str, int]",
+        ),
+        ("fn f() {\n    |x := None\n    x = ?1\n}\n", "int?"),
+        (
+            "fn f() {\n    |a, b := ([], 1)\n    a.push(b)\n}\n",
+            "List[int]",
+        ),
+        // A type that is put in an optional keeps its parentheses.
+        (
+            "fn f() {\n    |xs := []\n    xs.push(?(fn(a: int): a))\n}\n",
+            "List[(fn(a: int) -> int)?]",
+        ),
+        // The statement has an error: the shape that was inferred still shows.
+        ("fn f() {\n    |t := (nope, [])\n}\n", "(?, List[?])"),
+        ("fn f() {\n    |a, b := ([], nope)\n}\n", "List[?]"),
+        // Nothing completes it: the checker reports it, and no placeholder leaks.
+        ("fn f() {\n    |xs := []\n}\n", "List[?]"),
+        ("fn f() {\n    xs := []\n    |xs.len()\n}\n", "List[?]"),
+    ];
+    let mut wrong = Vec::new();
+    for (marked, want) in hovers {
+        let (src, line, ch) = at(marked);
+        let got = hov(&src, line, ch).map(|h| h.display);
+        if got.as_deref() != Some(want) {
+            wrong.push(format!("hover {marked:?}: {got:?}, want {want:?}"));
+        }
+    }
+    let offered = [
+        (
+            "fn f() {\n    values := []\n    val|\n    values.push(1)\n}\n",
+            "values",
+            "List[int]",
+        ),
+        (
+            "struct Box[T] {\n    items: List[T]\n}\nfn f() {\n    b := Box([])\n    b.it|\n    b.items.push(1)\n}\n",
+            "items",
+            "List[int]",
+        ),
+        // The value of a module global is walked once to seed its type, and that walk is thrown
+        // away.
+        (
+            "struct Box[T] {\n    items: List[T]\n}\ng := fn() {\n    b := Box([])\n    b.it|\n    b.items.push(1)\n}\n",
+            "items",
+            "List[int]",
+        ),
+        (
+            "g := fn() {\n    values := []\n    val|\n    values.push(1)\n}\n",
+            "values",
+            "List[int]",
+        ),
+    ];
+    for (marked, name, want) in offered {
+        let (src, line, ch) = at(marked);
+        let items = completions(path, &src, line, ch).items;
+        let item = items.iter().find(|c| c.label == name);
+        let got = item.and_then(|c| c.detail.as_deref());
+        if got != Some(want) {
+            wrong.push(format!("completion {marked:?}: {got:?}, want {want:?}"));
+        }
+    }
+    let (src, line, ch) = at("fn f() {\n    xs := []\n    xs.push(|1)\n}\n");
+    let sig = signature_help(path, &src, line, ch).expect("signature help");
+    if sig.signature != "fn(v: int)" || sig.params != ["v: int"] {
+        wrong.push(format!("signature help: {sig:?}"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[test]
 fn hover_match_variant_bind() {
     // The `n` binding inside a variant pattern `Col.Val(n)` reports the payload type.

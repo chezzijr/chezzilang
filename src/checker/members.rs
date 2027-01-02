@@ -38,13 +38,32 @@ pub const PROBE_BINDER: &str = "chezzi_completion";
 
 /// One name that may follow `.`, as completion shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Member {
+pub struct Member<D = String> {
     pub name: String,
     /// The rendered signature / type, in the same form hover prints (`fn(x: int) -> int`, `int`).
-    pub display: String,
+    /// While the check runs, `D` is [`Shown`].
+    pub display: D,
     pub kind: MemberKind,
     /// The member's own doc-comment, when it has one (a fn/method doc, a field has none).
     pub doc: Option<String>,
+}
+
+/// What an editor probe shows for a symbol, until the check ends. A later statement can complete a
+/// local's type (`xs := []`, then `xs.push(1)`), so a probe keeps the type and only
+/// [`Checker::shown_text`] makes its text.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Shown {
+    Ty(Ty),
+    /// A text that is not a type: a type's own name, or nothing.
+    Text(String),
+}
+
+/// What the hover probe recorded; [`Checker::hover_hit`] makes the [`HoverHit`] once the check ends.
+#[derive(Clone)]
+pub(super) struct HoverRecord {
+    pub(super) ty: Ty,
+    pub(super) kind: HoverKind,
+    pub(super) doc: Option<String>,
 }
 
 /// The result of a hover probe hit: the type inferred at the cursor, its classification and its doc.
@@ -108,6 +127,49 @@ pub struct ParamHint {
 }
 
 impl Checker {
+    /// `t` as an editor shows it when the check ends: each variable is its type, or `?` if nothing
+    /// bound it.
+    fn shown_ty(&self, t: &Ty) -> Ty {
+        super::tyvar::map_ty(&self.zonk(t), &mut |x| {
+            matches!(x, Ty::Var(_)).then_some(Ty::Unknown)
+        })
+    }
+
+    /// The one place a probe's type becomes text, called when the check ends.
+    fn shown_text(&self, shown: Shown) -> String {
+        match shown {
+            Shown::Ty(t) => self.shown_ty(&t).hover_display(),
+            Shown::Text(s) => s,
+        }
+    }
+
+    pub(super) fn hover_hit(&self, r: HoverRecord) -> HoverHit {
+        let ty = self.shown_ty(&r.ty);
+        HoverHit {
+            display: ty.hover_display(),
+            kind: r.kind,
+            doc: r.doc,
+            call: CallSig::of(&ty),
+        }
+    }
+
+    pub(super) fn shown_member(&self, m: Member<Shown>) -> Member {
+        Member {
+            name: m.name,
+            display: self.shown_text(m.display),
+            kind: m.kind,
+            doc: m.doc,
+        }
+    }
+
+    pub(super) fn shown_name(&self, n: NameHit<Shown>) -> NameHit {
+        NameHit {
+            name: n.name,
+            kind: n.kind,
+            display: self.shown_text(n.display),
+        }
+    }
+
     /// Every name that may follow `.` on a value of type `ty`, sorted by name (the tables are
     /// `HashMap`s, so the order would otherwise be random and completion would shuffle per keystroke).
     ///
@@ -119,7 +181,7 @@ impl Checker {
     /// the table's parameter (`fn(v: T)` for `List[int].push`). Hover on the actual call shows the
     /// substituted type; substituting here would need a per-`Ty`-variant element extractor, which is
     /// the per-type knowledge this function deliberately does not carry.
-    pub(super) fn members_of_ty(&self, ty: &Ty) -> Vec<Member> {
+    pub(super) fn members_of_ty(&self, ty: &Ty) -> Vec<Member<Shown>> {
         let mut out = Vec::new();
         match ty {
             Ty::Module(name) => {
@@ -129,7 +191,7 @@ impl Checker {
                     let passed_on = sig.modules.iter().filter(|(_, m)| m.passed_on);
                     out.extend(passed_on.map(|(name, _)| Member {
                         name: name.clone(),
-                        display: String::new(),
+                        display: Shown::Text(String::new()),
                         kind: MemberKind::Module,
                         doc: None,
                     }));
@@ -148,7 +210,7 @@ impl Checker {
                     }
                     out.push(Member {
                         name: fname.clone(),
-                        display: subst(fty, &map).hover_display(),
+                        display: Shown::Ty(subst(fty, &map)),
                         kind: MemberKind::Field,
                         doc: None,
                     });
@@ -224,7 +286,7 @@ impl Checker {
     /// enum's variants, and each method, which a type path reads with its receiver first. A native
     /// type has static methods only, a protocol instance methods only (the checker rejects the other
     /// kind). Sorted and `_`-free like [`Checker::members_of_ty`].
-    pub(super) fn members_of_type_head(&self, head: &TypeHead) -> Vec<Member> {
+    pub(super) fn members_of_type_head(&self, head: &TypeHead) -> Vec<Member<Shown>> {
         let mut out = Vec::new();
         let none = HashMap::new();
         match head.kind {
@@ -244,7 +306,7 @@ impl Checker {
                     if !is_module_private(v) {
                         out.push(Member {
                             name: v.clone(),
-                            display: String::new(),
+                            display: Shown::Text(String::new()),
                             kind: MemberKind::Variant,
                             doc: None,
                         });
@@ -285,7 +347,7 @@ impl Checker {
 
     /// The methods the bounds of the type parameter `tname` give it. A value (`x.`) has the instance
     /// methods; the parameter itself (`T.`) has the static ones too.
-    fn members_of_type_param(&self, tname: &str, on_value: bool) -> Vec<Member> {
+    fn members_of_type_param(&self, tname: &str, on_value: bool) -> Vec<Member<Shown>> {
         let mut out = Vec::new();
         for bound in self.type_params.get(tname).into_iter().flatten() {
             let methods = self.protocol_methods(&bound.name);
@@ -309,11 +371,13 @@ impl Checker {
         self.placeholder_probe && name == PROBE_BINDER
     }
 
-    /// The placeholder was reached and `members` may stand there. The first non-empty list wins: a
-    /// closure body can be inferred once before its parameter types are known.
-    fn record_members(&self, members: Vec<Member>) {
+    /// The placeholder was reached and `members` may stand there. The rule of [`Self::record_names`]:
+    /// the longest list wins (a closure body can be inferred once before its parameter types are
+    /// known), and the last of two equal ones, because an earlier walk can be thrown away with the
+    /// variables its types hold.
+    fn record_members(&self, members: Vec<Member<Shown>>) {
         let mut result = self.members_result.borrow_mut();
-        if result.as_ref().is_none_or(Vec::is_empty) {
+        if result.as_ref().is_none_or(|old| old.len() <= members.len()) {
             *result = Some(members);
         }
     }
@@ -413,7 +477,7 @@ impl Checker {
             .map(|n| NameHit {
                 name: format!("{n}="),
                 kind: NameKind::Label,
-                display: String::new(),
+                display: Shown::Text(String::new()),
             })
             .collect();
         *self.labels_result.borrow_mut() = Some(labels);
@@ -421,10 +485,10 @@ impl Checker {
 
     /// Every name that may stand at `place`, sorted and deduped. A local's `display` is its type;
     /// the module tables' names carry none.
-    fn names_for(&self, place: NamePlace) -> Vec<NameHit> {
-        let mut out: Vec<NameHit> = Vec::new();
+    fn names_for(&self, place: NamePlace) -> Vec<NameHit<Shown>> {
+        let mut out: Vec<NameHit<Shown>> = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        let mut push = |name: &str, kind: NameKind, display: String| {
+        let mut push = |name: &str, kind: NameKind, display: Shown| {
             // A local that a macro's code would shadow has a hidden spelling.
             let name = crate::base::provider_name::written_name(name);
             if name.is_empty()
@@ -447,25 +511,25 @@ impl Checker {
             for scope in &self.scopes {
                 for (name, ty) in scope {
                     if !matches!(ty, Ty::Module(_)) {
-                        push(name, NameKind::Local, ty.hover_display());
+                        push(name, NameKind::Local, Shown::Ty(ty.clone()));
                     }
                 }
             }
             for name in self.functions.keys() {
-                push(name, NameKind::Fn, String::new());
+                push(name, NameKind::Fn, Shown::Text(String::new()));
             }
             for b in crate::base::builtin::Builtin::ALL {
                 // A module-owned builtin TYPE's constructor (`Shared`, `Atomic`, …) is not in scope
                 // without its import; the global ones (`print`, `chr`, `List`, …) are.
                 let owned = BuiltinType::from_name(b.name()).is_some_and(|t| t.owner().is_some());
                 if !owned {
-                    push(b.name(), NameKind::Fn, String::new());
+                    push(b.name(), NameKind::Fn, Shown::Text(String::new()));
                 }
             }
         }
         if matches!(place, NamePlace::Value | NamePlace::Pattern) {
             for name in self.imported_variants.keys() {
-                push(name, NameKind::Variant, String::new());
+                push(name, NameKind::Variant, Shown::Text(String::new()));
             }
         }
         for name in self.type_names() {
@@ -479,27 +543,31 @@ impl Checker {
                     || (1..=2).any(|n| !matches!(self.generic_arm(&name, n), GenericArm::Unknown))
             };
             if shown {
-                push(&name, NameKind::Type, String::new());
+                push(&name, NameKind::Type, Shown::Text(String::new()));
             }
         }
         for name in self.imported_modules.keys() {
-            push(name, NameKind::Module, String::new());
+            push(name, NameKind::Module, Shown::Text(String::new()));
         }
         match place {
             NamePlace::Value => {
                 for (kw, _) in crate::lexer::KEYWORDS {
-                    push(kw, NameKind::Keyword, String::new());
+                    push(kw, NameKind::Keyword, Shown::Text(String::new()));
                 }
             }
             NamePlace::Type => {
-                push("fn", NameKind::Keyword, String::new());
+                push("fn", NameKind::Keyword, Shown::Text(String::new()));
                 if self.current_self_ty.is_some() {
-                    push(crate::lexer::SELF_KW, NameKind::Keyword, String::new());
+                    push(
+                        crate::lexer::SELF_KW,
+                        NameKind::Keyword,
+                        Shown::Text(String::new()),
+                    );
                 }
             }
             NamePlace::Pattern => {
                 for kw in [crate::lexer::NONE, "true", "false"] {
-                    push(kw, NameKind::Keyword, String::new());
+                    push(kw, NameKind::Keyword, Shown::Text(String::new()));
                 }
             }
             NamePlace::Protocol => {}
@@ -523,7 +591,7 @@ pub enum NamePlace {
 }
 
 /// [`module_members`], sorted.
-pub(super) fn exports_of(sig: &ModuleSig) -> Vec<Member> {
+pub(super) fn exports_of(sig: &ModuleSig) -> Vec<Member<Shown>> {
     let mut members = Vec::new();
     module_members(sig, &mut members);
     members.sort_by(|a, b| a.name.cmp(&b.name));
@@ -531,7 +599,7 @@ pub(super) fn exports_of(sig: &ModuleSig) -> Vec<Member> {
 }
 
 /// A module's published surface: every exported slot (fn / value / const) and type.
-fn module_members(sig: &ModuleSig, out: &mut Vec<Member>) {
+fn module_members(sig: &ModuleSig, out: &mut Vec<Member<Shown>>) {
     for (n, m) in &sig.members {
         if is_module_private(n) || crate::ast::test_block_name(n).is_some() {
             continue;
@@ -545,7 +613,7 @@ fn module_members(sig: &ModuleSig, out: &mut Vec<Member>) {
         };
         out.push(Member {
             name: n.clone(),
-            display: m.ty.hover_display(),
+            display: Shown::Ty(m.ty.clone()),
             kind,
             doc: m.doc.clone(),
         });
@@ -556,7 +624,7 @@ fn module_members(sig: &ModuleSig, out: &mut Vec<Member>) {
         }
         out.push(Member {
             name: n.clone(),
-            display: n.clone(),
+            display: Shown::Text(n.clone()),
             kind: MemberKind::Type,
             doc: None,
         });
@@ -573,7 +641,7 @@ fn push_methods(
     methods: &HashMap<String, FnSig>,
     map: &HashMap<String, Ty>,
     keeps_receiver: bool,
-    out: &mut Vec<Member>,
+    out: &mut Vec<Member<Shown>>,
 ) {
     for (name, sig) in methods {
         if is_module_private(name) {
@@ -587,7 +655,7 @@ fn push_methods(
         };
         out.push(Member {
             name: name.clone(),
-            display: ty.hover_display(),
+            display: Shown::Ty(ty),
             kind: if sig.is_static {
                 MemberKind::Static
             } else {

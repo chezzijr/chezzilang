@@ -15,6 +15,12 @@ fn checker_for(src: &str) -> Checker {
     c
 }
 
+/// The members of `ty` with their types as text, as an editor gets them.
+fn shown_members(c: &Checker, ty: &Ty) -> Vec<Member> {
+    let members = c.members_of_ty(ty).into_iter();
+    members.map(|m| c.shown_member(m)).collect()
+}
+
 fn names(c: &Checker, ty: &Ty) -> Vec<String> {
     c.members_of_ty(ty).into_iter().map(|m| m.name).collect()
 }
@@ -30,7 +36,7 @@ fn members_of_a_struct_are_its_fields_and_methods_sorted() {
         ["go", "x", "y"],
         "sorted, receiver fields too"
     );
-    let members = c.members_of_ty(&ty);
+    let members = shown_members(&c, &ty);
     let x = members.iter().find(|m| m.name == "x").unwrap();
     assert_eq!(x.display, "int");
     assert_eq!(x.kind, MemberKind::Field);
@@ -45,7 +51,7 @@ fn members_substitute_a_generic_structs_type_arguments() {
         "struct Box[T] {\n    v: T\n    fn get(self) -> T {\n        return self.v\n    }\n}\n",
     );
     let ty = Ty::Struct("main::Box".to_string(), vec![Ty::Int]);
-    let members = c.members_of_ty(&ty);
+    let members = shown_members(&c, &ty);
     let v = members.iter().find(|m| m.name == "v").unwrap();
     assert_eq!(v.display, "int", "T substituted from the receiver");
 }
@@ -59,8 +65,7 @@ fn members_of_a_module_are_its_published_surface() {
         names.contains(&"PI".to_string()),
         "const member, got: {names:?}"
     );
-    let sqrt = c
-        .members_of_ty(&Ty::Module("math".to_string()))
+    let sqrt = shown_members(&c, &Ty::Module("math".to_string()))
         .into_iter()
         .find(|m| m.name == "sqrt")
         .unwrap();
@@ -77,7 +82,7 @@ fn members_of_a_module_are_its_published_surface() {
 fn members_of_a_builtin_receiver_come_from_the_seeded_table() {
     let c = prelude_container_checker();
     let ty = Ty::list(Ty::Int);
-    let members = c.members_of_ty(&ty);
+    let members = shown_members(&c, &ty);
     let push = members.iter().find(|m| m.name == "push").unwrap();
     assert_eq!(push.kind, MemberKind::Method);
     assert_eq!(push.doc.as_deref(), Some("append `v` to the end"));
@@ -142,7 +147,7 @@ fn members_of_a_carrier_are_its_force_methods() {
         Ty::result(Ty::Int),
         Ty::result_e(Ty::Int, Ty::Str),
     ] {
-        let members = c.members_of_ty(&ty);
+        let members = shown_members(&c, &ty);
         let shown: Vec<(&str, &str)> = members.iter().map(|m| (&*m.name, &*m.display)).collect();
         assert_eq!(
             shown,

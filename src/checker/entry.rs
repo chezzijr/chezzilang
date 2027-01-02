@@ -255,7 +255,8 @@ pub fn hover_type(graph: &ModuleGraph, line: u32, col: u32) -> Option<HoverHit> 
         // Return the probe hit even when the program has errors: an unrelated error elsewhere in
         // the file must not silence hover on a correct symbol. A symbol that IS the error still
         // has a type where inference got one (`?` otherwise), which is what the cursor shows.
-        c.hover_result.take()
+        let record = c.hover_result.take()?;
+        Some(c.hover_hit(record))
     })
 }
 
@@ -557,17 +558,19 @@ pub fn members_at(graph: &ModuleGraph) -> Option<Vec<Member>> {
         let mut c = Checker::new();
         c.placeholder_probe = true;
         c.run_graph_pass(graph);
-        c.members_result.into_inner()
+        let members = c.members_result.take()?;
+        Some(members.into_iter().map(|m| c.shown_member(m)).collect())
     })
 }
 
 /// What a bare-name completion offers: the name, its kind (mapped to an LSP item kind), and a
 /// display string (a local's inferred type, empty when there is nothing useful to show).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NameHit {
+pub struct NameHit<D = String> {
     pub name: String,
     pub kind: NameKind,
-    pub display: String,
+    /// While the check runs, `D` is [`members::Shown`].
+    pub display: D,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -593,21 +596,27 @@ pub fn names_at(graph: &ModuleGraph) -> Option<NameList> {
         let mut c = Checker::new();
         c.placeholder_probe = true;
         c.run_graph_pass(graph);
-        let labels = c.labels_result.into_inner();
-        let list = c.names_result.into_inner();
+        let labels = c.labels_result.take();
+        let list = c.names_result.take();
         if labels.is_none() && list.is_none() {
             return None;
         }
-        let mut list = list.unwrap_or_default();
-        list.names.splice(0..0, labels.unwrap_or_default());
-        Some(list)
+        let (names, place, bound) = match list {
+            Some(l) => (l.names, l.place, l.bound),
+            None => Default::default(),
+        };
+        let names = labels.into_iter().flatten().chain(names);
+        Some(NameList {
+            names: names.map(|n| c.shown_name(n)).collect(),
+            place,
+            bound,
+        })
     })
 }
 
 /// The answer of [`names_at`].
-#[derive(Default)]
-pub struct NameList {
-    pub names: Vec<NameHit>,
+pub struct NameList<D = String> {
+    pub names: Vec<NameHit<D>>,
     /// What the place takes; `None` where only a parameter name may stand (`f(a=1, |`).
     pub place: Option<NamePlace>,
     /// Every name bound at the place, also the ones that do not fit it (a function in a type).
@@ -664,7 +673,7 @@ pub fn exports_at(graph: &ModuleGraph) -> Vec<Export> {
                     .map(move |member| Export {
                         module: module.clone(),
                         protocol: sig.protocol_defs.contains_key(&member.name),
-                        member,
+                        member: c.shown_member(member),
                     })
             })
             .collect()

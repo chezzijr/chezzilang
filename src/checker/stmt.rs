@@ -42,7 +42,7 @@ impl Checker {
                     self.check_destructure(target, &val_ty, value.span, span);
                     return;
                 }
-                let mut declared = match annotated {
+                let declared = match annotated {
                     Some(expected) => {
                         if !self.assignable(&expected, &val_ty) {
                             let note = self.protocol_note(&expected, &val_ty);
@@ -70,10 +70,15 @@ impl Checker {
                 }
                 let name = &names[0];
                 // TICKET-186: the first let of a seeded module global merges into the seed the
-                // bodies above it read; it never wipes it. `declared` is the merged type.
+                // bodies above it read; it never wipes it.
                 let refined = self.refine_first_let(name, declared.clone(), span, BindSite::Let);
-                if refined {
-                    declared = self.scopes[0][name].clone();
+                if !refined {
+                    self.reject_redeclare(name, span);
+                }
+                // Computed BEFORE `declare` so `h := h` cannot see itself.
+                let one_known_fn = self.let_holds_one_known_fn(target, ty, value);
+                if !refined {
+                    self.declare_with_span(name, declared.clone(), BindSite::Let, span);
                 }
                 // EDITOR HOVER: the let-binding target (`x` in `x := …`) is a NAME, not an `Expr` the
                 // probe visits during `infer`; record it here. The statement span starts at the first
@@ -88,15 +93,7 @@ impl Checker {
                     } else {
                         None
                     };
-                    self.hover_record_at(span, &declared, HoverKind::Local, doc);
-                }
-                if !refined {
-                    self.reject_redeclare(name, span);
-                }
-                // Computed BEFORE `declare` so `h := h` cannot see itself.
-                let one_known_fn = self.let_holds_one_known_fn(target, ty, value);
-                if !refined {
-                    self.declare_with_span(name, declared, BindSite::Let, span);
+                    self.hover_record_binder(name, span, &declared, doc);
                 }
                 if let Some(deps) = one_known_fn
                     && let Some(s) = self.owning_scope(name)

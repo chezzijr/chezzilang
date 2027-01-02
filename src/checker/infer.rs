@@ -651,13 +651,33 @@ impl Checker {
             return;
         }
         if span.line == pl && span.col == pc {
-            self.hover_result = Some(HoverHit {
-                display: ty.hover_display(),
+            self.hover_result = Some(super::members::HoverRecord {
+                ty: ty.clone(),
                 kind,
                 doc,
-                call: CallSig::of(ty),
             });
         }
+    }
+
+    /// [`Self::hover_record_at`] for a name just declared in the innermost scope. The stored type
+    /// holds the variables a later statement binds; after an error the scope stores `Unknown`, and
+    /// the `inferred` type says more.
+    pub(super) fn hover_record_binder(
+        &mut self,
+        name: &str,
+        span: Span,
+        inferred: &Ty,
+        doc: Option<String>,
+    ) {
+        if self.hover_probe.is_none() {
+            return;
+        }
+        let stored = self.scopes.last().and_then(|s| s.get(name));
+        let ty = stored
+            .filter(|t| !t.is_unknown())
+            .unwrap_or(inferred)
+            .clone();
+        self.hover_record_at(span, &ty, HoverKind::Local, doc);
     }
 
     /// The DISPLAY-only constructor signature of a struct: `fn(field: T, …) -> Struct[T…]`, each

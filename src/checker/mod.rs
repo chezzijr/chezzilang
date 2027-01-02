@@ -1578,7 +1578,7 @@ struct Checker {
     /// First probe hit: the inferred type + its classification + the symbol's doc-comment (if any).
     /// First-write-wins (children infer before parents; only leaves/bindings record), so the smallest
     /// covering symbol's type is kept.
-    hover_result: Option<HoverHit>,
+    hover_result: Option<members::HoverRecord>,
     /// EDITOR HOVER: doc-comment for the entry module's non-fn type decls (struct/enum/protocol/
     /// alias) + top-level lets, keyed by simple name. Populated per module from the AST in
     /// `collect_docs`; consulted by the hover Ident/type-name sites. Keyed by simple name is safe
@@ -1606,12 +1606,12 @@ struct Checker {
     placeholder_probe: bool,
     /// The members the probe recorded, sorted; `None` until the checker reaches the placeholder. A
     /// cell, because a type name is also resolved by the read-only resolvers.
-    members_result: std::cell::RefCell<Option<Vec<Member>>>,
+    members_result: std::cell::RefCell<Option<Vec<Member<members::Shown>>>>,
     /// The names that may replace a placeholder with no dot before it, sorted; a cell like
     /// `members_result`.
-    names_result: std::cell::RefCell<Option<NameList>>,
+    names_result: std::cell::RefCell<Option<NameList<members::Shown>>>,
     /// The parameters the call around the placeholder can still take by name (`port=`).
-    labels_result: std::cell::RefCell<Option<Vec<NameHit>>>,
+    labels_result: std::cell::RefCell<Option<Vec<NameHit<members::Shown>>>>,
     /// EDITOR INLAY HINTS (LSP): collect each call argument's declared parameter name (`false` for an
     /// ordinary check — zero overhead). See [`inlay_hints`].
     inlay_probe: bool,

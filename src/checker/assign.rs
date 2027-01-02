@@ -76,14 +76,14 @@ impl Checker {
             }
         }
         for (i, (name, name_span, ty)) in leaves.iter().enumerate() {
+            if !(refines[i] && self.refine_first_let(name, ty.clone(), stmt_span, BindSite::Other))
+            {
+                self.declare_leaf_with_span(name, ty.clone(), *name_span);
+            }
             // EDITOR HOVER: each destructure target (`a`/`b` in `a, b := (1,2)`) is a NAME,
             // not an `Expr` the probe visits; record its tuple-element type at its own span
             // (no-op unless a probe is armed → zero overhead on normal checks).
-            self.hover_record_at(*name_span, ty, HoverKind::Local, None);
-            if refines[i] && self.refine_first_let(name, ty.clone(), stmt_span, BindSite::Other) {
-                continue;
-            }
-            self.declare_leaf_with_span(name, ty.clone(), *name_span);
+            self.hover_record_binder(name, *name_span, ty, None);
         }
     }
 
